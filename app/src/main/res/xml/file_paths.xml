@@ -3,4 +3,7 @@
     <cache-path
         name="pdfs"
         path="pdfs/" />
+    <cache-path
+        name="xlsx"
+        path="xlsx/" />
 </paths>

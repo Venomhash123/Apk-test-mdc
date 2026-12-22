@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -76,6 +77,7 @@ import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
+import com.example.ui.components.ExcelFillDialog
 import com.example.ui.components.PdfExportDialog
 import com.example.ui.theme.DevanagariFallbackFont
 import com.example.ui.theme.JetBrainsMonoFont
@@ -93,6 +95,7 @@ fun ReportsScreen(
     val context = LocalContext.current
     var textDialogValue by remember { mutableStateOf<String?>(null) }
     var showPdfDialog by remember { mutableStateOf(false) }
+    var showExcelDialog by remember { mutableStateOf(false) }
     var showAskSaveDialog by remember { mutableStateOf(false) }
 
     if (state.mode != "R") {
@@ -116,12 +119,11 @@ fun ReportsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${state.date} · Valid: ${state.validCount} · Errors: ${state.errorCount}",
@@ -130,46 +132,69 @@ fun ReportsScreen(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    OutlinedButton(
-                        onClick = { showPdfDialog = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    Row(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("export_pdf_button")
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureAsPdf,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.btn_pdf),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Button(
-                        onClick = { textDialogValue = onGenerateText() },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("generate_text_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Description,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = stringResource(R.string.btn_generate_text),
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        OutlinedButton(
+                            onClick = { showExcelDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("export_excel_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TableView,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.btn_excel),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { showPdfDialog = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("export_pdf_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureAsPdf,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.btn_pdf),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        Button(
+                            onClick = { textDialogValue = onGenerateText() },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("generate_text_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Description,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = stringResource(R.string.btn_generate_text),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
 
@@ -241,6 +266,18 @@ fun ReportsScreen(
                 }
             },
             onDismiss = { showPdfDialog = false }
+        )
+    }
+
+    if (showExcelDialog) {
+        ExcelFillDialog(
+            state = state,
+            onExcelActionCompleted = {
+                if (state.askSaveHistory) {
+                    showAskSaveDialog = true
+                }
+            },
+            onDismiss = { showExcelDialog = false }
         )
     }
 

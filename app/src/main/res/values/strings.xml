@@ -152,4 +152,25 @@
     <string name="label_tpl_footer">Footer Template</string>
     <string name="hint_remarks_placeholders">Placeholders: {range}, {se}, {tak}, {dur}, {flagFull}, {flag}, {sideEnd}, {side}, {typeFull}, {type}, {cb}, {feeder}, {kv}</string>
     <string name="hint_text_placeholders">Placeholders: {date}, {substation}, {feederDisplay}, {scheduledSupply}, {actualSupply}, {compensated}, {reason}, {remarks}, {=REPLACE(remarks, &quot;, &quot;, &quot;\\n&quot;)}</string>
+    <string name="btn_excel">Excel</string>
+    <string name="dialog_excel_title">Fill 33 kV Excel (.xlsx)</string>
+    <string name="btn_pick_xlsx">Pick .xlsx</string>
+    <string name="btn_use_saved_tpl">Use Saved Template</string>
+    <string name="btn_save_as_tpl">Save as Template</string>
+    <string name="btn_remove_tpl">Remove Saved</string>
+    <string name="btn_save_xlsx">Save .xlsx</string>
+    <string name="msg_tpl_saved">Saved as default template</string>
+    <string name="msg_tpl_removed">Saved template removed</string>
+    <string name="msg_xlsx_saved">Filled Excel saved (%1$d cells updated)</string>
+    <string name="msg_xlsx_failed">Excel error: %1$s</string>
+    <string name="label_excel_sheet">Sheet</string>
+    <string name="label_excel_mapping">Column &amp; Date Mapping (remembered per sheet)</string>
+    <string name="label_excel_feeder_col">Feeder Col</string>
+    <string name="label_excel_actual_col">Actual Col</string>
+    <string name="label_excel_reason_col">Reason Col</string>
+    <string name="label_excel_remarks_col">Remarks Col</string>
+    <string name="label_excel_date_cell">Date Cell</string>
+    <string name="label_excel_output_name">Output File Name</string>
+    <string name="label_excel_preview">Matched Rows Preview (%1$d)</string>
+    <string name="excel_empty_hint">Pick an official 33 kV .xlsx file or tap Use Saved Template. Only Actual Supply (number), Reason, Remarks, and Date are updated — all formatting stays intact.</string>
 </resources>
