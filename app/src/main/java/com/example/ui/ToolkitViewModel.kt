@@ -10,6 +10,7 @@ import com.example.core.engine.CustomTabEngine
 import com.example.core.engine.HistoryEngine
 import com.example.core.engine.JsonVal
 import com.example.core.engine.PureJson
+import com.example.core.engine.ReferenceSyncEngine
 import com.example.core.engine.TEXT_BUILT_IN_KEYS
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
@@ -69,7 +70,8 @@ import kotlin.math.roundToInt
 enum class MainTab {
     EVENTS,
     REPORTS,
-    FEEDERS
+    FEEDERS,
+    INPUTS
 }
 
 enum class ReportSubTab {
@@ -488,10 +490,32 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateFeederField(feederId: String, updater: (FeederRow) -> FeederRow) {
         _uiState.update { state ->
+            val oldFeeder = state.feeders.firstOrNull { it.id == feederId }
             val updated = state.feeders.map { fd ->
                 if (fd.id == feederId) updater(fd) else fd
             }
-            state.copy(feeders = updated)
+            val newFeeder = updated.firstOrNull { it.id == feederId }
+            val oldCb = oldFeeder?.cbNo?.trim().orEmpty()
+            val newCb = newFeeder?.cbNo?.trim().orEmpty()
+            val cbRenamed = oldCb.isNotEmpty() && newCb.isNotEmpty() && oldCb != newCb &&
+                updated.count { it.cbNo.trim().equals(newCb, ignoreCase = true) } == 1
+            if (cbRenamed) {
+                val (syncedEvents, syncedR33Cells, syncedTokens) = ReferenceSyncEngine.propagateFeederCbRename(
+                    events = state.events,
+                    report33CustomCells = state.report33CustomCells,
+                    customTokens = state.config.customTokens,
+                    oldCb = oldCb,
+                    newCb = newCb
+                )
+                state.copy(
+                    feeders = updated,
+                    events = syncedEvents,
+                    report33CustomCells = syncedR33Cells,
+                    config = state.config.copy(customTokens = syncedTokens)
+                )
+            } else {
+                state.copy(feeders = updated)
+            }
         }
     }
 
@@ -732,6 +756,39 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateRegisterLayout(layout: TableLayoutConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(registerLayout = layout))
+        }
+    }
+
+    fun updateReport33Layout(layout: TableLayoutConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(report33Layout = layout))
+        }
+    }
+
+    fun restoreDefaultRegisterHeaders() {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(registerHeaders = DefaultConfig.defaultRegisterHeaders()))
+        }
+    }
+
+    fun restoreDefaultReport33Headers() {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(report33Headers = DefaultConfig.defaultReport33Headers()))
+        }
+    }
+
+    fun updateManualTokenValue(tokenId: String, value: String) {
+        _uiState.update { state ->
+            val nextTokens = state.config.customTokens.map { t ->
+                if (t.id == tokenId) t.copy(value = value) else t
+            }
+            state.copy(config = state.config.copy(customTokens = nextTokens))
+        }
+    }
+
     fun updateRowLimits(defaultRows: Int, maxEvents: Int, maxFeeders: Int) {
         val safeMaxEv = maxEvents.coerceIn(1, 500)
         val safeDefEv = defaultRows.coerceIn(1, safeMaxEv)
@@ -944,8 +1001,20 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { s ->
             val list = s.config.customTokens.toMutableList()
             val idx = list.indexOfFirst { it.id == saved.id }
+            val oldKey = if (idx >= 0) list[idx].key else ""
             if (idx >= 0) list[idx] = saved else list.add(saved)
-            s.copy(config = s.config.copy(customTokens = list))
+            val baseConfig = s.config.copy(customTokens = list)
+            if (oldKey.isNotBlank() && oldKey != cleanKey) {
+                val (syncedConfig, syncedTabData) = ReferenceSyncEngine.propagateTokenRename(
+                    config = baseConfig,
+                    customTabData = s.customTabData,
+                    oldKey = oldKey,
+                    newKey = cleanKey
+                )
+                s.copy(config = syncedConfig, customTabData = syncedTabData)
+            } else {
+                s.copy(config = baseConfig)
+            }
         }
         return null
     }
@@ -991,12 +1060,35 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 places.add("Register column: ${col.header.ifBlank { col.id }}")
             }
         }
+        for (rh in state.config.registerHeaders) {
+            if (rh.staticOverride.contains(ref, ignoreCase = true)) {
+                places.add("Register built-in col: ${rh.label.ifBlank { rh.id }}")
+            }
+        }
+        for (h in state.config.report33Headers) {
+            if (h.overrideExpr.contains(ref, ignoreCase = true)) {
+                places.add("33 kV built-in col: ${h.label.ifBlank { h.id }}")
+            }
+        }
         for (other in state.config.customTokens) {
             if (other.key.equals(tokenKey, ignoreCase = true)) continue
             if (other.value.contains(ref, ignoreCase = true) ||
                 other.spec?.fallbackText?.contains(ref, ignoreCase = true) == true
             ) {
                 places.add("Token {${other.key}}")
+            }
+            other.conditionalSpec?.let { cs ->
+                val hit = cs.elseValue.contains(ref, ignoreCase = true) ||
+                    (cs.elseSource.equals("TOKEN", true) && cs.elseColumn.equals(tokenKey, true)) ||
+                    cs.branches.any { b ->
+                        b.resultValue.contains(ref, ignoreCase = true) ||
+                            (b.resultSource.equals("TOKEN", true) && b.resultColumn.equals(tokenKey, true)) ||
+                            b.clauses.any { c ->
+                                (c.source.equals("TOKEN", true) && c.column.equals(tokenKey, true)) ||
+                                    (c.compareSource.equals("TOKEN", true) && c.compareColumn.equals(tokenKey, true))
+                            }
+                    }
+                if (hit) places.add("Conditional Token {${other.key}}")
             }
         }
         val cleanKey = tokenKey.trim()
@@ -1052,6 +1144,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     customRegisterColumns = defaults.customRegisterColumns,
                     eventsLayout = defaults.eventsLayout,
                     feedersLayout = defaults.feedersLayout,
+                    registerLayout = defaults.registerLayout,
+                    report33Layout = defaults.report33Layout,
                     eventsExtraColumns = defaults.eventsExtraColumns,
                     feedersExtraColumns = defaults.feedersExtraColumns,
                     report33ExtraColumns = defaults.report33ExtraColumns,

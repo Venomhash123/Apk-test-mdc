@@ -117,7 +117,8 @@ fun PdfExportDialog(
                                     output = out,
                                     titleOverride = resolveTitle(registerTitleTpl),
                                     registerHeaders = state.config.registerHeaders,
-                                    customRegisterColumns = state.config.customRegisterColumns
+                                    customRegisterColumns = state.config.customRegisterColumns,
+                                    layout = state.config.registerLayout
                                 )
                                 PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33Pdf(
                                     date = state.date,
@@ -125,7 +126,8 @@ fun PdfExportDialog(
                                     headers = state.config.report33Headers,
                                     output = out,
                                     titleOverride = resolveTitle(report33TitleTpl),
-                                    extraColumns = state.config.report33ExtraColumns
+                                    extraColumns = state.config.report33ExtraColumns,
+                                    layout = state.config.report33Layout
                                 )
                             }
                         } ?: throw IllegalStateException("Output stream unavailable")
@@ -162,7 +164,8 @@ fun PdfExportDialog(
                             feeders = state.feeders,
                             titleOverride = resolveTitle(registerTitleTpl),
                             registerHeaders = state.config.registerHeaders,
-                            customRegisterColumns = state.config.customRegisterColumns
+                            customRegisterColumns = state.config.customRegisterColumns,
+                            layout = state.config.registerLayout
                         )
                         PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33PdfToCache(
                             context = context,
@@ -170,7 +173,8 @@ fun PdfExportDialog(
                             rows = state.report33Rows,
                             headers = state.config.report33Headers,
                             titleOverride = resolveTitle(report33TitleTpl),
-                            extraColumns = state.config.report33ExtraColumns
+                            extraColumns = state.config.report33ExtraColumns,
+                            layout = state.config.report33Layout
                         )
                     }
                     FileProvider.getUriForFile(

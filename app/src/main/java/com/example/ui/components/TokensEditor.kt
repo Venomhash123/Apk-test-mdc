@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.engine.DefaultTokensCatalog
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CustomTokenConfig
@@ -48,6 +49,12 @@ import com.example.core.model.FeederRow
 import com.example.core.model.TokenStatus
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Rule
 
 @Composable
 fun TokensEditor(
@@ -66,8 +73,32 @@ fun TokensEditor(
 
     var showNewModeChooser by remember { mutableStateOf(false) }
     var editingToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
+    var editingManualToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
+    var editingCondToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
     var showListBuilder by remember { mutableStateOf(false) }
+    var showManualBuilder by remember { mutableStateOf(false) }
+    var showCondBuilder by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<CustomTokenConfig?>(null) }
+    var subTab by remember { mutableStateOf("custom") } // custom | manual | defaults
+    var defaultSearch by remember { mutableStateOf("") }
+
+    val defaultCatalog = remember(tokenContext) { DefaultTokensCatalog.buildCatalog(tokenContext) }
+    val filteredDefaults = remember(defaultCatalog, defaultSearch) {
+        val q = defaultSearch.trim().lowercase()
+        if (q.isEmpty()) defaultCatalog else defaultCatalog.filter {
+            it.key.lowercase().contains(q) ||
+                it.label.lowercase().contains(q) ||
+                it.category.lowercase().contains(q) ||
+                it.sourceDescription.lowercase().contains(q) ||
+                it.whereUsed.lowercase().contains(q)
+        }
+    }
+    val shownTokens = remember(tokens, subTab) {
+        when (subTab) {
+            "manual" -> tokens.filter { it.manualSpec != null }
+            else -> tokens
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -79,7 +110,7 @@ fun TokensEditor(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Custom Tokens (${tokens.size})",
+                text = "Tokens (${tokens.size})",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
@@ -88,7 +119,7 @@ fun TokensEditor(
                 onClick = { showNewModeChooser = true },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
+                    .heightIn(min = 36.dp)
                     .testTag("add_new_token_btn")
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -97,7 +128,102 @@ fun TokensEditor(
             }
         }
 
-        if (tokens.isEmpty()) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(
+                selected = subTab == "custom",
+                onClick = { subTab = "custom" },
+                label = { Text("All Custom (${tokens.size})", fontSize = 10.5.sp) },
+                modifier = Modifier.testTag("tokens_subtab_custom")
+            )
+            FilterChip(
+                selected = subTab == "manual",
+                onClick = { subTab = "manual" },
+                label = { Text("Manual (${tokens.count { it.manualSpec != null }})", fontSize = 10.5.sp) },
+                modifier = Modifier.testTag("tokens_subtab_manual")
+            )
+            FilterChip(
+                selected = subTab == "defaults",
+                onClick = { subTab = "defaults" },
+                label = { Text("Default Tokens (${defaultCatalog.size})", fontSize = 10.5.sp) },
+                modifier = Modifier.testTag("tokens_subtab_defaults")
+            )
+        }
+
+        if (subTab == "defaults") {
+            OutlinedTextField(
+                value = defaultSearch,
+                onValueChange = { defaultSearch = it },
+                label = { Text("Search default token / sheet / source") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("tokens_defaults_search")
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp, max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(filteredDefaults, key = { "${it.category}_${it.key}" }) { info ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, extra.gridBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${info.token} · ${info.label}",
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.surface
+                                ) {
+                                    Text(
+                                        text = info.category,
+                                        fontSize = 9.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Source (kahan se milta hai): ${info.sourceDescription}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Where used (kahan sthapit hai): ${info.whereUsed}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (info.liveSample.isNotBlank()) {
+                                Text(
+                                    text = "Live value: ${info.liveSample}",
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 9.5.sp,
+                                    color = extra.validBadgeText
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (shownTokens.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -127,7 +253,7 @@ fun TokensEditor(
                     .heightIn(min = 180.dp, max = 340.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                items(tokens, key = { it.id }) { tok ->
+                items(shownTokens, key = { it.id }) { tok ->
                     val eval = results[tok.key.lowercase()]
                     val isBroken = eval?.status == TokenStatus.BROKEN || eval?.status == TokenStatus.CYCLE
                     val isModeE = eval?.status == TokenStatus.MODE_E
@@ -214,7 +340,13 @@ fun TokensEditor(
                                 }
                                 Spacer(Modifier.weight(1f))
                                 OutlinedButton(
-                                    onClick = { editingToken = tok },
+                                    onClick = {
+                                        when {
+                                            tok.manualSpec != null -> editingManualToken = tok
+                                            tok.conditionalSpec != null -> editingCondToken = tok
+                                            else -> editingToken = tok
+                                        }
+                                    },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                     modifier = Modifier
                                         .heightIn(min = 30.dp)
@@ -279,6 +411,32 @@ fun TokensEditor(
                         Spacer(Modifier.width(6.dp))
                         Text("List se banao")
                     }
+                    OutlinedButton(
+                        onClick = {
+                            showNewModeChooser = false
+                            showManualBuilder = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("token_mode_manual")
+                    ) {
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Manual Entry Global Token (Inputs tab)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showNewModeChooser = false
+                            showCondBuilder = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("token_mode_conditional")
+                    ) {
+                        Icon(Icons.Rounded.Rule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Cross-Tab / Conditional Rule Token")
+                    }
                 }
             },
             confirmButton = {
@@ -294,6 +452,44 @@ fun TokensEditor(
             tokenContext = tokenContext,
             onSave = onSaveToken,
             onDismiss = { showListBuilder = false }
+        )
+    }
+
+    if (showManualBuilder) {
+        ManualTokenBuilderDialog(
+            existingToken = null,
+            allTokens = tokens,
+            onDismiss = { showManualBuilder = false },
+            onSave = onSaveToken
+        )
+    }
+
+    if (showCondBuilder) {
+        ConditionalTokenBuilderDialog(
+            existingToken = null,
+            allTokens = tokens,
+            tokenContext = tokenContext,
+            onDismiss = { showCondBuilder = false },
+            onSave = onSaveToken
+        )
+    }
+
+    editingManualToken?.let { tok ->
+        ManualTokenBuilderDialog(
+            existingToken = tok,
+            allTokens = tokens,
+            onDismiss = { editingManualToken = null },
+            onSave = onSaveToken
+        )
+    }
+
+    editingCondToken?.let { tok ->
+        ConditionalTokenBuilderDialog(
+            existingToken = tok,
+            allTokens = tokens,
+            tokenContext = tokenContext,
+            onDismiss = { editingCondToken = null },
+            onSave = onSaveToken
         )
     }
 

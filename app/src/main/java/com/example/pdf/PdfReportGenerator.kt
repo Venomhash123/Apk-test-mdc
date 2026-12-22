@@ -17,6 +17,7 @@ import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RegisterRow
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
+import com.example.core.model.TableLayoutConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
@@ -72,10 +73,13 @@ object PdfReportGenerator {
         output: OutputStream,
         titleOverride: String = "",
         registerHeaders: List<RegisterHeaderConfig> = emptyList(),
-        customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList()
+        customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList(),
+        layout: TableLayoutConfig? = null
     ) {
         val resolvedBlocks = PdfLayoutModel.resolveRegisterPdfBlocks(blocks, feeders)
-        val cols = PdfLayoutModel.computeRegisterPdfColumns(registerHeaders, customRegisterColumns, tableW)
+        val cols = PdfLayoutModel.computeRegisterPdfColumns(registerHeaders, customRegisterColumns, tableW, layout)
+        val showHeading = layout?.showBlockHeading ?: true
+        val showNotes = layout?.showNotes ?: true
 
         val blockPalette = listOf(
             Color.rgb(219, 234, 254) to Color.rgb(30, 58, 138),
@@ -89,8 +93,10 @@ object PdfReportGenerator {
         val items = mutableListOf<RegDrawItem>()
         resolvedBlocks.forEachIndexed { idx, block ->
             val (bg, fg) = blockPalette[idx % blockPalette.size]
-            items.add(RegDrawItem.BlockHeader(block.heading, bg, fg))
-            if (block.note.isNotBlank()) {
+            if (showHeading) {
+                items.add(RegDrawItem.BlockHeader(block.heading, bg, fg))
+            }
+            if (showNotes && block.note.isNotBlank()) {
                 items.add(RegDrawItem.BlockNote(block.note))
             }
             block.rows.forEachIndexed { rIdx, r ->
@@ -243,9 +249,10 @@ object PdfReportGenerator {
         headers: List<Report33HeaderConfig>,
         output: OutputStream,
         titleOverride: String = "",
-        extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList()
+        extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList(),
+        layout: TableLayoutConfig? = null
     ) {
-        val cols = PdfLayoutModel.computeReport33PdfColumns(headers, tableW, extraColumns)
+        val cols = PdfLayoutModel.computeReport33PdfColumns(headers, tableW, extraColumns, layout)
         val titleBlockH = 38f
         val headerH = 28f
         val maxContentY = pageH - marginBottom - 14f
@@ -372,7 +379,8 @@ object PdfReportGenerator {
         feeders: List<FeederRow>,
         titleOverride: String = "",
         registerHeaders: List<RegisterHeaderConfig> = emptyList(),
-        customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList()
+        customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList(),
+        layout: TableLayoutConfig? = null
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.registerPdfFileName(date))
@@ -384,7 +392,8 @@ object PdfReportGenerator {
                 output = out,
                 titleOverride = titleOverride,
                 registerHeaders = registerHeaders,
-                customRegisterColumns = customRegisterColumns
+                customRegisterColumns = customRegisterColumns,
+                layout = layout
             )
         }
         return file
@@ -396,12 +405,13 @@ object PdfReportGenerator {
         rows: List<Report33Row>,
         headers: List<Report33HeaderConfig>,
         titleOverride: String = "",
-        extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList()
+        extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList(),
+        layout: TableLayoutConfig? = null
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.report33PdfFileName(date))
         FileOutputStream(file).use { out ->
-            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride, extraColumns = extraColumns)
+            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride, extraColumns = extraColumns, layout = layout)
         }
         return file
     }

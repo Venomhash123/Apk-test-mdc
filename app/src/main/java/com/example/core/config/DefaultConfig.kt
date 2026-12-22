@@ -228,6 +228,34 @@ object DefaultConfig {
         wrapText = false
     )
 
+    fun defaultRegisterLayout(): TableLayoutConfig = TableLayoutConfig(
+        columnWidths = emptyMap(),
+        rowHeightDp = 0,
+        fontSizeSp = 9.0f,
+        wrapText = true,
+        headerHeightDp = 0,
+        showBlockHeading = true,
+        showNotes = true,
+        showTotalsRow = false,
+        pdfOrientation = "landscape",
+        pdfMarginPt = 20,
+        pdfFontSizeSp = 0f
+    )
+
+    fun defaultReport33Layout(): TableLayoutConfig = TableLayoutConfig(
+        columnWidths = emptyMap(),
+        rowHeightDp = 0,
+        fontSizeSp = 9.5f,
+        wrapText = true,
+        headerHeightDp = 0,
+        showBlockHeading = true,
+        showNotes = true,
+        showTotalsRow = false,
+        pdfOrientation = "landscape",
+        pdfMarginPt = 24,
+        pdfFontSizeSp = 0f
+    )
+
     fun sampleDayEvents(defaultRows: Int = 12): List<EventRow> {
         val sample = listOf(
             EventRow(nextEventId(0), cbNo = "1", se = "0500", flag = "oc", tak = "0630", type = "TR", side = "D"),
@@ -258,7 +286,9 @@ object DefaultConfig {
             textTemplates = listOf(tpl),
             activeTextTemplateId = tpl.id,
             eventsLayout = defaultEventsLayout(),
-            feedersLayout = defaultFeedersLayout()
+            feedersLayout = defaultFeedersLayout(),
+            registerLayout = defaultRegisterLayout(),
+            report33Layout = defaultReport33Layout()
         )
     }
 }

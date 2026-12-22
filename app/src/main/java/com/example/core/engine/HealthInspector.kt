@@ -39,12 +39,14 @@ enum class CustomizeFixTarget {
     TEXT_TEMPLATE,
     HEADERS,
     REG_COLS,
+    REPORT33_COLS,
     EXTRA_COLS,
     HIGHLIGHTS,
     LAYOUT,
     TOKENS,
     CUSTOM_TABS,
-    HISTORY
+    HISTORY,
+    MANUAL_INPUTS
 }
 
 data class HealthIssue(
@@ -53,7 +55,8 @@ data class HealthIssue(
     val category: String,
     val title: String,
     val reason: String,
-    val fixTarget: CustomizeFixTarget
+    val fixTarget: CustomizeFixTarget,
+    val solution: String = ""
 )
 
 data class ValidationFeedback(
@@ -80,7 +83,7 @@ object HealthInspector {
             emptyMap()
         }
 
-        // 1. Custom Tokens (BROKEN, CYCLE, MODE_E, duplicate key)
+        // 1. Custom Tokens (BROKEN, CYCLE, MODE_E, duplicate key, manual validation, conditional checks)
         val seenKeys = HashSet<String>()
         for (tok in config.customTokens) {
             val kLow = tok.key.trim().lowercase()
@@ -92,10 +95,134 @@ object HealthInspector {
                         category = "Tokens",
                         title = "Duplicate token: {${tok.key}}",
                         reason = "{${tok.key}} naam ka token ek se zyada baar bana hua hai.",
-                        fixTarget = CustomizeFixTarget.TOKENS
+                        fixTarget = CustomizeFixTarget.TOKENS,
+                        solution = "Customize > Tokens me jaakar duplicate token ka naam badlein ya ek copy delete karein."
                     )
                 )
             }
+            if (tok.key.trim().isEmpty() || !VALID_TOKEN_KEY_REGEX.matches(tok.key.trim())) {
+                issues.add(
+                    HealthIssue(
+                        id = "tok_key_${tok.id}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Tokens",
+                        title = "Invalid token key: \"${tok.key}\"",
+                        reason = "Token naam me space ya special symbol hai — sirf A–Z, 0–9 aur _ allowed hain.",
+                        fixTarget = CustomizeFixTarget.TOKENS,
+                        solution = "Tokens tab me is token ka naam edit karke bina space wala simple naam rakhein (e.g. peak_load)."
+                    )
+                )
+            }
+
+            // Manual entry global token checks
+            val mSpec = tok.manualSpec
+            if (mSpec != null) {
+                val effective = tok.value.trim().ifBlank { mSpec.defaultValue.trim() }
+                val check = ManualTokenValidator.validate(effective, mSpec)
+                if (!check.isValid) {
+                    issues.add(
+                        HealthIssue(
+                            id = "tok_man_${tok.id}",
+                            severity = HealthSeverity.ERROR,
+                            category = "Manual Inputs",
+                            title = "Manual token {${tok.key}}: ${check.error}",
+                            reason = check.cause,
+                            fixTarget = if (effective.isEmpty() || mSpec.customRegex.isBlank()) CustomizeFixTarget.MANUAL_INPUTS else CustomizeFixTarget.TOKENS,
+                            solution = check.solution
+                        )
+                    )
+                }
+                if (mSpec.inputType == com.example.core.model.ManualInputType.DROPDOWN && mSpec.options.isEmpty()) {
+                    issues.add(
+                        HealthIssue(
+                            id = "tok_man_opts_${tok.id}",
+                            severity = HealthSeverity.WARNING,
+                            category = "Manual Inputs",
+                            title = "Manual token {${tok.key}} dropdown list khali hai",
+                            reason = "Dropdown type chuna hai par koi option add nahi kiya gaya.",
+                            fixTarget = CustomizeFixTarget.TOKENS,
+                            solution = "Customize > Tokens me is token ko edit karke kam se kam ek option add karein."
+                        )
+                    )
+                }
+                continue
+            }
+
+            // Cross-tab conditional token checks
+            val cSpec = tok.conditionalSpec
+            if (cSpec != null) {
+                if (cSpec.branches.isEmpty()) {
+                    issues.add(
+                        HealthIssue(
+                            id = "tok_cond_empty_${tok.id}",
+                            severity = HealthSeverity.WARNING,
+                            category = "Tokens",
+                            title = "Conditional token {${tok.key}} me koi condition nahi hai",
+                            reason = "Koi IF branch nahi bani hai, isliye hamesha ELSE value return hogi.",
+                            fixTarget = CustomizeFixTarget.TOKENS,
+                            solution = "Customize > Tokens me is rule token me kam se kam ek condition branch add karein."
+                        )
+                    )
+                }
+                val cycle = TokenEngine.detectCycle(tok, config.customTokens)
+                if (cycle != null) {
+                    issues.add(
+                        HealthIssue(
+                            id = "tok_cond_cycle_${tok.id}",
+                            severity = HealthSeverity.ERROR,
+                            category = "Tokens",
+                            title = "Conditional token {${tok.key}} me cycle loop mila",
+                            reason = "Reference loop: ${cycle.joinToString(" → ")}",
+                            fixTarget = CustomizeFixTarget.TOKENS,
+                            solution = "Is condition ya result se apne aap (ya loop wale token) ka reference hatayein."
+                        )
+                    )
+                }
+                cSpec.branches.forEachIndexed { bi, br ->
+                    if (br.clauses.isEmpty()) {
+                        issues.add(
+                            HealthIssue(
+                                id = "tok_cond_br_${tok.id}_$bi",
+                                severity = HealthSeverity.WARNING,
+                                category = "Tokens",
+                                title = "Conditional {${tok.key}} branch ${bi + 1} me shart nahi hai",
+                                reason = "Branch \"${br.name.ifBlank { "Rule ${bi + 1}" }}\" khali hone se ignore ho jayegi.",
+                                fixTarget = CustomizeFixTarget.TOKENS,
+                                solution = "Is branch me kam se kam ek source condition add karein ya branch delete karein."
+                            )
+                        )
+                    }
+                    br.clauses.forEachIndexed { ci, cl ->
+                        if (cl.source.equals("TOKEN", true) && cl.column.isNotBlank() && cl.column.trim().lowercase() !in tokenByKey) {
+                            issues.add(
+                                HealthIssue(
+                                    id = "tok_cond_ref_${tok.id}_${bi}_$ci",
+                                    severity = HealthSeverity.ERROR,
+                                    category = "Tokens",
+                                    title = "Conditional {${tok.key}} me missing token {${cl.column}}",
+                                    reason = "Condition jis token ko check kar rahi hai wo delete ho chuka hai ya naam galat hai.",
+                                    fixTarget = CustomizeFixTarget.TOKENS,
+                                    solution = "Branch ${bi + 1} ki condition me valid token chunein ya missing token dobara banayein."
+                                )
+                            )
+                        }
+                        if (ConditionalTokenEvaluator.opNeedsSourceB(cl.op) && cl.compareSource.isBlank()) {
+                            issues.add(
+                                HealthIssue(
+                                    id = "tok_cond_srcb_${tok.id}_${bi}_$ci",
+                                    severity = HealthSeverity.ERROR,
+                                    category = "Tokens",
+                                    title = "Conditional {${tok.key}} me doosra source (B) nahi chuna",
+                                    reason = "\"${cl.op}\" comparison ke liye Source A aur Source B dono chahiye.",
+                                    fixTarget = CustomizeFixTarget.TOKENS,
+                                    solution = "Condition me Source B (tab/sheet) aur column select karein."
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
             val ev = tokenEvals[kLow]
             if (ev != null) {
                 when (ev.status) {
@@ -107,7 +234,12 @@ object HealthInspector {
                                 category = "Tokens",
                                 title = "Token {${tok.key}} kaam nahi kar raha",
                                 reason = ev.reason.ifBlank { "Target feeder/column ya linked token delete ho chuka hai." },
-                                fixTarget = CustomizeFixTarget.TOKENS
+                                fixTarget = CustomizeFixTarget.TOKENS,
+                                solution = if (ev.status == TokenStatus.CYCLE) {
+                                    "Tokens tab me is token ka circular reference ({token} loop) hatayein."
+                                } else {
+                                    "Tokens tab me is token ko edit karke sahi feeder, sheet column ya tab dobara chunein."
+                                }
                             )
                         )
                     }
@@ -119,7 +251,8 @@ object HealthInspector {
                                 category = "Tokens",
                                 title = "Token {${tok.key}} abhi Mode E me ruka hai",
                                 reason = ev.reason.ifBlank { "Report (R) mode chalu karne par hi iski value niklegi." },
-                                fixTarget = CustomizeFixTarget.TOKENS
+                                fixTarget = CustomizeFixTarget.TOKENS,
+                                solution = "Top bar me E/R toggle se Report (R) mode ON karein taki Register/33kV data calculate ho."
                             )
                         )
                     }
@@ -159,7 +292,8 @@ object HealthInspector {
                     category = "Dropdowns",
                     title = "Flag \"$code\" dropdown list me nahi hai",
                     reason = "Events me $count jagah \"$code\" likha hai, par Dropdowns list me ye code maujood nahi hai.",
-                    fixTarget = CustomizeFixTarget.DROPDOWNS
+                    fixTarget = CustomizeFixTarget.DROPDOWNS,
+                    solution = "Dropdowns tab me \"$code\" flag add karein ya Events sheet me sahi code chunein."
                 )
             )
         }
@@ -171,7 +305,8 @@ object HealthInspector {
                     category = "Dropdowns",
                     title = "Type \"$code\" dropdown list me nahi hai",
                     reason = "Events me $count jagah \"$code\" likha hai, par Type dropdown me ye code nahi hai.",
-                    fixTarget = CustomizeFixTarget.DROPDOWNS
+                    fixTarget = CustomizeFixTarget.DROPDOWNS,
+                    solution = "Dropdowns tab me Type \"$code\" add karein ya Events row ko sahi Type se update karein."
                 )
             )
         }
@@ -183,12 +318,13 @@ object HealthInspector {
                     category = "Dropdowns",
                     title = "Side \"$code\" dropdown list me nahi hai",
                     reason = "Events me $count jagah \"$code\" likha hai, par Side dropdown me ye code nahi hai.",
-                    fixTarget = CustomizeFixTarget.DROPDOWNS
+                    fixTarget = CustomizeFixTarget.DROPDOWNS,
+                    solution = "Dropdowns tab me Side \"$code\" add karein ya Events row me D/T chunein."
                 )
             )
         }
 
-        // 3. Column Validation Rules invalid regex
+        // 3. Column Validation Rules (regex + min/max)
         for (rule in config.columnRules.orderedList()) {
             val pat = rule.customRegex.trim()
             if (pat.isNotEmpty()) {
@@ -201,10 +337,24 @@ object HealthInspector {
                             category = "Column Rules",
                             title = "${rule.label} ka Regex galat hai",
                             reason = err,
-                            fixTarget = CustomizeFixTarget.RULES
+                            fixTarget = CustomizeFixTarget.RULES,
+                            solution = "Rules tab me ${rule.label} ka Regex pattern sudharein ya khali chhod dein."
                         )
                     )
                 }
+            }
+            if (rule.minLength > 0 && rule.maxLength > 0 && rule.minLength > rule.maxLength) {
+                issues.add(
+                    HealthIssue(
+                        id = "rule_len_${rule.key.key}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Column Rules",
+                        title = "${rule.label} me Min (${rule.minLength}) > Max (${rule.maxLength})",
+                        reason = "Minimum length maximum se badi hone par koi bhi entry valid nahi hogi.",
+                        fixTarget = CustomizeFixTarget.RULES,
+                        solution = "Rules tab me Min length ko Max length ke barabar ya chhota karein."
+                    )
+                )
             }
         }
 
@@ -229,7 +379,8 @@ object HealthInspector {
                         category = "Remarks",
                         title = "Remarks ($lbl) me {${ri.key}} error",
                         reason = ri.reason,
-                        fixTarget = CustomizeFixTarget.REMARKS
+                        fixTarget = CustomizeFixTarget.REMARKS,
+                        solution = "Remarks tab me ($lbl) template se galat {${ri.key}} hatakar sahi placeholder ya saved token chunein."
                     )
                 )
             }
@@ -244,7 +395,8 @@ object HealthInspector {
                         category = "Remarks",
                         title = "Remark rule \"${rule.name}\" me {${ri.key}} error",
                         reason = ri.reason,
-                        fixTarget = CustomizeFixTarget.REMARKS
+                        fixTarget = CustomizeFixTarget.REMARKS,
+                        solution = "Remarks tab me \"${rule.name}\" rule edit karke valid placeholder dalein."
                     )
                 )
             }
@@ -256,7 +408,8 @@ object HealthInspector {
                         category = "Remarks",
                         title = "Remark rule \"${rule.name}\" ka template khali hai",
                         reason = "Template khali hone se ye rule match hone par bhi koi remark nahi banega.",
-                        fixTarget = CustomizeFixTarget.REMARKS
+                        fixTarget = CustomizeFixTarget.REMARKS,
+                        solution = "Remarks tab me template me text/placeholders dalein (e.g. {range} {type})."
                     )
                 )
             }
@@ -273,13 +426,75 @@ object HealthInspector {
                         category = "Text Templates",
                         title = "Template \"${tpl.name.ifBlank { tpl.id }}\" me galti",
                         reason = err,
-                        fixTarget = CustomizeFixTarget.TEXT_TEMPLATE
+                        fixTarget = CustomizeFixTarget.TEXT_TEMPLATE,
+                        solution = "Text Tpl tab me template kholkar sirf valid built-in tokens (Default Tokens list dekhein) ya active custom tokens use karein."
                     )
                 )
             }
         }
 
-        // 6. Custom Register Columns
+        // 6a. Built-in Register Columns
+        val activeRegHeaders = config.registerHeaders.filter { !it.deleted }
+        if (config.registerHeaders.isNotEmpty() && activeRegHeaders.none { it.visible }) {
+            issues.add(
+                HealthIssue(
+                    id = "reg_all_hidden",
+                    severity = HealthSeverity.WARNING,
+                    category = "Reg Cols",
+                    title = "Register ke saare columns hide/delete ho gaye hain",
+                    reason = "Ek bhi built-in Register column visible nahi hai, isliye table khali dikhega.",
+                    fixTarget = CustomizeFixTarget.REG_COLS,
+                    solution = "Reg Cols tab me kam se kam ek column visible karein ya 'Restore Defaults' dabayein."
+                )
+            )
+        }
+        for (rh in activeRegHeaders) {
+            if (rh.visible && rh.label.isBlank()) {
+                issues.add(
+                    HealthIssue(
+                        id = "reg_hdr_blank_${rh.id}",
+                        severity = HealthSeverity.WARNING,
+                        category = "Reg Cols",
+                        title = "Register column (${rh.id}) ka header khali hai",
+                        reason = "Header text khali hone se Register table aur PDF me column bina naam ke dikhega.",
+                        fixTarget = CustomizeFixTarget.REG_COLS,
+                        solution = "Reg Cols ya Headers tab me is column ke liye ek clear header naam likhein."
+                    )
+                )
+            }
+            if (rh.staticOverride.contains('{')) {
+                for (k in TokenEngine.extractTokenKeys(rh.staticOverride)) {
+                    val ev = tokenEvals[k.lowercase()]
+                    if (k.lowercase() !in tokenByKey) {
+                        issues.add(
+                            HealthIssue(
+                                id = "reg_ov_miss_${rh.id}_$k",
+                                severity = HealthSeverity.ERROR,
+                                category = "Reg Cols",
+                                title = "Register (${rh.label.ifBlank { rh.id }}) override me {$k} nahi mila",
+                                reason = "Static override me likha token delete ho chuka hai ya naam galat hai.",
+                                fixTarget = CustomizeFixTarget.REG_COLS,
+                                solution = "Reg Cols tab me override text sudharein ya Tokens tab me {$k} banayein."
+                            )
+                        )
+                    } else if (ev != null && (ev.status == TokenStatus.BROKEN || ev.status == TokenStatus.CYCLE)) {
+                        issues.add(
+                            HealthIssue(
+                                id = "reg_ov_bad_${rh.id}_$k",
+                                severity = HealthSeverity.ERROR,
+                                category = "Reg Cols",
+                                title = "Register (${rh.label.ifBlank { rh.id }}) override token {$k} broken hai",
+                                reason = ev.reason,
+                                fixTarget = CustomizeFixTarget.TOKENS,
+                                solution = "Tokens tab me {$k} ko theek karein ya Register column ka override hatayein."
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6b. Custom Register Columns
         for (col in config.customRegisterColumns) {
             val colErrs = validateCustomRegisterColumn(col, config.customTokens, tokenContext)
             for (err in colErrs) {
@@ -290,9 +505,89 @@ object HealthInspector {
                         category = "Reg Cols",
                         title = "Register column \"${col.header}\" me samasya",
                         reason = err,
-                        fixTarget = CustomizeFixTarget.REG_COLS
+                        fixTarget = CustomizeFixTarget.REG_COLS,
+                        solution = "Reg Cols tab me \"${col.header}\" edit karke missing header, types ya broken token sudharein."
                     )
                 )
+            }
+        }
+
+        // 6c. Built-in 33 kV Report Columns
+        val activeR33Headers = config.report33Headers.filter { !it.deleted }
+        if (config.report33Headers.isNotEmpty() && activeR33Headers.none { it.visible }) {
+            issues.add(
+                HealthIssue(
+                    id = "r33_all_hidden",
+                    severity = HealthSeverity.WARNING,
+                    category = "33kV Cols",
+                    title = "33 kV Report ke saare columns hide/delete ho gaye hain",
+                    reason = "Ek bhi 33 kV built-in column visible nahi hai.",
+                    fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                    solution = "33kV Cols tab me columns show karein ya 'Restore Defaults' dabayein."
+                )
+            )
+        }
+        for (h in activeR33Headers) {
+            if (h.visible && h.label.isBlank()) {
+                issues.add(
+                    HealthIssue(
+                        id = "r33_hdr_blank_${h.id}",
+                        severity = HealthSeverity.WARNING,
+                        category = "33kV Cols",
+                        title = "33 kV column (${h.id}) ka header khali hai",
+                        reason = "Header text khali hone se table aur PDF me column label nahi dikhega.",
+                        fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                        solution = "33kV Cols ya Headers tab me is column ka naam likhein."
+                    )
+                )
+            }
+            if (h.minLength > 0 && h.maxLength > 0 && h.minLength > h.maxLength) {
+                issues.add(
+                    HealthIssue(
+                        id = "r33_len_${h.id}",
+                        severity = HealthSeverity.ERROR,
+                        category = "33kV Cols",
+                        title = "33 kV (${h.label.ifBlank { h.id }}) me Min > Max length",
+                        reason = "Min length (${h.minLength}) Max length (${h.maxLength}) se badi hai.",
+                        fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                        solution = "33kV Cols tab me Min length ko Max ke barabar ya chhota karein."
+                    )
+                )
+            }
+            if (h.customRegex.isNotBlank()) {
+                val rErr = validateCustomRegex(h.customRegex).errors.firstOrNull()
+                if (rErr != null) {
+                    issues.add(
+                        HealthIssue(
+                            id = "r33_regex_${h.id}",
+                            severity = HealthSeverity.ERROR,
+                            category = "33kV Cols",
+                            title = "33 kV (${h.label.ifBlank { h.id }}) ka Regex galat hai",
+                            reason = rErr,
+                            fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                            solution = "33kV Cols tab me valid regex syntax dalein ya field khali chhod dein."
+                        )
+                    )
+                }
+            }
+            if (h.overrideExpr.contains('{')) {
+                val builtInsR33 = validPlaceholdersForSource("report33")
+                for (k in TokenEngine.extractTokenKeys(h.overrideExpr)) {
+                    val kl = k.lowercase()
+                    if (kl !in builtInsR33 && kl !in tokenByKey) {
+                        issues.add(
+                            HealthIssue(
+                                id = "r33_ov_miss_${h.id}_$k",
+                                severity = HealthSeverity.ERROR,
+                                category = "33kV Cols",
+                                title = "33 kV (${h.label.ifBlank { h.id }}) override me {$k} nahi mila",
+                                reason = "Override template me likha token/field maujood nahi hai.",
+                                fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                                solution = "33kV Cols tab me valid token/field chunein ya Tokens tab me {$k} banayein."
+                            )
+                        )
+                    }
+                }
             }
         }
 
@@ -319,7 +614,8 @@ object HealthInspector {
                                 category = "Extra Cols (${target.label})",
                                 title = "Extra column \"${col.label}\" (${target.label})",
                                 reason = err,
-                                fixTarget = CustomizeFixTarget.EXTRA_COLS
+                                fixTarget = CustomizeFixTarget.EXTRA_COLS,
+                                solution = "Extra Cols tab me \"${col.label}\" ka formula/operand dobara set karein."
                             )
                         )
                     }
@@ -346,15 +642,52 @@ object HealthInspector {
                             category = "Highlights (${target.label})",
                             title = "Highlight rule \"${rule.name}\" (${target.label})",
                             reason = err,
-                            fixTarget = CustomizeFixTarget.HIGHLIGHTS
+                            fixTarget = CustomizeFixTarget.HIGHLIGHTS,
+                            solution = "Highlights tab me \"${rule.name}\" ki shartein (field/value) sudharein."
                         )
                     )
                 }
             }
         }
 
-        // 9. Custom Tabs
-        val allTabIds = config.customTabs.map { it.id.lowercase() }.toSet() + setOf("events", "reports", "feeders")
+        // 9. Layout sanity checks (Events, Feeders, Register, 33 kV)
+        listOf(
+            "Events" to config.eventsLayout,
+            "Feeders" to config.feedersLayout,
+            "Register" to config.registerLayout,
+            "33 kV" to config.report33Layout
+        ).forEach { (name, layout) ->
+            if (layout.fontSizeSp < 6.5f || layout.fontSizeSp > 18f) {
+                issues.add(
+                    HealthIssue(
+                        id = "layout_font_$name",
+                        severity = HealthSeverity.WARNING,
+                        category = "Layout",
+                        title = "$name layout font size unusual (${layout.fontSizeSp} sp)",
+                        reason = "Font size bahut chhota ya bada hone se text kat sakta hai.",
+                        fixTarget = CustomizeFixTarget.LAYOUT,
+                        solution = "Layout tab me $name ka font size 7.5–13 sp ke beech rakhein ya Reset karein."
+                    )
+                )
+            }
+            val tinyCols = layout.columnWidths.filterValues { it in 1..27 }
+            if (tinyCols.isNotEmpty()) {
+                issues.add(
+                    HealthIssue(
+                        id = "layout_width_$name",
+                        severity = HealthSeverity.WARNING,
+                        category = "Layout",
+                        title = "$name layout me bahut patla column mila",
+                        reason = "Columns (${tinyCols.keys.joinToString(", ")}) ki chaudai 28dp se kam hai.",
+                        fixTarget = CustomizeFixTarget.LAYOUT,
+                        solution = "Layout tab me column width badhayein ya 'Best Fit' / Reset dabayein."
+                    )
+                )
+            }
+        }
+
+        // 10. Custom Tabs
+        val allTabIds = config.customTabs.map { it.id.lowercase() }.toSet() + setOf("events", "reports", "feeders", "inputs")
         val allTextTplIds = config.effectiveTextTemplates().map { it.id.lowercase() }.toSet()
         for (tab in config.customTabs) {
             val errs = validateCustomTab(tab, allTabIds, allTextTplIds, tokenByKey, tokenEvals)
@@ -366,7 +699,8 @@ object HealthInspector {
                         category = "My Tabs",
                         title = "Tab \"${tab.name}\" me error",
                         reason = err,
-                        fixTarget = CustomizeFixTarget.CUSTOM_TABS
+                        fixTarget = CustomizeFixTarget.CUSTOM_TABS,
+                        solution = "My Tabs editor me \"${tab.name}\" kholkar missing column/button target ya formula theek karein."
                     )
                 )
             }
@@ -989,7 +1323,12 @@ object HealthInspector {
         val rawCombined = listOf(template.headerTemplate, template.itemTemplate, template.footerTemplate)
             .filter { it.isNotBlank() }
             .joinToString("\n")
-        val exportIssues = TokenEngine.validateBeforeExport(listOf(rawCombined), customTokens, tokenContext)
+        val exportIssues = TokenEngine.validateBeforeExport(
+            textsToScan = listOf(rawCombined),
+            tokens = customTokens,
+            context = tokenContext,
+            builtInKeysLower = builtInsForSrc + setOf("date", "totalrows", "rowindex")
+        )
         for (iss in exportIssues) {
             errors.add(iss.message)
         }

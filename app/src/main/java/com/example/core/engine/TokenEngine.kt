@@ -48,6 +48,8 @@ object TokenSources {
     const val FEEDERS = "FEEDERS"
     const val META = "META"
     const val STATIC = "STATIC"
+    const val MANUAL = "MANUAL"
+    const val CONDITIONAL = "CONDITIONAL"
 }
 
 object TokenEngine {
@@ -118,6 +120,18 @@ object TokenEngine {
             val refs = ArrayList<String>()
             refs.addAll(extractTokenKeys(tok.value))
             tok.spec?.fallbackText?.let { refs.addAll(extractTokenKeys(it)) }
+            tok.conditionalSpec?.let { cs ->
+                refs.addAll(extractTokenKeys(cs.elseValue))
+                if (cs.elseSource.equals("TOKEN", true) && cs.elseColumn.isNotBlank()) refs.add(cs.elseColumn.trim())
+                cs.branches.forEach { b ->
+                    refs.addAll(extractTokenKeys(b.resultValue))
+                    if (b.resultSource.equals("TOKEN", true) && b.resultColumn.isNotBlank()) refs.add(b.resultColumn.trim())
+                    b.clauses.forEach { c ->
+                        if (c.source.equals("TOKEN", true) && c.column.isNotBlank()) refs.add(c.column.trim())
+                        if (c.compareSource.equals("TOKEN", true) && c.compareColumn.isNotBlank()) refs.add(c.compareColumn.trim())
+                    }
+                }
+            }
             return refs.map { it.lowercase() }.filter { it in byKey }
         }
 
@@ -283,7 +297,7 @@ object TokenEngine {
         visiting = HashSet()
     )
 
-    private fun evaluateToken(
+    internal fun evaluateToken(
         token: CustomTokenConfig,
         context: TokenEvalContext,
         allTokensByKey: Map<String, CustomTokenConfig>,
@@ -292,7 +306,13 @@ object TokenEngine {
         visiting: MutableSet<String>
     ): TokenEvalResult {
         val keyLower = token.key.lowercase()
-        val label = token.description.ifBlank { buildPlainSourceLabel(token.spec, context.feeders, context.customTabs) }
+        val label = token.description.ifBlank {
+            when {
+                token.manualSpec != null -> "Manual Input (${token.manualSpec.inputType.label})"
+                token.conditionalSpec != null -> "Cross-tab Rule (${token.conditionalSpec.branches.size} branch)"
+                else -> buildPlainSourceLabel(token.spec, context.feeders, context.customTabs)
+            }
+        }
         val spec = token.spec
 
         if (keyLower in visiting) {
@@ -307,6 +327,59 @@ object TokenEngine {
         }
         visiting.add(keyLower)
         try {
+            // Manual Entry Global Token
+            val mSpec = token.manualSpec
+            if (mSpec != null) {
+                val effective = token.value.trim().ifBlank { mSpec.defaultValue.trim() }
+                val check = ManualTokenValidator.validate(effective, mSpec)
+                val formatted = if (effective.isNotBlank() && mSpec.unit.isNotBlank() && !effective.endsWith(mSpec.unit)) {
+                    "$effective ${mSpec.unit}"
+                } else effective
+                return if (!check.isValid) {
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.BROKEN,
+                        displayValue = effective.ifBlank { "Value chahiye" },
+                        resolvedValue = effective,
+                        reason = check.error,
+                        sourceLabel = label
+                    )
+                } else {
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.OK,
+                        displayValue = formatted.ifBlank { "-" },
+                        resolvedValue = effective,
+                        sourceLabel = label
+                    )
+                }
+            }
+
+            // Cross-Tab Conditional Token
+            val cSpec = token.conditionalSpec
+            if (cSpec != null) {
+                return ConditionalTokenEvaluator.evaluate(
+                    token = token,
+                    spec = cSpec,
+                    context = context,
+                    allTokensByKey = allTokensByKey,
+                    rowFeederId = rowFeederId,
+                    rowCbNo = rowCbNo,
+                    visiting = visiting,
+                    resolveNested = { raw ->
+                        expandNestedTokens(
+                            text = raw,
+                            context = context,
+                            allTokensByKey = allTokensByKey,
+                            rowFeederId = rowFeederId,
+                            rowCbNo = rowCbNo,
+                            visiting = visiting,
+                            onCycle = {}
+                        )
+                    }
+                )
+            }
+
             // Static text token
             if (spec == null || spec.source.equals(TokenSources.STATIC, ignoreCase = true)) {
                 var cycleReason: String? = null

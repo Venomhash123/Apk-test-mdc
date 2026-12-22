@@ -31,11 +31,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ElectricBolt
 import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
@@ -111,6 +113,7 @@ import com.example.ui.components.rememberHairlineDp
 import com.example.ui.screens.CustomTabScreen
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
+import com.example.ui.screens.ManualInputsScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.TextReportDialog
 import com.example.ui.theme.JetBrainsMonoFont
@@ -188,6 +191,8 @@ class MainActivity : ComponentActivity() {
                     onUpdateCustomRegisterColumns = vm::updateCustomRegisterColumns,
                     onUpdateEventsLayout = vm::updateEventsLayout,
                     onUpdateFeedersLayout = vm::updateFeedersLayout,
+                    onUpdateRegisterLayout = vm::updateRegisterLayout,
+                    onUpdateReport33Layout = vm::updateReport33Layout,
                     onUpdateRowLimits = vm::updateRowLimits,
                     onEventCustomCellChange = vm::updateEventCustomCell,
                     onFeederCustomCellChange = vm::updateFeederCustomCell,
@@ -203,6 +208,7 @@ class MainActivity : ComponentActivity() {
                     onResetCustomization = vm::resetCustomizationToDefaults,
                     tokenContext = vm.buildTokenContext(state),
                     onSaveToken = vm::saveCustomToken,
+                    onUpdateManualTokenValue = vm::updateManualTokenValue,
                     onDeleteToken = vm::deleteCustomToken,
                     onFindTokenUsages = vm::findTokenUsages,
                     onFindTokensUsingFeeder = vm::findTokensUsingFeeder,
@@ -263,6 +269,8 @@ private fun ToolkitApp(
     onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit,
     onUpdateEventsLayout: (TableLayoutConfig) -> Unit,
     onUpdateFeedersLayout: (TableLayoutConfig) -> Unit,
+    onUpdateRegisterLayout: (TableLayoutConfig) -> Unit,
+    onUpdateReport33Layout: (TableLayoutConfig) -> Unit,
     onUpdateRowLimits: (Int, Int, Int) -> Unit,
     onEventCustomCellChange: (String, String, String) -> Unit,
     onFeederCustomCellChange: (String, String, String) -> Unit,
@@ -278,6 +286,7 @@ private fun ToolkitApp(
     onResetCustomization: () -> Unit,
     tokenContext: TokenEvalContext,
     onSaveToken: (CustomTokenConfig) -> String?,
+    onUpdateManualTokenValue: (String, String) -> Unit,
     onDeleteToken: (String) -> Unit,
     onFindTokenUsages: (String) -> List<String>,
     onFindTokensUsingFeeder: (FeederRow) -> List<CustomTokenConfig>,
@@ -448,6 +457,7 @@ private fun ToolkitApp(
                                                 "EVENTS" -> onSelectTab(MainTab.EVENTS)
                                                 "REPORTS" -> onSelectTab(MainTab.REPORTS)
                                                 "FEEDERS" -> onSelectTab(MainTab.FEEDERS)
+                                                "INPUTS" -> onSelectTab(MainTab.INPUTS)
                                                 else -> onSelectCustomTab(targetId)
                                             }
                                         },
@@ -502,6 +512,14 @@ private fun ToolkitApp(
                                         findTokensUsingFeeder = onFindTokensUsingFeeder,
                                         onZoomChange = onSheetZoomChange
                                     )
+                                    MainTab.INPUTS -> ManualInputsScreen(
+                                        tokens = state.config.customTokens,
+                                        onUpdateValue = onUpdateManualTokenValue,
+                                        onOpenTokensManager = {
+                                            customizeInitialTarget = CustomizeFixTarget.TOKENS
+                                            showCustomizeDialog = true
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -536,6 +554,9 @@ private fun ToolkitApp(
             onUpdateCustomRegisterColumns = onUpdateCustomRegisterColumns,
             onUpdateEventsLayout = onUpdateEventsLayout,
             onUpdateFeedersLayout = onUpdateFeedersLayout,
+            onUpdateRegisterLayout = onUpdateRegisterLayout,
+            onUpdateReport33Layout = onUpdateReport33Layout,
+            onJumpToManualInputs = { onSelectTab(MainTab.INPUTS) },
             onUpdateRowLimits = onUpdateRowLimits,
             onUpdateExtraColumns = onUpdateExtraColumns,
             onUpdateHighlightRules = onUpdateHighlightRules,
@@ -985,6 +1006,7 @@ private fun TabIcon(
         MainTab.EVENTS -> if (selected) Icons.Rounded.Assignment else Icons.Outlined.Assignment
         MainTab.REPORTS -> if (selected) Icons.Rounded.Description else Icons.Outlined.Description
         MainTab.FEEDERS -> if (selected) Icons.Rounded.ElectricBolt else Icons.Outlined.ElectricBolt
+        MainTab.INPUTS -> if (selected) Icons.Rounded.EditNote else Icons.Outlined.EditNote
     }
     Icon(
         imageVector = icon,
@@ -999,4 +1021,5 @@ private fun tabLabel(tab: MainTab): String = when (tab) {
     MainTab.EVENTS -> stringResource(R.string.tab_events)
     MainTab.REPORTS -> stringResource(R.string.tab_reports)
     MainTab.FEEDERS -> stringResource(R.string.tab_feeders)
+    MainTab.INPUTS -> stringResource(R.string.tab_inputs)
 }

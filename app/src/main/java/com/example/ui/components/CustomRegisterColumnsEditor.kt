@@ -49,6 +49,7 @@ import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.RegisterBlock
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenFormat
 import com.example.ui.theme.LocalToolkitColors
@@ -69,7 +70,9 @@ fun CustomRegisterColumnsEditor(
     registerBlocks: List<RegisterBlock> = emptyList(),
     feeders: List<FeederRow> = emptyList(),
     textTemplates: List<TextTemplateConfig> = emptyList(),
-    onUpdate: (List<CustomRegisterColumnConfig>) -> Unit
+    onUpdate: (List<CustomRegisterColumnConfig>) -> Unit,
+    registerHeaders: List<RegisterHeaderConfig> = emptyList(),
+    onUpdateRegisterHeaders: ((List<RegisterHeaderConfig>) -> Unit)? = null
 ) {
     val extra = LocalToolkitColors.current
     var expandedId by remember { mutableStateOf<String?>(null) }
@@ -81,6 +84,14 @@ fun CustomRegisterColumnsEditor(
             .heightIn(min = 220.dp, max = 380.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (onUpdateRegisterHeaders != null) {
+            item {
+                BuiltInRegisterColumnsSection(
+                    headers = registerHeaders,
+                    onUpdateHeaders = onUpdateRegisterHeaders
+                )
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

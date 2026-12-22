@@ -765,6 +765,13 @@ fun Report33HeadersEditor(
         if (onUpdateRegisterHeaders != null && registerHeaders.isNotEmpty()) {
             item {
                 Text(
+                    text = "Register & 33 kV headers yahan ya 'Reg Cols' / '33kV Cols' tab me edit karne par poori app (screen + PDF) me automatically sync hote hain.",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            item {
+                Text(
                     text = "Register Headers (screen + PDF)",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,

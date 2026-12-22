@@ -214,10 +214,13 @@ fun HealthInspectorTab(
                                         containerColor = if (isErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     ),
                                     modifier = Modifier
-                                        .heightIn(min = 32.dp)
+                                        .heightIn(min = 36.dp)
                                         .testTag("health_fix_${issue.id}")
                                 ) {
-                                    Text("Theek karein", fontSize = 11.sp)
+                                    Text(
+                                        if (issue.fixTarget == CustomizeFixTarget.MANUAL_INPUTS) "Value bharein" else "Theek karein",
+                                        fontSize = 11.sp
+                                    )
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -227,16 +230,31 @@ fun HealthInspectorTab(
                                 }
                             }
                             Text(
-                                text = issue.title,
+                                text = "Error: ${issue.title}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Kyon: ${issue.reason}",
+                                text = "Karan (Cause): ${issue.reason}",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (issue.solution.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = extra.validBadgeBg.copy(alpha = 0.7f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Solution (Upay): ${issue.solution}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = extra.validBadgeText,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

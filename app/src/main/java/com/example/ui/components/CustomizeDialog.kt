@@ -64,6 +64,7 @@ private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val ta
     TEXT_TEMPLATE(R.string.cust_tab_text, "", "cust_tab_text"),
     HEADERS(R.string.cust_tab_headers, "", "cust_tab_headers"),
     REG_COLS(null, "Reg Cols", "cust_tab_reg_cols"),
+    REPORT33_COLS(null, "33kV Cols", "cust_tab_report33_cols"),
     EXTRA_COLS(null, "Extra Cols", "cust_tab_extra_cols"),
     HIGHLIGHTS(null, "Highlights", "cust_tab_highlights"),
     LAYOUT(null, "Layout", "cust_tab_layout"),
@@ -80,10 +81,12 @@ private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val ta
             CustomizeFixTarget.TEXT_TEMPLATE -> TEXT_TEMPLATE
             CustomizeFixTarget.HEADERS -> HEADERS
             CustomizeFixTarget.REG_COLS -> REG_COLS
+            CustomizeFixTarget.REPORT33_COLS -> REPORT33_COLS
             CustomizeFixTarget.EXTRA_COLS -> EXTRA_COLS
             CustomizeFixTarget.HIGHLIGHTS -> HIGHLIGHTS
             CustomizeFixTarget.LAYOUT -> LAYOUT
             CustomizeFixTarget.TOKENS -> TOKENS
+            CustomizeFixTarget.MANUAL_INPUTS -> TOKENS
             CustomizeFixTarget.CUSTOM_TABS -> CUSTOM_TABS
             CustomizeFixTarget.HISTORY -> HISTORY
         }
@@ -110,6 +113,9 @@ fun CustomizeDialog(
     onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit = {},
     onUpdateEventsLayout: (TableLayoutConfig) -> Unit = {},
     onUpdateFeedersLayout: (TableLayoutConfig) -> Unit = {},
+    onUpdateRegisterLayout: (TableLayoutConfig) -> Unit = {},
+    onUpdateReport33Layout: (TableLayoutConfig) -> Unit = {},
+    onJumpToManualInputs: () -> Unit = {},
     onUpdateRowLimits: (defaultRows: Int, maxEvents: Int, maxFeeders: Int) -> Unit = { _, _, _ -> },
     onUpdateExtraColumns: (ExtraTarget, List<ExtraColumnConfig>) -> Unit = { _, _ -> },
     onUpdateHighlightRules: (ExtraTarget, List<HighlightRuleConfig>) -> Unit = { _, _ -> },
@@ -205,7 +211,14 @@ fun CustomizeDialog(
                 when (activeTab) {
                     CustomizeTab.HEALTH -> HealthInspectorTab(
                         issues = healthIssues,
-                        onJumpToFix = { target -> activeTab = CustomizeTab.fromFixTarget(target) }
+                        onJumpToFix = { target ->
+                            if (target == CustomizeFixTarget.MANUAL_INPUTS) {
+                                onDismiss()
+                                onJumpToManualInputs()
+                            } else {
+                                activeTab = CustomizeTab.fromFixTarget(target)
+                            }
+                        }
                     )
                     CustomizeTab.DROPDOWNS -> DropdownsEditor(
                         dropdowns = config.dropdowns,
@@ -250,7 +263,14 @@ fun CustomizeDialog(
                         registerBlocks = state.registerBlocks,
                         feeders = feeders,
                         textTemplates = config.effectiveTextTemplates(),
-                        onUpdate = onUpdateCustomRegisterColumns
+                        onUpdate = onUpdateCustomRegisterColumns,
+                        registerHeaders = config.registerHeaders,
+                        onUpdateRegisterHeaders = onUpdateRegisterHeaders
+                    )
+                    CustomizeTab.REPORT33_COLS -> Report33ColumnsEditor(
+                        headers = config.report33Headers,
+                        onUpdateHeaders = onUpdateReport33Headers,
+                        onJumpToExtraCols = { activeTab = CustomizeTab.EXTRA_COLS }
                     )
                     CustomizeTab.EXTRA_COLS -> ExtraColumnsEditor(
                         eventsColumns = config.eventsExtraColumns,
@@ -292,7 +312,11 @@ fun CustomizeDialog(
                         eventsDefaultRows = config.eventsDefaultRows,
                         eventsMaxRows = config.eventsMaxRows,
                         feedersMaxRows = config.feedersMaxRows,
-                        onUpdateRowLimits = onUpdateRowLimits
+                        onUpdateRowLimits = onUpdateRowLimits,
+                        registerLayout = config.registerLayout,
+                        report33Layout = config.report33Layout,
+                        onUpdateRegisterLayout = onUpdateRegisterLayout,
+                        onUpdateReport33Layout = onUpdateReport33Layout
                     )
                     CustomizeTab.TOKENS -> TokensEditor(
                         tokens = config.customTokens,

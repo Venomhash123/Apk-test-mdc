@@ -133,13 +133,34 @@ data class TextTemplateConfig(
 data class Report33HeaderConfig(
     val id: String,
     val label: String,
-    val visible: Boolean
+    val visible: Boolean,
+    val widthDp: Int = 0,
+    val align: String = "start",
+    val format: TokenFormat = TokenFormat.RAW,
+    val deleted: Boolean = false,
+    val defaultValue: String = "",
+    val required: Boolean = false,
+    val allowedMode: ColumnAllowedMode = ColumnAllowedMode.ANY,
+    val minLength: Int = 0,
+    val maxLength: Int = 0,
+    val customRegex: String = "",
+    val customErrorMsg: String = "",
+    val overrideExpr: String = ""
 )
 
 data class RegisterHeaderConfig(
     val id: String,
     val label: String,
-    val visible: Boolean = true
+    val visible: Boolean = true,
+    val groupLabel: String = "",
+    val subLabels: Map<String, String> = emptyMap(),
+    val widthDp: Int = 0,
+    val align: String = "center",
+    val format: TokenFormat = TokenFormat.HHMM,
+    val deleted: Boolean = false,
+    val staticOverride: String = "",
+    val required: Boolean = false,
+    val customErrorMsg: String = ""
 )
 
 enum class CustomRegScope(val raw: String) {
@@ -183,7 +204,15 @@ data class TableLayoutConfig(
     val columnWidths: Map<String, Int> = emptyMap(),
     val rowHeightDp: Int = 34,
     val fontSizeSp: Float = 9.5f,
-    val wrapText: Boolean = false
+    val wrapText: Boolean = false,
+    val headerHeightDp: Int = 0,
+    val showBlockHeading: Boolean = true,
+    val showNotes: Boolean = true,
+    val showTotalsRow: Boolean = false,
+    val pdfOrientation: String = "landscape",
+    val pdfMarginPt: Int = 24,
+    val pdfFontSizeSp: Float = 0f,
+    val columnOrder: List<String> = emptyList()
 )
 
 enum class ExtraTarget(val raw: String, val label: String) {
@@ -485,13 +514,93 @@ data class TokenSpec(
     val extraJson: Map<String, String> = emptyMap()
 )
 
+enum class ManualInputType(val raw: String, val label: String, val hint: String) {
+    ANY_TEXT("any_text", "Any Text", "Koi bhi text"),
+    MULTILINE_TEXT("multiline", "Multi-line Text", "Lamba note / remarks"),
+    INTEGER("integer", "Numbers Only (Integer)", "Sirf poornank e.g. 42"),
+    DECIMAL("decimal", "Decimal Number", "Dashamlav sankhya e.g. 12.5"),
+    LETTERS_ONLY("letters_only", "Letters Only", "Sirf akshar (A-Z)"),
+    ALPHANUMERIC("alphanumeric", "Letters + Numbers", "A-Z aur 0-9"),
+    TIME_HHMM("time_hhmm", "Time (HHMM)", "4 digit e.g. 1430"),
+    TIME_COLON("time_colon", "Time (HH:MM)", "24h e.g. 14:30"),
+    DATE_DDMMYYYY("date_ddmmyyyy", "Date (DD/MM/YYYY)", "e.g. 22/12/2026"),
+    DATE_MMDDYYYY("date_mmddyyyy", "Date (MM/DD/YYYY)", "e.g. 12/22/2026"),
+    DURATION_HHMM("duration_hhmm", "Duration (HHMM)", "e.g. 0230"),
+    YES_NO("yes_no", "Yes / No", "Haan ya Nahi"),
+    DROPDOWN("dropdown", "Dropdown List", "Options me se chuno"),
+    PERCENTAGE("percentage", "Percentage (%)", "0 se 100"),
+    PHONE("phone", "Phone / Mobile", "Digits / + code"),
+    EMAIL("email", "Email", "name@example.com"),
+    CUSTOM_REGEX("custom_regex", "Custom Regex", "Apna pattern");
+
+    companion object {
+        fun fromRaw(raw: String?): ManualInputType =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: ANY_TEXT
+    }
+}
+
+data class ManualTokenSpec(
+    val inputType: ManualInputType = ManualInputType.ANY_TEXT,
+    val required: Boolean = false,
+    val minLength: Int = 0,
+    val maxLength: Int = 0,
+    val minNumber: String = "",
+    val maxNumber: String = "",
+    val options: List<String> = emptyList(),
+    val customRegex: String = "",
+    val defaultValue: String = "",
+    val helperHint: String = "",
+    val customErrorMsg: String = "",
+    val unit: String = ""
+)
+
+data class TokenConditionClause(
+    val source: String = "REPORT33",
+    val column: String = "",
+    val rowIdentity: String = "",
+    val fallbackCb: String = "",
+    val customTabId: String = "",
+    val types: List<String> = emptyList(),
+    val op: String = "not_empty",
+    val compareValue: String = "",
+    val compareSource: String = "",
+    val compareColumn: String = "",
+    val compareRowIdentity: String = "",
+    val compareFallbackCb: String = "",
+    val compareCustomTabId: String = ""
+)
+
+data class ConditionalTokenBranch(
+    val name: String = "",
+    val join: HighlightJoin = HighlightJoin.AND,
+    val clauses: List<TokenConditionClause> = emptyList(),
+    val resultValue: String = "",
+    val resultSource: String = "",
+    val resultColumn: String = "",
+    val resultRowIdentity: String = "",
+    val resultFallbackCb: String = "",
+    val resultCustomTabId: String = ""
+)
+
+data class ConditionalTokenSpec(
+    val branches: List<ConditionalTokenBranch> = emptyList(),
+    val elseValue: String = "",
+    val elseSource: String = "",
+    val elseColumn: String = "",
+    val elseRowIdentity: String = "",
+    val elseFallbackCb: String = "",
+    val elseCustomTabId: String = ""
+)
+
 data class CustomTokenConfig(
     val id: String,
     val key: String,
     val value: String = "",
     val description: String = "",
     val spec: TokenSpec? = null,
-    val extraJson: Map<String, String> = emptyMap()
+    val extraJson: Map<String, String> = emptyMap(),
+    val manualSpec: ManualTokenSpec? = null,
+    val conditionalSpec: ConditionalTokenSpec? = null
 )
 
 data class TokenEvalResult(
@@ -533,7 +642,9 @@ data class ToolkitConfig(
     val eventsHighlightRules: List<HighlightRuleConfig> = emptyList(),
     val feedersHighlightRules: List<HighlightRuleConfig> = emptyList(),
     val report33HighlightRules: List<HighlightRuleConfig> = emptyList(),
-    val customTabs: List<CustomTabConfig> = emptyList()
+    val customTabs: List<CustomTabConfig> = emptyList(),
+    val registerLayout: TableLayoutConfig = TableLayoutConfig(rowHeightDp = 0, fontSizeSp = 9.0f, wrapText = true),
+    val report33Layout: TableLayoutConfig = TableLayoutConfig(rowHeightDp = 0, fontSizeSp = 9.5f, wrapText = true)
 ) {
     fun effectiveTextTemplates(): List<TextTemplateConfig> =
         if (textTemplates.isNotEmpty()) textTemplates else listOf(textTemplate)

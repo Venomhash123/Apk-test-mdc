@@ -66,6 +66,26 @@ private val FEEDERS_LAYOUT_COLS = listOf(
     "delete" to "Delete"
 )
 
+private val REGISTER_LAYOUT_COLS = listOf(
+    "cb" to "CB",
+    "tripSe" to "Trip/Time (Se/Tak/Dur)",
+    "bdFlag" to "BD Flag",
+    "sdReason" to "SD Reason",
+    "roType" to "RO Type",
+    "totalWithRo" to "Totals (RO+/-)",
+    "usefulSupply" to "Useful Supply"
+)
+
+private val REPORT33_LAYOUT_COLS = listOf(
+    "substation" to "Substation",
+    "feederDisplay" to "Feeder Name",
+    "scheduledSupply" to "Scheduled",
+    "actualSupply" to "Actual",
+    "compensated" to "Compensated",
+    "reason" to "Reason",
+    "remarks" to "Remarks"
+)
+
 private fun computeBestFitWidths(
     isEvents: Boolean,
     fontSp: Float,
@@ -112,13 +132,32 @@ fun TableLayoutEditor(
     eventsDefaultRows: Int = 12,
     eventsMaxRows: Int = 150,
     feedersMaxRows: Int = 30,
-    onUpdateRowLimits: (defaultRows: Int, maxEvents: Int, maxFeeders: Int) -> Unit = { _, _, _ -> }
+    onUpdateRowLimits: (defaultRows: Int, maxEvents: Int, maxFeeders: Int) -> Unit = { _, _, _ -> },
+    registerLayout: TableLayoutConfig = DefaultConfig.defaultRegisterLayout(),
+    report33Layout: TableLayoutConfig = DefaultConfig.defaultReport33Layout(),
+    onUpdateRegisterLayout: (TableLayoutConfig) -> Unit = {},
+    onUpdateReport33Layout: (TableLayoutConfig) -> Unit = {}
 ) {
     val extra = LocalToolkitColors.current
-    var editingEvents by remember { mutableStateOf(true) }
-    val layout = if (editingEvents) eventsLayout else feedersLayout
-    val cols = if (editingEvents) EVENTS_LAYOUT_COLS else FEEDERS_LAYOUT_COLS
-    val onUpdate = if (editingEvents) onUpdateEventsLayout else onUpdateFeedersLayout
+    var target by remember { mutableStateOf("events") } // events | feeders | register | report33
+    val layout = when (target) {
+        "feeders" -> feedersLayout
+        "register" -> registerLayout
+        "report33" -> report33Layout
+        else -> eventsLayout
+    }
+    val cols = when (target) {
+        "feeders" -> FEEDERS_LAYOUT_COLS
+        "register" -> REGISTER_LAYOUT_COLS
+        "report33" -> REPORT33_LAYOUT_COLS
+        else -> EVENTS_LAYOUT_COLS
+    }
+    val onUpdate: (TableLayoutConfig) -> Unit = when (target) {
+        "feeders" -> onUpdateFeedersLayout
+        "register" -> onUpdateRegisterLayout
+        "report33" -> onUpdateReport33Layout
+        else -> onUpdateEventsLayout
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -127,36 +166,54 @@ fun TableLayoutEditor(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     FilterChip(
-                        selected = editingEvents,
-                        onClick = { editingEvents = true },
-                        label = { Text("Events", fontSize = 11.sp) },
+                        selected = target == "events",
+                        onClick = { target = "events" },
+                        label = { Text("Events", fontSize = 10.5.sp) },
                         modifier = Modifier.testTag("cust_layout_events_chip")
                     )
                     FilterChip(
-                        selected = !editingEvents,
-                        onClick = { editingEvents = false },
-                        label = { Text("Feeders", fontSize = 11.sp) },
+                        selected = target == "feeders",
+                        onClick = { target = "feeders" },
+                        label = { Text("Feeders", fontSize = 10.5.sp) },
                         modifier = Modifier.testTag("cust_layout_feeders_chip")
                     )
+                    FilterChip(
+                        selected = target == "register",
+                        onClick = { target = "register" },
+                        label = { Text("Register", fontSize = 10.5.sp) },
+                        modifier = Modifier.testTag("cust_layout_register_chip")
+                    )
+                    FilterChip(
+                        selected = target == "report33",
+                        onClick = { target = "report33" },
+                        label = { Text("33 kV", fontSize = 10.5.sp) },
+                        modifier = Modifier.testTag("cust_layout_report33_chip")
+                    )
                 }
-                OutlinedButton(
-                    onClick = {
-                        onUpdate(
-                            if (editingEvents) DefaultConfig.defaultEventsLayout()
-                            else DefaultConfig.defaultFeedersLayout()
-                        )
-                    },
-                    modifier = Modifier.testTag("cust_layout_reset_button")
-                ) {
-                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text("Reset", fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    OutlinedButton(
+                        onClick = {
+                            onUpdate(
+                                when (target) {
+                                    "feeders" -> DefaultConfig.defaultFeedersLayout()
+                                    "register" -> DefaultConfig.defaultRegisterLayout()
+                                    "report33" -> DefaultConfig.defaultReport33Layout()
+                                    else -> DefaultConfig.defaultEventsLayout()
+                                }
+                            )
+                        },
+                        modifier = Modifier.testTag("cust_layout_reset_button")
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Text("Reset $target", fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+                    }
                 }
             }
         }
@@ -240,13 +297,49 @@ fun TableLayoutEditor(
                             modifier = Modifier.testTag("cust_layout_wrap_switch")
                         )
                     }
+                    if (target == "register" || target == "report33") {
+                        OutlinedTextField(
+                            value = if (layout.headerHeightDp <= 0) "" else layout.headerHeightDp.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
+                                onUpdate(layout.copy(headerHeightDp = if (parsed == 0) 0 else parsed.coerceIn(22, 90)))
+                            },
+                            label = { Text("Header height dp (0=Auto)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (target == "register") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Show Feeder Block Heading", fontSize = 11.5.sp)
+                            Switch(checked = layout.showBlockHeading, onCheckedChange = { onUpdate(layout.copy(showBlockHeading = it)) })
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Show Note Rows (JB / special)", fontSize = 11.5.sp)
+                            Switch(checked = layout.showNotes, onCheckedChange = { onUpdate(layout.copy(showNotes = it)) })
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val widths = computeBestFitWidths(editingEvents, layout.fontSizeSp, events, feeders)
+                                val widths = when (target) {
+                                    "events" -> computeBestFitWidths(true, layout.fontSizeSp, events, feeders)
+                                    "feeders" -> computeBestFitWidths(false, layout.fontSizeSp, events, feeders)
+                                    "register" -> mapOf("cb" to 45, "tripSe" to 40, "bdFlag" to 64, "sdReason" to 68, "roType" to 40, "totalWithRo" to 52, "usefulSupply" to 52)
+                                    else -> mapOf("substation" to 72, "feederDisplay" to 108, "scheduledSupply" to 60, "actualSupply" to 60, "compensated" to 68, "reason" to 100, "remarks" to 210)
+                                }
                                 onUpdate(layout.copy(columnWidths = widths))
                             },
                             modifier = Modifier
@@ -259,20 +352,10 @@ fun TableLayoutEditor(
                         }
                         OutlinedButton(
                             onClick = {
-                                onUpdateEventsLayout(
-                                    eventsLayout.copy(
-                                        rowHeightDp = layout.rowHeightDp,
-                                        fontSizeSp = layout.fontSizeSp,
-                                        wrapText = layout.wrapText
-                                    )
-                                )
-                                onUpdateFeedersLayout(
-                                    feedersLayout.copy(
-                                        rowHeightDp = layout.rowHeightDp,
-                                        fontSizeSp = layout.fontSizeSp,
-                                        wrapText = layout.wrapText
-                                    )
-                                )
+                                onUpdateEventsLayout(eventsLayout.copy(rowHeightDp = layout.rowHeightDp, fontSizeSp = layout.fontSizeSp, wrapText = layout.wrapText))
+                                onUpdateFeedersLayout(feedersLayout.copy(rowHeightDp = layout.rowHeightDp, fontSizeSp = layout.fontSizeSp, wrapText = layout.wrapText))
+                                onUpdateRegisterLayout(registerLayout.copy(rowHeightDp = layout.rowHeightDp, fontSizeSp = layout.fontSizeSp, wrapText = layout.wrapText))
+                                onUpdateReport33Layout(report33Layout.copy(rowHeightDp = layout.rowHeightDp, fontSizeSp = layout.fontSizeSp, wrapText = layout.wrapText))
                             },
                             modifier = Modifier
                                 .weight(1.2f)

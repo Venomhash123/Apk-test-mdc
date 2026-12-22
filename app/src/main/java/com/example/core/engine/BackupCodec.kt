@@ -17,6 +17,8 @@ import com.example.core.model.CustomTabButtonConfig
 import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTabIcon
 import com.example.core.model.CustomTabRow
+import com.example.core.model.ConditionalTokenBranch
+import com.example.core.model.ConditionalTokenSpec
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
@@ -32,6 +34,8 @@ import com.example.core.model.HighlightJoin
 import com.example.core.model.HighlightOp
 import com.example.core.model.HighlightRuleConfig
 import com.example.core.model.HistoryEntry
+import com.example.core.model.ManualInputType
+import com.example.core.model.ManualTokenSpec
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarkCustomPlaceholder
 import com.example.core.model.RemarkCustomRule
@@ -40,6 +44,7 @@ import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenCombine
+import com.example.core.model.TokenConditionClause
 import com.example.core.model.TokenFallback
 import com.example.core.model.TokenFormat
 import com.example.core.model.TokenPick
@@ -360,19 +365,7 @@ object BackupCodec {
             ?: textTpl.id
 
         val headersArr = studioObj?.entries?.get("report33BuiltInHeaders")?.asArr()
-        val headers = if (headersArr != null && headersArr.items.isNotEmpty()) {
-            headersArr.items.mapNotNull { item ->
-                val obj = item.asObj() ?: return@mapNotNull null
-                val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                Report33HeaderConfig(
-                    id = id,
-                    label = obj.entries["label"]?.asStr().orEmpty(),
-                    visible = obj.entries["visible"]?.asBool() ?: true
-                )
-            }.ifEmpty { defaults.report33Headers }
-        } else {
-            defaults.report33Headers
-        }
+        val headers = parseReport33Headers(headersArr, defaults.report33Headers)
 
         val regHeaders = parseRegisterHeaders(
             studioObj?.entries?.get("registerBuiltInHeaders")?.asArr(),
@@ -384,6 +377,8 @@ object BackupCodec {
         val layoutsObj = studioObj?.entries?.get("tableLayouts")?.asObj()
         val eventsLayout = parseTableLayout(layoutsObj?.entries?.get("events")?.asObj(), defaults.eventsLayout)
         val feedersLayout = parseTableLayout(layoutsObj?.entries?.get("feeders")?.asObj(), defaults.feedersLayout)
+        val registerLayout = parseTableLayout(layoutsObj?.entries?.get("register")?.asObj(), defaults.registerLayout)
+        val report33Layout = parseTableLayout(layoutsObj?.entries?.get("report33")?.asObj(), defaults.report33Layout)
 
         val maxEvents = (studioObj?.entries?.get("eventsMaxRows")?.asInt() ?: defaults.eventsMaxRows).coerceIn(1, 500)
         val defaultRows = (studioObj?.entries?.get("eventsDefaultRows")?.asInt() ?: defaults.eventsDefaultRows).coerceIn(1, maxEvents)
@@ -418,7 +413,9 @@ object BackupCodec {
             report33ExtraColumns = report33ExtraCols,
             eventsHighlightRules = eventsHighlightRules,
             feedersHighlightRules = feedersHighlightRules,
-            report33HighlightRules = report33HighlightRules
+            report33HighlightRules = report33HighlightRules,
+            registerLayout = registerLayout,
+            report33Layout = report33Layout
         )
     }
 
@@ -473,24 +470,14 @@ object BackupCodec {
         studioMap["eventsDefaultRows"] = JsonVal.Num(config.eventsDefaultRows.toString())
         studioMap["eventsMaxRows"] = JsonVal.Num(config.eventsMaxRows.toString())
         studioMap["feedersMaxRows"] = JsonVal.Num(config.feedersMaxRows.toString())
-        studioMap["report33BuiltInHeaders"] = JsonVal.Arr(ArrayList(config.report33Headers.map { h ->
-            JsonVal.Obj(linkedMapOf(
-                "id" to JsonVal.Str(h.id),
-                "label" to JsonVal.Str(h.label),
-                "visible" to JsonVal.Bool(h.visible)
-            ))
-        }))
-        studioMap["registerBuiltInHeaders"] = JsonVal.Arr(ArrayList(config.registerHeaders.ifEmpty { DefaultConfig.defaultRegisterHeaders() }.map { h ->
-            JsonVal.Obj(linkedMapOf(
-                "id" to JsonVal.Str(h.id),
-                "label" to JsonVal.Str(h.label),
-                "visible" to JsonVal.Bool(h.visible)
-            ))
-        }))
+        studioMap["report33BuiltInHeaders"] = serializeReport33Headers(config.report33Headers)
+        studioMap["registerBuiltInHeaders"] = serializeRegisterHeaders(config.registerHeaders.ifEmpty { DefaultConfig.defaultRegisterHeaders() })
         studioMap["customRegisterColumns"] = serializeCustomRegisterColumns(config.customRegisterColumns)
         studioMap["tableLayouts"] = JsonVal.Obj(linkedMapOf(
             "events" to serializeTableLayout(config.eventsLayout),
-            "feeders" to serializeTableLayout(config.feedersLayout)
+            "feeders" to serializeTableLayout(config.feedersLayout),
+            "register" to serializeTableLayout(config.registerLayout),
+            "report33" to serializeTableLayout(config.report33Layout)
         ))
         studioMap["customTokens"] = serializeCustomTokens(config.customTokens)
         studioMap["eventsExtraColumns"] = serializeExtraColumns(config.eventsExtraColumns)
@@ -586,6 +573,63 @@ object BackupCodec {
             ))
         }))
 
+    private fun parseReport33Headers(
+        arr: JsonVal.Arr?,
+        defaults: List<Report33HeaderConfig>
+    ): List<Report33HeaderConfig> {
+        val base = defaults.ifEmpty { DefaultConfig.defaultReport33Headers() }
+        if (arr == null || arr.items.isEmpty()) return base
+        val parsed = arr.items.mapNotNull { item ->
+            val obj = item.asObj() ?: return@mapNotNull null
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Report33HeaderConfig(
+                id = id,
+                label = obj.entries["label"]?.asStr().orEmpty(),
+                visible = obj.entries["visible"]?.asBool() ?: true,
+                widthDp = obj.entries["widthDp"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                align = obj.entries["align"]?.asStr()?.takeIf { it.isNotBlank() } ?: "start",
+                format = TokenFormat.fromRaw(obj.entries["format"]?.asStr()),
+                deleted = obj.entries["deleted"]?.asBool() ?: false,
+                defaultValue = obj.entries["defaultValue"]?.asStr().orEmpty(),
+                required = obj.entries["required"]?.asBool() ?: false,
+                allowedMode = obj.entries["allowedMode"]?.asStr()?.let { ColumnAllowedMode.fromRaw(it) } ?: ColumnAllowedMode.ANY,
+                minLength = obj.entries["minLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                maxLength = obj.entries["maxLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                customRegex = obj.entries["customRegex"]?.asStr().orEmpty(),
+                customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty(),
+                overrideExpr = obj.entries["overrideExpr"]?.asStr().orEmpty()
+            )
+        }
+        if (parsed.isEmpty()) return base
+        val byId = parsed.associateBy { it.id }
+        val ordered = parsed.toMutableList()
+        for (d in base) {
+            if (!byId.containsKey(d.id)) ordered.add(d)
+        }
+        return ordered
+    }
+
+    private fun serializeReport33Headers(headers: List<Report33HeaderConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(headers.map { h ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(h.id),
+                "label" to JsonVal.Str(h.label),
+                "visible" to JsonVal.Bool(h.visible),
+                "widthDp" to JsonVal.Num(h.widthDp.toString()),
+                "align" to JsonVal.Str(h.align),
+                "format" to JsonVal.Str(h.format.raw),
+                "deleted" to JsonVal.Bool(h.deleted),
+                "defaultValue" to JsonVal.Str(h.defaultValue),
+                "required" to JsonVal.Bool(h.required),
+                "allowedMode" to JsonVal.Str(h.allowedMode.raw),
+                "minLength" to JsonVal.Num(h.minLength.toString()),
+                "maxLength" to JsonVal.Num(h.maxLength.toString()),
+                "customRegex" to JsonVal.Str(h.customRegex),
+                "customErrorMsg" to JsonVal.Str(h.customErrorMsg),
+                "overrideExpr" to JsonVal.Str(h.overrideExpr)
+            ))
+        }))
+
     private fun parseRegisterHeaders(
         arr: JsonVal.Arr?,
         defaults: List<RegisterHeaderConfig>
@@ -598,13 +642,44 @@ object BackupCodec {
             RegisterHeaderConfig(
                 id = id,
                 label = obj.entries["label"]?.asStr().orEmpty(),
-                visible = obj.entries["visible"]?.asBool() ?: true
+                visible = obj.entries["visible"]?.asBool() ?: true,
+                groupLabel = obj.entries["groupLabel"]?.asStr().orEmpty(),
+                subLabels = parseStringMap(obj.entries["subLabels"]?.asObj()),
+                widthDp = obj.entries["widthDp"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                align = obj.entries["align"]?.asStr()?.takeIf { it.isNotBlank() } ?: "center",
+                format = TokenFormat.fromRaw(obj.entries["format"]?.asStr() ?: "hhmm"),
+                deleted = obj.entries["deleted"]?.asBool() ?: false,
+                staticOverride = obj.entries["staticOverride"]?.asStr().orEmpty(),
+                required = obj.entries["required"]?.asBool() ?: false,
+                customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty()
             )
         }
         if (parsed.isEmpty()) return base
         val byId = parsed.associateBy { it.id }
-        return base.map { d -> byId[d.id] ?: d }
+        val ordered = parsed.filter { p -> base.any { it.id == p.id } }.toMutableList()
+        for (d in base) {
+            if (!byId.containsKey(d.id)) ordered.add(d)
+        }
+        return ordered
     }
+
+    private fun serializeRegisterHeaders(headers: List<RegisterHeaderConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(headers.map { h ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(h.id),
+                "label" to JsonVal.Str(h.label),
+                "visible" to JsonVal.Bool(h.visible),
+                "groupLabel" to JsonVal.Str(h.groupLabel),
+                "subLabels" to serializeStringMap(h.subLabels),
+                "widthDp" to JsonVal.Num(h.widthDp.toString()),
+                "align" to JsonVal.Str(h.align),
+                "format" to JsonVal.Str(h.format.raw),
+                "deleted" to JsonVal.Bool(h.deleted),
+                "staticOverride" to JsonVal.Str(h.staticOverride),
+                "required" to JsonVal.Bool(h.required),
+                "customErrorMsg" to JsonVal.Str(h.customErrorMsg)
+            ))
+        }))
 
     private fun parseCustomRegisterColumns(arr: JsonVal.Arr?): List<CustomRegisterColumnConfig> =
         arr?.items?.mapIndexedNotNull { idx, item ->
@@ -658,11 +733,32 @@ object BackupCodec {
             ?: (obj.entries["fontSizeSp"] as? JsonVal.Num)?.raw?.toFloatOrNull()
             ?: fallback.fontSizeSp
         val wrap = obj.entries["wrapText"]?.asBool() ?: fallback.wrapText
+        val headerH = obj.entries["headerHeightDp"]?.asInt()?.let {
+            if (it <= 0) 0 else it.coerceIn(22, 90)
+        } ?: fallback.headerHeightDp
+        val showBlock = obj.entries["showBlockHeading"]?.asBool() ?: fallback.showBlockHeading
+        val showNotes = obj.entries["showNotes"]?.asBool() ?: fallback.showNotes
+        val showTotals = obj.entries["showTotalsRow"]?.asBool() ?: fallback.showTotalsRow
+        val pdfOrient = obj.entries["pdfOrientation"]?.asStr()?.takeIf { it == "portrait" || it == "landscape" }
+            ?: fallback.pdfOrientation
+        val pdfMargin = obj.entries["pdfMarginPt"]?.asInt()?.coerceIn(8, 72) ?: fallback.pdfMarginPt
+        val pdfFont = obj.entries["pdfFontSizeSp"]?.asStr()?.toFloatOrNull()
+            ?: (obj.entries["pdfFontSizeSp"] as? JsonVal.Num)?.raw?.toFloatOrNull()
+            ?: fallback.pdfFontSizeSp
+        val colOrder = parseStringList(obj.entries["columnOrder"]?.asArr())
         return TableLayoutConfig(
             columnWidths = widths,
             rowHeightDp = rowH,
             fontSizeSp = fontSp.coerceIn(6.5f, 18f),
-            wrapText = wrap
+            wrapText = wrap,
+            headerHeightDp = headerH,
+            showBlockHeading = showBlock,
+            showNotes = showNotes,
+            showTotalsRow = showTotals,
+            pdfOrientation = pdfOrient,
+            pdfMarginPt = pdfMargin,
+            pdfFontSizeSp = if (pdfFont <= 0f) 0f else pdfFont.coerceIn(5.5f, 16f),
+            columnOrder = colOrder
         )
     }
 
@@ -675,13 +771,21 @@ object BackupCodec {
             "columnWidths" to JsonVal.Obj(widthsMap),
             "rowHeightDp" to JsonVal.Num(layout.rowHeightDp.toString()),
             "fontSizeSp" to JsonVal.Num(layout.fontSizeSp.toString()),
-            "wrapText" to JsonVal.Bool(layout.wrapText)
+            "wrapText" to JsonVal.Bool(layout.wrapText),
+            "headerHeightDp" to JsonVal.Num(layout.headerHeightDp.toString()),
+            "showBlockHeading" to JsonVal.Bool(layout.showBlockHeading),
+            "showNotes" to JsonVal.Bool(layout.showNotes),
+            "showTotalsRow" to JsonVal.Bool(layout.showTotalsRow),
+            "pdfOrientation" to JsonVal.Str(layout.pdfOrientation),
+            "pdfMarginPt" to JsonVal.Num(layout.pdfMarginPt.toString()),
+            "pdfFontSizeSp" to JsonVal.Num(layout.pdfFontSizeSp.toString()),
+            "columnOrder" to JsonVal.Arr(ArrayList(layout.columnOrder.map { JsonVal.Str(it) }))
         ))
     }
 
     private fun parseCustomTokens(arr: JsonVal.Arr?): List<CustomTokenConfig> {
         if (arr == null) return emptyList()
-        val knownTokenKeys = setOf("id", "key", "value", "description", "spec")
+        val knownTokenKeys = setOf("id", "key", "value", "description", "spec", "manualSpec", "conditionalSpec")
         val knownSpecKeys = setOf(
             "source", "column", "rowIdentity", "fallbackCb",
             "scope", "types", "pick", "format", "combine", "fallback", "fallbackText"
@@ -717,6 +821,8 @@ object BackupCodec {
             } else {
                 null
             }
+            val manualSpec = parseManualTokenSpec(obj.entries["manualSpec"]?.asObj())
+            val conditionalSpec = parseConditionalTokenSpec(obj.entries["conditionalSpec"]?.asObj())
             val tokenExtras = LinkedHashMap<String, String>()
             for ((k, v) in obj.entries) {
                 if (k !in knownTokenKeys) tokenExtras[k] = PureJson.stringify(v)
@@ -727,10 +833,130 @@ object BackupCodec {
                 value = obj.entries["value"]?.asStr().orEmpty(),
                 description = obj.entries["description"]?.asStr().orEmpty(),
                 spec = spec,
-                extraJson = tokenExtras
+                extraJson = tokenExtras,
+                manualSpec = manualSpec,
+                conditionalSpec = conditionalSpec
             )
         }
     }
+
+    private fun parseManualTokenSpec(obj: JsonVal.Obj?): ManualTokenSpec? {
+        if (obj == null) return null
+        return ManualTokenSpec(
+            inputType = ManualInputType.fromRaw(obj.entries["inputType"]?.asStr()),
+            required = obj.entries["required"]?.asBool() ?: false,
+            minLength = obj.entries["minLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+            maxLength = obj.entries["maxLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+            minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
+            maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
+            options = parseStringList(obj.entries["options"]?.asArr()),
+            customRegex = obj.entries["customRegex"]?.asStr().orEmpty(),
+            defaultValue = obj.entries["defaultValue"]?.asStr().orEmpty(),
+            helperHint = obj.entries["helperHint"]?.asStr().orEmpty(),
+            customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty(),
+            unit = obj.entries["unit"]?.asStr().orEmpty()
+        )
+    }
+
+    private fun serializeManualTokenSpec(s: ManualTokenSpec): JsonVal.Obj =
+        JsonVal.Obj(linkedMapOf(
+            "inputType" to JsonVal.Str(s.inputType.raw),
+            "required" to JsonVal.Bool(s.required),
+            "minLength" to JsonVal.Num(s.minLength.toString()),
+            "maxLength" to JsonVal.Num(s.maxLength.toString()),
+            "minNumber" to JsonVal.Str(s.minNumber),
+            "maxNumber" to JsonVal.Str(s.maxNumber),
+            "options" to JsonVal.Arr(ArrayList(s.options.map { JsonVal.Str(it) })),
+            "customRegex" to JsonVal.Str(s.customRegex),
+            "defaultValue" to JsonVal.Str(s.defaultValue),
+            "helperHint" to JsonVal.Str(s.helperHint),
+            "customErrorMsg" to JsonVal.Str(s.customErrorMsg),
+            "unit" to JsonVal.Str(s.unit)
+        ))
+
+    private fun parseConditionalTokenSpec(obj: JsonVal.Obj?): ConditionalTokenSpec? {
+        if (obj == null) return null
+        val branches = obj.entries["branches"]?.asArr()?.items?.mapNotNull { bItem ->
+            val bObj = bItem.asObj() ?: return@mapNotNull null
+            val clauses = bObj.entries["clauses"]?.asArr()?.items?.mapNotNull { cItem ->
+                val cObj = cItem.asObj() ?: return@mapNotNull null
+                TokenConditionClause(
+                    source = cObj.entries["source"]?.asStr().orEmpty().ifBlank { "REPORT33" },
+                    column = cObj.entries["column"]?.asStr().orEmpty(),
+                    rowIdentity = cObj.entries["rowIdentity"]?.asStr().orEmpty(),
+                    fallbackCb = cObj.entries["fallbackCb"]?.asStr().orEmpty(),
+                    customTabId = cObj.entries["customTabId"]?.asStr().orEmpty(),
+                    types = parseStringList(cObj.entries["types"]?.asArr()),
+                    op = cObj.entries["op"]?.asStr().orEmpty().ifBlank { "not_empty" },
+                    compareValue = cObj.entries["compareValue"]?.asStr().orEmpty(),
+                    compareSource = cObj.entries["compareSource"]?.asStr().orEmpty(),
+                    compareColumn = cObj.entries["compareColumn"]?.asStr().orEmpty(),
+                    compareRowIdentity = cObj.entries["compareRowIdentity"]?.asStr().orEmpty(),
+                    compareFallbackCb = cObj.entries["compareFallbackCb"]?.asStr().orEmpty(),
+                    compareCustomTabId = cObj.entries["compareCustomTabId"]?.asStr().orEmpty()
+                )
+            } ?: emptyList()
+            ConditionalTokenBranch(
+                name = bObj.entries["name"]?.asStr().orEmpty(),
+                join = HighlightJoin.fromRaw(bObj.entries["join"]?.asStr()),
+                clauses = clauses,
+                resultValue = bObj.entries["resultValue"]?.asStr().orEmpty(),
+                resultSource = bObj.entries["resultSource"]?.asStr().orEmpty(),
+                resultColumn = bObj.entries["resultColumn"]?.asStr().orEmpty(),
+                resultRowIdentity = bObj.entries["resultRowIdentity"]?.asStr().orEmpty(),
+                resultFallbackCb = bObj.entries["resultFallbackCb"]?.asStr().orEmpty(),
+                resultCustomTabId = bObj.entries["resultCustomTabId"]?.asStr().orEmpty()
+            )
+        } ?: emptyList()
+        return ConditionalTokenSpec(
+            branches = branches,
+            elseValue = obj.entries["elseValue"]?.asStr().orEmpty(),
+            elseSource = obj.entries["elseSource"]?.asStr().orEmpty(),
+            elseColumn = obj.entries["elseColumn"]?.asStr().orEmpty(),
+            elseRowIdentity = obj.entries["elseRowIdentity"]?.asStr().orEmpty(),
+            elseFallbackCb = obj.entries["elseFallbackCb"]?.asStr().orEmpty(),
+            elseCustomTabId = obj.entries["elseCustomTabId"]?.asStr().orEmpty()
+        )
+    }
+
+    private fun serializeConditionalTokenSpec(s: ConditionalTokenSpec): JsonVal.Obj =
+        JsonVal.Obj(linkedMapOf(
+            "branches" to JsonVal.Arr(ArrayList(s.branches.map { b ->
+                JsonVal.Obj(linkedMapOf(
+                    "name" to JsonVal.Str(b.name),
+                    "join" to JsonVal.Str(b.join.raw),
+                    "clauses" to JsonVal.Arr(ArrayList(b.clauses.map { c ->
+                        JsonVal.Obj(linkedMapOf(
+                            "source" to JsonVal.Str(c.source),
+                            "column" to JsonVal.Str(c.column),
+                            "rowIdentity" to JsonVal.Str(c.rowIdentity),
+                            "fallbackCb" to JsonVal.Str(c.fallbackCb),
+                            "customTabId" to JsonVal.Str(c.customTabId),
+                            "types" to JsonVal.Arr(ArrayList(c.types.map { JsonVal.Str(it) })),
+                            "op" to JsonVal.Str(c.op),
+                            "compareValue" to JsonVal.Str(c.compareValue),
+                            "compareSource" to JsonVal.Str(c.compareSource),
+                            "compareColumn" to JsonVal.Str(c.compareColumn),
+                            "compareRowIdentity" to JsonVal.Str(c.compareRowIdentity),
+                            "compareFallbackCb" to JsonVal.Str(c.compareFallbackCb),
+                            "compareCustomTabId" to JsonVal.Str(c.compareCustomTabId)
+                        ))
+                    })),
+                    "resultValue" to JsonVal.Str(b.resultValue),
+                    "resultSource" to JsonVal.Str(b.resultSource),
+                    "resultColumn" to JsonVal.Str(b.resultColumn),
+                    "resultRowIdentity" to JsonVal.Str(b.resultRowIdentity),
+                    "resultFallbackCb" to JsonVal.Str(b.resultFallbackCb),
+                    "resultCustomTabId" to JsonVal.Str(b.resultCustomTabId)
+                ))
+            })),
+            "elseValue" to JsonVal.Str(s.elseValue),
+            "elseSource" to JsonVal.Str(s.elseSource),
+            "elseColumn" to JsonVal.Str(s.elseColumn),
+            "elseRowIdentity" to JsonVal.Str(s.elseRowIdentity),
+            "elseFallbackCb" to JsonVal.Str(s.elseFallbackCb),
+            "elseCustomTabId" to JsonVal.Str(s.elseCustomTabId)
+        ))
 
     private fun serializeCustomTokens(tokens: List<CustomTokenConfig>): JsonVal.Arr =
         JsonVal.Arr(ArrayList(tokens.map { t ->
@@ -761,6 +987,12 @@ object BackupCodec {
                     }
                 }
                 map["spec"] = JsonVal.Obj(specMap)
+            }
+            if (t.manualSpec != null) {
+                map["manualSpec"] = serializeManualTokenSpec(t.manualSpec)
+            }
+            if (t.conditionalSpec != null) {
+                map["conditionalSpec"] = serializeConditionalTokenSpec(t.conditionalSpec)
             }
             for ((k, rawVal) in t.extraJson) {
                 try {

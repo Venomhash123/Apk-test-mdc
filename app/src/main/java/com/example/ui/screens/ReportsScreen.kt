@@ -394,6 +394,7 @@ fun ReportsScreen(
                         feeders = state.feeders,
                         registerHeaders = state.config.registerHeaders,
                         customColumns = state.config.customRegisterColumns,
+                        layout = state.config.registerLayout,
                         appS = appS,
                         sheetS = sheetS,
                         rawSheetZoom = state.sheetZoomScale,
@@ -407,6 +408,7 @@ fun ReportsScreen(
                         extraColumns = state.config.report33ExtraColumns,
                         rawCustomCells = state.report33CustomCells,
                         highlights = state.report33Highlights,
+                        layout = state.config.report33Layout,
                         onCustomCellChange = onReport33CustomCellChange,
                         appS = appS,
                         sheetS = sheetS,
@@ -683,6 +685,7 @@ private fun RegisterTableView(
     feeders: List<FeederRow>,
     registerHeaders: List<RegisterHeaderConfig>,
     customColumns: List<CustomRegisterColumnConfig>,
+    layout: com.example.core.model.TableLayoutConfig = com.example.core.model.TableLayoutConfig(),
     appS: Float,
     sheetS: Float,
     rawSheetZoom: Float,
@@ -715,21 +718,27 @@ private fun RegisterTableView(
         }
 
         val hScroll = rememberScrollState()
-        // Exact Phase 6 Register dimensions at 360dp width
-        val cbW = (45f * sheetS).dp
-        val timeW = (40f * sheetS).dp
-        val flagW = (62f * sheetS).dp
-        val reasonW = (68f * sheetS).dp
-        val roTypeW = (38f * sheetS).dp
-        val totalW = (50f * sheetS).dp
-        val usefulW = (52f * sheetS).dp
-        val groupH = (19f * sheetS).dp
-        val subH = (19f * sheetS).dp
+        val regHdrMap = remember(registerHeaders) { registerHeaders.associateBy { it.id } }
+        fun regColW(key: String, hdrId: String?, base: Float): Dp {
+            val lw = layout.columnWidths[key]?.takeIf { it > 0 }?.toFloat()
+            val hw = hdrId?.let { regHdrMap[it]?.widthDp }?.takeIf { it > 0 }?.toFloat()
+            return ((lw ?: hw ?: base) * sheetS).dp
+        }
+        val cbW = regColW("cb", "cb", 45f)
+        val timeW = regColW("tripSe", null, 40f)
+        val flagW = regColW("bdFlag", "bd", 62f)
+        val reasonW = regColW("sdReason", "sd", 68f)
+        val roTypeW = regColW("roType", "ro", 38f)
+        val totalW = regColW("totalWithRo", "totalWithRo", 50f)
+        val usefulW = regColW("usefulSupply", "usefulSupply", 52f)
+        val groupH = ((if (layout.headerHeightDp > 0) layout.headerHeightDp / 2f else 19f) * sheetS).dp
+        val subH = ((if (layout.headerHeightDp > 0) layout.headerHeightDp / 2f else 19f) * sheetS).dp
         val headingH = (24f * sheetS).dp
-        val dataRowH = (25f * sheetS).dp
-        val hdrFont = (7.8f * sheetS).sp
-        val cellFont = (9f * sheetS).sp
-        val headingFont = (8.5f * sheetS).sp
+        val dataRowH = ((if (layout.rowHeightDp > 0) layout.rowHeightDp.toFloat() else 25f) * sheetS).dp
+        val baseCellSp = if (layout.fontSizeSp > 0f) layout.fontSizeSp else 9f
+        val hdrFont = ((baseCellSp - 1.2f).coerceAtLeast(6.5f) * sheetS).sp
+        val cellFont = (baseCellSp * sheetS).sp
+        val headingFont = ((baseCellSp - 0.5f).coerceAtLeast(7f) * sheetS).sp
 
         // Repeating block accent bar colors: blue, green, amber, rose, violet, cyan
         val darkBlockPalette = remember {
@@ -759,30 +768,29 @@ private fun RegisterTableView(
         val roTone = extra.colSide
         val sumTone = extra.colTak
 
-        val regHdrMap = remember(registerHeaders) { registerHeaders.associateBy { it.id } }
-        val showCb = regHdrMap["cb"]?.visible ?: true
-        val showTrip = regHdrMap["trip"]?.visible ?: true
-        val showBd = regHdrMap["bd"]?.visible ?: true
-        val showSd = regHdrMap["sd"]?.visible ?: true
-        val showRo = regHdrMap["ro"]?.visible ?: true
-        val showTwr = regHdrMap["totalWithRo"]?.visible ?: true
-        val showTwor = regHdrMap["totalWithoutRo"]?.visible ?: true
-        val showUseful = regHdrMap["usefulSupply"]?.visible ?: true
+        val showCb = regHdrMap["cb"]?.let { it.visible && !it.deleted } ?: true
+        val showTrip = regHdrMap["trip"]?.let { it.visible && !it.deleted } ?: true
+        val showBd = regHdrMap["bd"]?.let { it.visible && !it.deleted } ?: true
+        val showSd = regHdrMap["sd"]?.let { it.visible && !it.deleted } ?: true
+        val showRo = regHdrMap["ro"]?.let { it.visible && !it.deleted } ?: true
+        val showTwr = regHdrMap["totalWithRo"]?.let { it.visible && !it.deleted } ?: true
+        val showTwor = regHdrMap["totalWithoutRo"]?.let { it.visible && !it.deleted } ?: true
+        val showUseful = regHdrMap["usefulSupply"]?.let { it.visible && !it.deleted } ?: true
         val visibleCustomCols = remember(customColumns) { customColumns.filter { it.visible } }
         val customColW = (62f * sheetS).dp
 
         val cbLabel = regHdrMap["cb"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_cb)
-        val tripLabel = regHdrMap["trip"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_trip)
-        val bdLabel = regHdrMap["bd"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_bd)
-        val sdLabel = regHdrMap["sd"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_sd)
-        val roLabel = regHdrMap["ro"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_ro)
+        val tripLabel = regHdrMap["trip"]?.let { it.groupLabel.ifBlank { it.label } }?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_trip)
+        val bdLabel = regHdrMap["bd"]?.let { it.groupLabel.ifBlank { it.label } }?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_bd)
+        val sdLabel = regHdrMap["sd"]?.let { it.groupLabel.ifBlank { it.label } }?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_sd)
+        val roLabel = regHdrMap["ro"]?.let { it.groupLabel.ifBlank { it.label } }?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_ro)
         val twrLabel = regHdrMap["totalWithRo"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_total_with_ro)
         val tworLabel = regHdrMap["totalWithoutRo"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_total_without_ro)
         val usefulLabel = regHdrMap["usefulSupply"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_useful_supply)
 
-        val seLabel = stringResource(R.string.reg_sub_se)
-        val takLabel = stringResource(R.string.reg_sub_tak)
-        val durLabel = stringResource(R.string.reg_sub_dur)
+        val seLabel = regHdrMap["trip"]?.subLabels?.get("se")?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_sub_se)
+        val takLabel = regHdrMap["trip"]?.subLabels?.get("tak")?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_sub_tak)
+        val durLabel = regHdrMap["trip"]?.subLabels?.get("dur")?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_sub_dur)
 
         // Two-level frozen colored header
         Row(
@@ -988,7 +996,7 @@ private fun RegisterTableView(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Heading row: 24dp with colored left bar + play arrow
-                    PickableValue(
+                    if (layout.showBlockHeading) PickableValue(
                         address = TokenDataAddress(
                             source = TokenSources.REGISTER,
                             column = "heading",
@@ -1033,7 +1041,7 @@ private fun RegisterTableView(
                     }
 
                     // Optional Note row
-                    if (block.note.isNotEmpty()) {
+                    if (layout.showNotes && block.note.isNotEmpty()) {
                         PickableValue(
                             address = TokenDataAddress(
                                 source = TokenSources.REGISTER,
@@ -1370,6 +1378,7 @@ private fun Report33TableView(
     extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList(),
     rawCustomCells: Map<String, Map<String, String>> = emptyMap(),
     highlights: Map<String, com.example.core.model.HighlightResult> = emptyMap(),
+    layout: com.example.core.model.TableLayoutConfig = com.example.core.model.TableLayoutConfig(),
     onCustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
     appS: Float,
     sheetS: Float,
@@ -1406,29 +1415,35 @@ private fun Report33TableView(
         }
 
         val headerMap = remember(headers) { headers.associateBy { it.id } }
-        val showSub = headerMap["substation"]?.visible ?: true
-        val showFeeder = headerMap["feederDisplay"]?.visible ?: true
-        val showSched = headerMap["scheduledSupply"]?.visible ?: true
-        val showActual = headerMap["actualSupply"]?.visible ?: true
-        val showComp = headerMap["compensated"]?.visible ?: true
-        val showReason = headerMap["reason"]?.visible ?: true
-        val showRemarks = headerMap["remarks"]?.visible ?: true
+        val showSub = headerMap["substation"]?.let { it.visible && !it.deleted } ?: true
+        val showFeeder = headerMap["feederDisplay"]?.let { it.visible && !it.deleted } ?: true
+        val showSched = headerMap["scheduledSupply"]?.let { it.visible && !it.deleted } ?: true
+        val showActual = headerMap["actualSupply"]?.let { it.visible && !it.deleted } ?: true
+        val showComp = headerMap["compensated"]?.let { it.visible && !it.deleted } ?: true
+        val showReason = headerMap["reason"]?.let { it.visible && !it.deleted } ?: true
+        val showRemarks = headerMap["remarks"]?.let { it.visible && !it.deleted } ?: true
         val headerLabels = remember(headers) { headers.associate { it.id to it.label } }
 
+        fun r33ColW(id: String, base: Float): Dp {
+            val lw = layout.columnWidths[id]?.takeIf { it > 0 }?.toFloat()
+            val hw = headerMap[id]?.widthDp?.takeIf { it > 0 }?.toFloat()
+            return ((lw ?: hw ?: base) * sheetS).dp
+        }
         val hScroll = rememberScrollState()
-        val subW = (68f * sheetS).dp
-        val feederW = (102f * sheetS).dp
-        val schedW = (58f * sheetS).dp
-        val actualW = (58f * sheetS).dp
-        val compW = (66f * sheetS).dp
-        val reasonW = (96f * sheetS).dp
-        val remarksW = (190f * sheetS).dp
+        val subW = r33ColW("substation", 68f)
+        val feederW = r33ColW("feederDisplay", 102f)
+        val schedW = r33ColW("scheduledSupply", 58f)
+        val actualW = r33ColW("actualSupply", 58f)
+        val compW = r33ColW("compensated", 66f)
+        val reasonW = r33ColW("reason", 96f)
+        val remarksW = r33ColW("remarks", 190f)
         val extraColW = (76f * sheetS).dp
         val hlNoteW = (110f * sheetS).dp
-        val hdrH = (30f * sheetS).dp
-        val minRowH = (30f * sheetS).dp
-        val hdrFont = (8f * sheetS).sp
-        val cellFont = (9f * sheetS).sp
+        val hdrH = ((if (layout.headerHeightDp > 0) layout.headerHeightDp.toFloat() else 30f) * sheetS).dp
+        val minRowH = ((if (layout.rowHeightDp > 0) layout.rowHeightDp.toFloat() else 30f) * sheetS).dp
+        val baseCellSp = if (layout.fontSizeSp > 0f) layout.fontSizeSp else 9f
+        val hdrFont = ((baseCellSp - 1.0f).coerceAtLeast(6.5f) * sheetS).sp
+        val cellFont = (baseCellSp * sheetS).sp
         val borderColor = extra.gridBorder
 
         // Frozen colored header matching screenshot 3_report33
