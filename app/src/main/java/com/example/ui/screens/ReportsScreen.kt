@@ -10,13 +10,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,26 +37,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Assignment
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +65,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,21 +86,34 @@ import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
+import com.example.ui.components.CompactActionButton
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ExcelFillDialog
 import com.example.ui.components.PdfExportDialog
+import com.example.ui.components.pinchToZoom
+import com.example.ui.components.rememberHairlineDp
+import com.example.ui.components.syncedHorizontalOffset
+import com.example.ui.theme.ColHeaderTone
 import com.example.ui.theme.DevanagariFallbackFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
+import com.example.ui.theme.LocalToolkitScale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReportsScreen(
     state: ToolkitUiState,
     onSelectReportTab: (ReportSubTab) -> Unit,
     onSwitchToReportMode: () -> Unit,
     onGenerateText: () -> String,
-    onSaveHistory: () -> Unit
+    onSaveHistory: () -> Unit,
+    onOpenHistoryBackup: () -> Unit,
+    onZoomChange: (Float) -> Unit
 ) {
     val extra = LocalToolkitColors.current
+    val scale = LocalToolkitScale.current
+    val appS = scale.app
+    val sheetS = scale.sheet
     val context = LocalContext.current
     var textDialogValue by remember { mutableStateOf<String?>(null) }
     var showPdfDialog by remember { mutableStateOf(false) }
@@ -107,140 +129,268 @@ fun ReportsScreen(
         return
     }
 
-    Column(
+    val activeBaseWidthDp = remember(state.activeReportTab, state.config.report33Headers) {
+        if (state.activeReportTab == ReportSubTab.REGISTER) {
+            // 45 + 3*40 + (3*40+62) + (3*40+68) + (3*40+38) + 50 + 50 + 52
+            845f
+        } else {
+            val map = state.config.report33Headers.associateBy { it.id }
+            var sum = 0f
+            if (map["substation"]?.visible ?: true) sum += 68f
+            if (map["feederDisplay"]?.visible ?: true) sum += 102f
+            if (map["scheduledSupply"]?.visible ?: true) sum += 58f
+            if (map["actualSupply"]?.visible ?: true) sum += 58f
+            if (map["compensated"]?.visible ?: true) sum += 66f
+            if (map["reason"]?.visible ?: true) sum += 96f
+            if (map["remarks"]?.visible ?: true) sum += 190f
+            sum.coerceAtLeast(102f)
+        }
+    }
+
+    val cardPad = (8f * appS).dp
+    val cardGap = (8f * appS).dp
+    val cardCorner = (8f * appS).dp
+    val btnH = (26f * appS).dp
+    val btnCorner = (6f * appS).dp
+    val btnFont = (8f * appS).sp
+    val btnIcon = (11f * appS).dp
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .padding(cardPad)
     ) {
-        // Sub-tabs + Generate Text button
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        val fitZoom = remember(maxWidth.value, activeBaseWidthDp, scale.screenScale) {
+            ((maxWidth.value - 2f) / (activeBaseWidthDp * scale.screenScale)).coerceIn(0.7f, 1.6f)
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(cardGap)
         ) {
-            Column {
-                Column(
+            // Top Controls Card (exact match to 2_register / 3_report33 screenshots)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(cardCorner))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(cardCorner))
+                    .padding(cardPad),
+                verticalArrangement = Arrangement.spacedBy((6f * appS).dp)
+            ) {
+                // Segmented pill: 1. Register | 2. 33 kV Report
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .height(btnH)
+                        .clip(RoundedCornerShape(btnCorner))
+                        .background(extra.topBarBg)
+                        .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(btnCorner))
+                        .padding(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${state.date} · Valid: ${state.validCount} · Errors: ${state.errorCount}",
-                        fontFamily = JetBrainsMonoFont,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { showExcelDialog = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("export_excel_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.TableView,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = stringResource(R.string.btn_excel),
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                    ReportSubTab.entries.forEach { tab ->
+                        val selected = state.activeReportTab == tab
+                        val label = if (tab == ReportSubTab.REGISTER) {
+                            stringResource(R.string.report_tab_register)
+                        } else {
+                            stringResource(R.string.report_tab_33kv)
                         }
-                        OutlinedButton(
-                            onClick = { showPdfDialog = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("export_pdf_button")
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(btnCorner - 2.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.surfaceVariant
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectReportTab(tab) }
+                                .padding(horizontal = (10f * appS).dp)
+                                .testTag(
+                                    if (tab == ReportSubTab.REGISTER) "report_subtab_register"
+                                    else "report_subtab_33kv"
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PictureAsPdf,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = stringResource(R.string.btn_pdf),
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                        Button(
-                            onClick = { textDialogValue = onGenerateText() },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("generate_text_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = stringResource(R.string.btn_generate_text),
-                                style = MaterialTheme.typography.labelLarge
+                                text = label,
+                                fontSize = btnFont,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                     }
                 }
 
-                PrimaryTabRow(
-                    selectedTabIndex = state.activeReportTab.ordinal,
-                    containerColor = MaterialTheme.colorScheme.surface
+                // Date + Mode + Generate Text button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((6f * appS).dp)
                 ) {
-                    Tab(
-                        selected = state.activeReportTab == ReportSubTab.REGISTER,
-                        onClick = { onSelectReportTab(ReportSubTab.REGISTER) },
-                        text = {
-                            Text(
-                                text = stringResource(R.string.report_tab_register),
-                                fontWeight = if (state.activeReportTab == ReportSubTab.REGISTER) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1
-                            )
-                        },
-                        modifier = Modifier.testTag("report_subtab_register")
+                    Text(
+                        text = "Date: ${state.date} · Mode: ${state.mode}",
+                        fontFamily = JetBrainsMonoFont,
+                        fontSize = (8.5f * appS).sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Tab(
-                        selected = state.activeReportTab == ReportSubTab.REPORT_33KV,
-                        onClick = { onSelectReportTab(ReportSubTab.REPORT_33KV) },
-                        text = {
-                            Text(
-                                text = stringResource(R.string.report_tab_33kv),
-                                fontWeight = if (state.activeReportTab == ReportSubTab.REPORT_33KV) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1
-                            )
-                        },
-                        modifier = Modifier.testTag("report_subtab_33kv")
+                    CompactActionButton(
+                        onClick = { textDialogValue = onGenerateText() },
+                        bgColor = if (extra.isDark) Color(0xFF1F2745) else Color(0xFFEEF2FF),
+                        borderColor = if (extra.isDark) Color(0xFF394978) else Color(0xFFC7D2FE),
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (8f * appS).dp,
+                        modifier = Modifier.testTag("generate_text_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = null,
+                            tint = if (extra.isDark) Color(0xFFDBEAFE) else Color(0xFF1E3A8A),
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_generate_text),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (extra.isDark) Color(0xFFF1F5F9) else Color(0xFF1E3A8A)
+                        )
+                    }
+                }
+
+                // Action buttons row (Excel, PDF, History, Fit)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((5f * appS).dp),
+                    verticalArrangement = Arrangement.spacedBy((5f * appS).dp)
+                ) {
+                    CompactActionButton(
+                        onClick = { showExcelDialog = true },
+                        bgColor = extra.excelBtnBg,
+                        borderColor = extra.excelBtnBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (8f * appS).dp,
+                        modifier = Modifier.testTag("export_excel_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TableView,
+                            contentDescription = null,
+                            tint = extra.excelBtnText,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_excel_fill_long),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.SemiBold,
+                            color = extra.excelBtnText
+                        )
+                    }
+
+                    CompactActionButton(
+                        onClick = { showPdfDialog = true },
+                        bgColor = MaterialTheme.colorScheme.primary,
+                        borderColor = null,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (9f * appS).dp,
+                        modifier = Modifier.testTag("export_pdf_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_pdf_save_long),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+
+                    CompactActionButton(
+                        onClick = onOpenHistoryBackup,
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (8f * appS).dp,
+                        modifier = Modifier.testTag("history_backup_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_history_count, state.history.size),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    CompactActionButton(
+                        onClick = { onZoomChange(fitZoom) },
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (7f * appS).dp,
+                        modifier = Modifier.testTag("fit_reports_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FitScreen,
+                            contentDescription = null,
+                            tint = extra.activeNavAccent,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_fit),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // Active Report Table Card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(cardCorner))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(cardCorner))
+            ) {
+                when (state.activeReportTab) {
+                    ReportSubTab.REGISTER -> RegisterTableView(
+                        date = state.date,
+                        blocks = state.registerBlocks,
+                        appS = appS,
+                        sheetS = sheetS,
+                        rawSheetZoom = state.sheetZoomScale,
+                        onZoomChange = onZoomChange
+                    )
+                    ReportSubTab.REPORT_33KV -> Report33TableView(
+                        date = state.date,
+                        rows = state.report33Rows,
+                        headers = state.config.report33Headers,
+                        appS = appS,
+                        sheetS = sheetS,
+                        rawSheetZoom = state.sheetZoomScale,
+                        onZoomChange = onZoomChange
                     )
                 }
             }
-        }
-        HorizontalDivider(color = extra.gridBorder)
-
-        when (state.activeReportTab) {
-            ReportSubTab.REGISTER -> RegisterTableView(
-                blocks = state.registerBlocks,
-                zoom = state.zoomScale
-            )
-            ReportSubTab.REPORT_33KV -> Report33TableView(
-                rows = state.report33Rows,
-                headers = state.config.report33Headers,
-                zoom = state.zoomScale
-            )
         }
     }
 
@@ -283,7 +433,7 @@ fun ReportsScreen(
 
     if (showAskSaveDialog) {
         val nonEmptyCount = state.events.count { !it.isCompletelyBlank() }
-        com.example.ui.components.ConfirmActionDialog(
+        ConfirmActionDialog(
             title = stringResource(R.string.dialog_ask_save_title),
             message = stringResource(R.string.dialog_ask_save_msg, state.date, nonEmptyCount),
             confirmLabel = stringResource(R.string.btn_save),
@@ -309,63 +459,74 @@ private fun PausedReportsView(
     onSwitchToReportMode: () -> Unit
 ) {
     val extra = LocalToolkitColors.current
+    val appS = LocalToolkitScale.current.app
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .padding((12f * appS).dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 480.dp),
-            shape = RoundedCornerShape(16.dp),
+                .widthIn(max = 420.dp),
+            shape = RoundedCornerShape((8f * appS).dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, extra.gridBorder),
-            tonalElevation = 2.dp
+            border = BorderStroke(1.dp, extra.gridBorder)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding((16f * appS).dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy((8f * appS).dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = extra.jackBusBadgeBg,
-                    modifier = Modifier.size(56.dp)
+                Box(
+                    modifier = Modifier
+                        .size((36f * appS).dp)
+                        .clip(RoundedCornerShape((8f * appS).dp))
+                        .background(extra.jackBusBadgeBg),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PauseCircleOutline,
-                            contentDescription = null,
-                            tint = extra.jackBusBadgeText,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.PauseCircleOutline,
+                        contentDescription = null,
+                        tint = extra.jackBusBadgeText,
+                        modifier = Modifier.size((20f * appS).dp)
+                    )
                 }
                 Text(
                     text = stringResource(R.string.reports_paused_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (11f * appS).sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = stringResource(R.string.reports_paused_desc),
-                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = (9f * appS).sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 Text(
                     text = "Valid: $validCount · Check errors: $errorCount",
                     fontFamily = JetBrainsMonoFont,
-                    fontSize = 12.sp,
+                    fontSize = (8.5f * appS).sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(
+                CompactActionButton(
                     onClick = onSwitchToReportMode,
+                    bgColor = MaterialTheme.colorScheme.primary,
+                    borderColor = null,
+                    height = (26f * appS).dp,
+                    cornerRadius = (6f * appS).dp,
+                    horizontalPadding = (12f * appS).dp,
                     modifier = Modifier.testTag("switch_to_report_mode_button")
                 ) {
-                    Text(stringResource(R.string.mode_report))
+                    Text(
+                        text = stringResource(R.string.mode_report),
+                        fontSize = (8.5f * appS).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
                 }
             }
         }
@@ -373,98 +534,227 @@ private fun PausedReportsView(
 }
 
 @Composable
-private fun RegisterTableView(
-    blocks: List<RegisterBlock>,
-    zoom: Float
+private fun ReportCardHeader(
+    iconBg: Color,
+    iconTint: Color,
+    iconVector: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    date: String,
+    countLabel: String,
+    countBg: Color,
+    countBorder: Color,
+    countText: Color,
+    appS: Float
 ) {
     val extra = LocalToolkitColors.current
-    if (blocks.isEmpty()) {
-        EmptyReportState(
-            title = stringResource(R.string.register_empty_title),
-            description = stringResource(R.string.register_empty_desc)
-        )
-        return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(extra.topBarBg)
+            .padding((8f * appS).dp),
+        verticalArrangement = Arrangement.spacedBy((6f * appS).dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy((8f * appS).dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size((24f * appS).dp)
+                    .clip(RoundedCornerShape((6f * appS).dp))
+                    .background(iconBg)
+                    .border(BorderStroke(1.dp, iconTint.copy(alpha = 0.35f)), RoundedCornerShape((6f * appS).dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = iconVector,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size((13f * appS).dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (9.5f * appS).sp,
+                    lineHeight = (12f * appS).sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = (7.8f * appS).sp,
+                    lineHeight = (10f * appS).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy((5f * appS).dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape((4f * appS).dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape((4f * appS).dp))
+                    .padding(horizontal = (6f * appS).dp, vertical = (2.5f * appS).dp)
+            ) {
+                Text(
+                    text = "Dated: $date",
+                    fontFamily = JetBrainsMonoFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (7.5f * appS).sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape((4f * appS).dp))
+                    .background(countBg)
+                    .border(BorderStroke(1.dp, countBorder), RoundedCornerShape((4f * appS).dp))
+                    .padding(horizontal = (6f * appS).dp, vertical = (2.5f * appS).dp)
+            ) {
+                Text(
+                    text = countLabel,
+                    fontFamily = JetBrainsMonoFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (7.5f * appS).sp,
+                    color = countText
+                )
+            }
+        }
     }
+}
 
-    val hScroll = rememberScrollState()
-    val cbW = (76 * zoom).dp
-    val timeW = (62 * zoom).dp
-    val flagW = (118 * zoom).dp
-    val reasonW = (112 * zoom).dp
-    val roTypeW = (58 * zoom).dp
-    val totalW = (84 * zoom).dp
-    val usefulW = (86 * zoom).dp
-    val groupH = (32 * zoom).coerceAtLeast(30f).dp
-    val subH = (38 * zoom).coerceAtLeast(36f).dp
-    val dataRowH = (44 * zoom).coerceAtLeast(42f).dp
-    val hdrFont = (10.5f * zoom).sp
-    val cellFont = (11.5f * zoom).sp
-
-    val darkBlockBgs = remember {
-        listOf(
-            Color(0xFF172554) to Color(0xFF93C5FD),
-            Color(0xFF064E3B) to Color(0xFF6EE7B7),
-            Color(0xFF451A03) to Color(0xFFFCD34D),
-            Color(0xFF4C0519) to Color(0xFFFDA4AF),
-            Color(0xFF2E1065) to Color(0xFFC4B5FD),
-            Color(0xFF083344) to Color(0xFF67E8F9)
-        )
-    }
-    val lightBlockBgs = remember {
-        listOf(
-            Color(0xFFDBEAFE) to Color(0xFF1E3A8A),
-            Color(0xFFD1FAE5) to Color(0xFF065F46),
-            Color(0xFFFEF3C7) to Color(0xFF92400E),
-            Color(0xFFFFE4E6) to Color(0xFF9F1239),
-            Color(0xFFEDE9FE) to Color(0xFF5B21B6),
-            Color(0xFFCFFAFE) to Color(0xFF155E75)
-        )
-    }
-
-    val seLabel = stringResource(R.string.reg_sub_se)
-    val takLabel = stringResource(R.string.reg_sub_tak)
-    val durLabel = stringResource(R.string.reg_sub_dur)
+@Composable
+private fun RegisterTableView(
+    date: String,
+    blocks: List<RegisterBlock>,
+    appS: Float,
+    sheetS: Float,
+    rawSheetZoom: Float,
+    onZoomChange: (Float) -> Unit
+) {
+    val extra = LocalToolkitColors.current
+    val hairline = rememberHairlineDp()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Two-level frozen header
+        ReportCardHeader(
+            iconBg = if (extra.isDark) Color(0xFF172554) else Color(0xFFDBEAFE),
+            iconTint = extra.activeNavAccent,
+            iconVector = Icons.Rounded.Assignment,
+            title = stringResource(R.string.reg_card_title),
+            subtitle = stringResource(R.string.reg_card_subtitle),
+            date = date,
+            countLabel = "Feeders: ${blocks.size}",
+            countBg = if (extra.isDark) Color(0xFF172554) else Color(0xFFDBEAFE),
+            countBorder = if (extra.isDark) Color(0xFF1D4ED8) else Color(0xFF93C5FD),
+            countText = if (extra.isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
+            appS = appS
+        )
+
+        if (blocks.isEmpty()) {
+            EmptyReportState(
+                title = stringResource(R.string.register_empty_title),
+                description = stringResource(R.string.register_empty_desc)
+            )
+            return
+        }
+
+        val hScroll = rememberScrollState()
+        // Exact Phase 6 Register dimensions at 360dp width
+        val cbW = (45f * sheetS).dp
+        val timeW = (40f * sheetS).dp
+        val flagW = (62f * sheetS).dp
+        val reasonW = (68f * sheetS).dp
+        val roTypeW = (38f * sheetS).dp
+        val totalW = (50f * sheetS).dp
+        val usefulW = (52f * sheetS).dp
+        val groupH = (19f * sheetS).dp
+        val subH = (19f * sheetS).dp
+        val headingH = (24f * sheetS).dp
+        val dataRowH = (25f * sheetS).dp
+        val hdrFont = (7.8f * sheetS).sp
+        val cellFont = (9f * sheetS).sp
+        val headingFont = (8.5f * sheetS).sp
+
+        // Repeating block accent bar colors: blue, green, amber, rose, violet, cyan
+        val darkBlockPalette = remember {
+            listOf(
+                Triple(Color(0xFF172A4D), Color(0xFF3B82F6), Color(0xFFDBEAFE)),
+                Triple(Color(0xFF0A3229), Color(0xFF10B981), Color(0xFFD1FAE5)),
+                Triple(Color(0xFF3B2809), Color(0xFFF59E0B), Color(0xFFFEF3C7)),
+                Triple(Color(0xFF3D1221), Color(0xFFF43F5E), Color(0xFFFFE4E6)),
+                Triple(Color(0xFF28184A), Color(0xFF8B5CF6), Color(0xFFEDE9FE)),
+                Triple(Color(0xFF082E3B), Color(0xFF06B6D4), Color(0xFFCFFAFE))
+            )
+        }
+        val lightBlockPalette = remember {
+            listOf(
+                Triple(Color(0xFFDBEAFE), Color(0xFF2563EB), Color(0xFF1E3A8A)),
+                Triple(Color(0xFFD1FAE5), Color(0xFF059669), Color(0xFF065F46)),
+                Triple(Color(0xFFFEF3C7), Color(0xFFD97706), Color(0xFF92400E)),
+                Triple(Color(0xFFFFE4E6), Color(0xFFE11D48), Color(0xFF9F1239)),
+                Triple(Color(0xFFEDE9FE), Color(0xFF7C3AED), Color(0xFF5B21B6)),
+                Triple(Color(0xFFCFFAFE), Color(0xFF0891B2), Color(0xFF155E75))
+            )
+        }
+
+        val tripTone = extra.colFlag
+        val bdTone = extra.colType
+        val sdTone = extra.colSe
+        val roTone = extra.colSide
+        val sumTone = extra.colTak
+
+        val seLabel = stringResource(R.string.reg_sub_se)
+        val takLabel = stringResource(R.string.reg_sub_tak)
+        val durLabel = stringResource(R.string.reg_sub_dur)
+
+        // Two-level frozen colored header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(extra.headerBg)
-                .border(0.5.dp, extra.gridBorder)
+                .background(extra.colCb.bg)
         ) {
-            // Frozen CB header spans both levels
             Box(
                 modifier = Modifier
                     .width(cbW)
                     .height(groupH + subH)
-                    .background(extra.headerBg)
-                    .border(0.5.dp, extra.gridBorder),
+                    .background(extra.colCb.bg)
+                    .border(hairline, extra.gridBorder),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = stringResource(R.string.reg_cb),
                     fontWeight = FontWeight.Bold,
                     fontSize = hdrFont,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = extra.colCb.text
                 )
             }
 
-            Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                // Group: Trip
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(hScroll)
+            ) {
                 RegGroupHeader(
                     title = stringResource(R.string.reg_group_trip),
                     groupH = groupH,
                     subH = subH,
                     fontSp = hdrFont,
+                    tone = tripTone,
+                    hairline = hairline,
                     subs = listOf(seLabel to timeW, takLabel to timeW, durLabel to timeW)
                 )
-                // Group: BD
                 RegGroupHeader(
                     title = stringResource(R.string.reg_group_bd),
                     groupH = groupH,
                     subH = subH,
                     fontSp = hdrFont,
+                    tone = bdTone,
+                    hairline = hairline,
                     subs = listOf(
                         seLabel to timeW,
                         takLabel to timeW,
@@ -472,12 +762,13 @@ private fun RegisterTableView(
                         stringResource(R.string.reg_sub_flag) to flagW
                     )
                 )
-                // Group: SD
                 RegGroupHeader(
                     title = stringResource(R.string.reg_group_sd),
                     groupH = groupH,
                     subH = subH,
                     fontSp = hdrFont,
+                    tone = sdTone,
+                    hairline = hairline,
                     subs = listOf(
                         seLabel to timeW,
                         takLabel to timeW,
@@ -485,12 +776,13 @@ private fun RegisterTableView(
                         stringResource(R.string.reg_sub_reason) to reasonW
                     )
                 )
-                // Group: RO/OP/FR
                 RegGroupHeader(
                     title = stringResource(R.string.reg_group_ro),
                     groupH = groupH,
                     subH = subH,
                     fontSp = hdrFont,
+                    tone = roTone,
+                    hairline = hairline,
                     subs = listOf(
                         seLabel to timeW,
                         takLabel to timeW,
@@ -498,40 +790,68 @@ private fun RegisterTableView(
                         stringResource(R.string.reg_sub_type) to roTypeW
                     )
                 )
-                // Summary columns span both levels
-                RegSingleTallHeader(stringResource(R.string.reg_total_with_ro), totalW, groupH + subH, hdrFont)
-                RegSingleTallHeader(stringResource(R.string.reg_total_without_ro), totalW, groupH + subH, hdrFont)
-                RegSingleTallHeader(stringResource(R.string.reg_useful_supply), usefulW, groupH + subH, hdrFont)
+                RegSingleTallHeader(stringResource(R.string.reg_total_with_ro), totalW, groupH + subH, hdrFont, sumTone, hairline)
+                RegSingleTallHeader(stringResource(R.string.reg_total_without_ro), totalW, groupH + subH, hdrFont, sumTone, hairline)
+                RegSingleTallHeader(stringResource(R.string.reg_useful_supply), usefulW, groupH + subH, hdrFont, sumTone, hairline)
             }
         }
 
+        val borderColor = extra.gridBorder
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)
+                .clipToBounds()
+                .scrollable(
+                    state = hScroll,
+                    orientation = Orientation.Horizontal,
+                    reverseDirection = true
+                )
+                .pinchToZoom(
+                    currentZoom = rawSheetZoom,
+                    onZoomChange = onZoomChange
+                )
         ) {
             itemsIndexed(
                 items = blocks,
-                key = { _, b -> b.cbNo }
+                key = { _, b -> b.cbNo },
+                contentType = { _, _ -> "register_block" }
             ) { blockIdx, block ->
-                val palette = if (extra.isDark) darkBlockBgs else lightBlockBgs
-                val (headingBg, headingText) = palette[blockIdx % palette.size]
+                val palette = if (extra.isDark) darkBlockPalette else lightBlockPalette
+                val (headingBg, accentBar, headingText) = palette[blockIdx % palette.size]
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Heading row
-                    Box(
+                    // Heading row: 24dp with colored left bar + play arrow
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .height(headingH)
                             .background(headingBg)
-                            .border(0.5.dp, extra.gridBorder)
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .border(hairline, borderColor),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width((4f * sheetS).dp)
+                                .fillMaxHeight()
+                                .background(accentBar)
+                        )
+                        Spacer(modifier = Modifier.width((5f * sheetS).dp))
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = headingText,
+                            modifier = Modifier.size((11f * sheetS).dp)
+                        )
+                        Spacer(modifier = Modifier.width((3f * sheetS).dp))
                         Text(
                             text = block.heading,
                             fontFamily = DevanagariFallbackFont,
                             fontWeight = FontWeight.Bold,
-                            fontSize = (12.5f * zoom).sp,
-                            color = headingText
+                            fontSize = headingFont,
+                            color = headingText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -540,39 +860,36 @@ private fun RegisterTableView(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.5f else 0.7f))
-                                .border(0.5.dp, extra.gridBorder)
-                                .padding(horizontal = 12.dp, vertical = 5.dp)
+                                .background(extra.jackBusBadgeBg.copy(alpha = 0.7f))
+                                .border(hairline, borderColor)
+                                .padding(horizontal = (8f * sheetS).dp, vertical = (3f * sheetS).dp)
                         ) {
                             Text(
                                 text = block.note,
                                 fontFamily = DevanagariFallbackFont,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = (11f * zoom).sp,
+                                fontSize = (7.8f * sheetS).sp,
                                 color = extra.jackBusBadgeText
                             )
                         }
                     }
 
-                    // Data rows
-                    block.rows.forEachIndexed { rIdx, r ->
-                        val bg = if (rIdx % 2 == 1) extra.rowAlt else MaterialTheme.colorScheme.surface
+                    // Data rows (25dp)
+                    block.rows.forEachIndexed { _, r ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(dataRowH)
-                                .background(bg)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.6f)),
+                                .background(MaterialTheme.colorScheme.surface),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Frozen CB cell
                             Box(
                                 modifier = Modifier
                                     .width(cbW)
                                     .height(dataRowH)
                                     .background(extra.frozenColBg)
-                                    .border(0.5.dp, extra.gridBorder.copy(alpha = 0.6f))
-                                    .padding(horizontal = 4.dp),
+                                    .border(hairline, borderColor)
+                                    .padding(horizontal = 3.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -585,43 +902,50 @@ private fun RegisterTableView(
                                 )
                             }
 
-                            Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                                RegDataCell(r.trip?.se.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.trip?.tak.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.trip?.dur.orEmpty(), timeW, dataRowH, cellFont)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clipToBounds()
+                            ) {
+                                Row(modifier = Modifier.syncedHorizontalOffset(hScroll)) {
+                                    RegDataCell(r.trip?.se.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.trip?.tak.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.trip?.dur.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
 
-                                RegDataCell(r.bd?.se.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.bd?.tak.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.bd?.dur.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.bd?.flag.orEmpty(), flagW, dataRowH, cellFont, mono = false)
+                                    RegDataCell(r.bd?.se.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.bd?.tak.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.bd?.dur.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.bd?.flag.orEmpty(), flagW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
 
-                                RegDataCell(r.sd?.se.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.sd?.tak.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.sd?.dur.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.sd?.reason.orEmpty(), reasonW, dataRowH, cellFont, mono = false)
+                                    RegDataCell(r.sd?.se.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.sd?.tak.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.sd?.dur.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.sd?.reason.orEmpty(), reasonW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
 
-                                RegDataCell(r.ro?.se.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.ro?.tak.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.ro?.dur.orEmpty(), timeW, dataRowH, cellFont)
-                                RegDataCell(r.ro?.type.orEmpty(), roTypeW, dataRowH, cellFont, bold = true)
+                                    RegDataCell(r.ro?.se.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.ro?.tak.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.ro?.dur.orEmpty(), timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.ro?.type.orEmpty(), roTypeW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
 
-                                RegDataCell(r.totalWithRo, totalW, dataRowH, cellFont, bold = true)
-                                RegDataCell(r.totalWithoutRo, totalW, dataRowH, cellFont, bold = true)
-                                RegDataCell(
-                                    text = r.usefulSupply,
-                                    width = usefulW,
-                                    height = dataRowH,
-                                    fontSp = cellFont,
-                                    bold = true,
-                                    textColor = if (r.usefulSupply == "NIL") extra.errorAccent else MaterialTheme.colorScheme.primary
-                                )
+                                    RegDataCell(r.totalWithRo, totalW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(r.totalWithoutRo, totalW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                    RegDataCell(
+                                        text = r.usefulSupply,
+                                        width = usefulW,
+                                        height = dataRowH,
+                                        fontSp = cellFont,
+                                        bold = true,
+                                        textColor = if (r.usefulSupply == "NIL") extra.errorAccent else extra.validBadgeText,
+                                        borderColor = borderColor,
+                                        hairline = hairline
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-
-            item { Spacer(modifier = Modifier.height(24.dp)) }
+            item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 }
@@ -632,6 +956,8 @@ private fun RegGroupHeader(
     groupH: Dp,
     subH: Dp,
     fontSp: TextUnit,
+    tone: ColHeaderTone,
+    hairline: Dp,
     subs: List<Pair<String, Dp>>
 ) {
     val extra = LocalToolkitColors.current
@@ -641,7 +967,8 @@ private fun RegGroupHeader(
             modifier = Modifier
                 .width(totalW)
                 .height(groupH)
-                .border(0.5.dp, extra.gridBorder),
+                .background(tone.bg)
+                .border(hairline, extra.gridBorder),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -649,7 +976,7 @@ private fun RegGroupHeader(
                 fontFamily = DevanagariFallbackFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = fontSp,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = tone.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -660,7 +987,8 @@ private fun RegGroupHeader(
                     modifier = Modifier
                         .width(w)
                         .height(subH)
-                        .border(0.5.dp, extra.gridBorder),
+                        .background(tone.bg)
+                        .border(hairline, extra.gridBorder),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -668,7 +996,7 @@ private fun RegGroupHeader(
                         fontFamily = DevanagariFallbackFont,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = fontSp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = tone.text,
                         maxLines = 1
                     )
                 }
@@ -682,26 +1010,31 @@ private fun RegSingleTallHeader(
     label: String,
     width: Dp,
     height: Dp,
-    fontSp: TextUnit
+    fontSp: TextUnit,
+    tone: ColHeaderTone,
+    hairline: Dp,
+    alignStart: Boolean = false
 ) {
     val extra = LocalToolkitColors.current
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
-            .border(0.5.dp, extra.gridBorder)
+            .background(tone.bg)
+            .border(hairline, extra.gridBorder)
             .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center
+        contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center
     ) {
         Text(
             text = label,
             fontFamily = DevanagariFallbackFont,
             fontWeight = FontWeight.Bold,
             fontSize = fontSp,
-            lineHeight = (fontSp.value + 2.5f).sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 3
+            lineHeight = (fontSp.value + 1.8f).sp,
+            color = tone.text,
+            textAlign = if (alignStart) TextAlign.Start else TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -714,14 +1047,15 @@ private fun RegDataCell(
     fontSp: TextUnit,
     mono: Boolean = true,
     bold: Boolean = false,
-    textColor: Color = MaterialTheme.colorScheme.onSurface
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    borderColor: Color,
+    hairline: Dp
 ) {
-    val extra = LocalToolkitColors.current
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
-            .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
+            .border(hairline, borderColor)
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -733,7 +1067,7 @@ private fun RegDataCell(
                 fontSize = fontSp,
                 color = textColor,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -742,92 +1076,92 @@ private fun RegDataCell(
 
 @Composable
 private fun Report33TableView(
+    date: String,
     rows: List<Report33Row>,
     headers: List<Report33HeaderConfig>,
-    zoom: Float
+    appS: Float,
+    sheetS: Float,
+    rawSheetZoom: Float,
+    onZoomChange: (Float) -> Unit
 ) {
     val extra = LocalToolkitColors.current
-    if (rows.isEmpty()) {
-        EmptyReportState(
-            title = stringResource(R.string.report33_empty_title),
-            description = stringResource(R.string.report33_empty_desc)
-        )
-        return
-    }
-
-    val headerMap = remember(headers) { headers.associateBy { it.id } }
-    val showFeeder = headerMap["feederDisplay"]?.visible ?: true
-    val showSub = headerMap["substation"]?.visible ?: true
-    val showSched = headerMap["scheduledSupply"]?.visible ?: true
-    val showActual = headerMap["actualSupply"]?.visible ?: true
-    val showComp = headerMap["compensated"]?.visible ?: true
-    val showReason = headerMap["reason"]?.visible ?: true
-    val showRemarks = headerMap["remarks"]?.visible ?: true
-    val headerLabels = remember(headers) { headers.associate { it.id to it.label } }
-
-    val hScroll = rememberScrollState()
-    val feederW = (150 * zoom).dp
-    val subW = (100 * zoom).dp
-    val schedW = (84 * zoom).dp
-    val actualW = (86 * zoom).dp
-    val compW = (92 * zoom).dp
-    val reasonW = (146 * zoom).dp
-    val remarksW = (300 * zoom).dp
-    val hdrH = (48 * zoom).coerceAtLeast(44f).dp
-    val hdrFont = (11f * zoom).sp
-    val cellFont = (12f * zoom).sp
+    val hairline = rememberHairlineDp()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Frozen header
+        ReportCardHeader(
+            iconBg = extra.validBadgeBg,
+            iconTint = extra.validBadgeText,
+            iconVector = Icons.Rounded.Bolt,
+            title = stringResource(R.string.r33_card_title),
+            subtitle = stringResource(R.string.r33_card_subtitle),
+            date = date,
+            countLabel = "33 kV Feeders: ${rows.size}",
+            countBg = extra.validBadgeBg,
+            countBorder = if (extra.isDark) Color(0xFF047857) else Color(0xFF6EE7B7),
+            countText = extra.validBadgeText,
+            appS = appS
+        )
+
+        if (rows.isEmpty()) {
+            EmptyReportState(
+                title = stringResource(R.string.report33_empty_title),
+                description = stringResource(R.string.report33_empty_desc)
+            )
+            return
+        }
+
+        val headerMap = remember(headers) { headers.associateBy { it.id } }
+        val showSub = headerMap["substation"]?.visible ?: true
+        val showFeeder = headerMap["feederDisplay"]?.visible ?: true
+        val showSched = headerMap["scheduledSupply"]?.visible ?: true
+        val showActual = headerMap["actualSupply"]?.visible ?: true
+        val showComp = headerMap["compensated"]?.visible ?: true
+        val showReason = headerMap["reason"]?.visible ?: true
+        val showRemarks = headerMap["remarks"]?.visible ?: true
+        val headerLabels = remember(headers) { headers.associate { it.id to it.label } }
+
+        val hScroll = rememberScrollState()
+        val subW = (68f * sheetS).dp
+        val feederW = (102f * sheetS).dp
+        val schedW = (58f * sheetS).dp
+        val actualW = (58f * sheetS).dp
+        val compW = (66f * sheetS).dp
+        val reasonW = (96f * sheetS).dp
+        val remarksW = (190f * sheetS).dp
+        val hdrH = (30f * sheetS).dp
+        val minRowH = (30f * sheetS).dp
+        val hdrFont = (8f * sheetS).sp
+        val cellFont = (9f * sheetS).sp
+        val borderColor = extra.gridBorder
+
+        // Frozen colored header matching screenshot 3_report33
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(extra.headerBg)
-                .border(0.5.dp, extra.gridBorder)
+                .background(extra.colCb.bg)
         ) {
-            if (showFeeder) {
-                Box(
-                    modifier = Modifier
-                        .width(feederW)
-                        .height(hdrH)
-                        .border(0.5.dp, extra.gridBorder)
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        text = headerLabels["feederDisplay"]?.ifBlank { "Feeder Name" } ?: "Feeder Name",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = hdrFont,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2
-                    )
-                }
+            if (showSub) {
+                RegSingleTallHeader(
+                    label = headerLabels["substation"]?.ifBlank { "Substation Name" } ?: "Substation Name",
+                    width = subW,
+                    height = hdrH,
+                    fontSp = hdrFont,
+                    tone = extra.colCb,
+                    hairline = hairline,
+                    alignStart = true
+                )
             }
-
-            Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                if (showSub) RegSingleTallHeader(headerLabels["substation"]?.ifBlank { "Substation Name" } ?: "Substation Name", subW, hdrH, hdrFont)
-                if (showSched) RegSingleTallHeader(headerLabels["scheduledSupply"]?.ifBlank { "Scheduled Supply" } ?: "Scheduled Supply", schedW, hdrH, hdrFont)
-                if (showActual) RegSingleTallHeader(headerLabels["actualSupply"]?.ifBlank { "Actual Supply" } ?: "Actual Supply", actualW, hdrH, hdrFont)
-                if (showComp) RegSingleTallHeader(headerLabels["compensated"]?.ifBlank { "Compensated" } ?: "Compensated", compW, hdrH, hdrFont)
-                if (showReason) RegSingleTallHeader(headerLabels["reason"]?.ifBlank { "Reason" } ?: "Reason", reasonW, hdrH, hdrFont)
-                if (showRemarks) {
-                    Box(
-                        modifier = Modifier
-                            .width(remarksW)
-                            .height(hdrH)
-                            .border(0.5.dp, extra.gridBorder)
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = headerLabels["remarks"]?.ifBlank { "Remarks" } ?: "Remarks",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = hdrFont,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(hScroll)
+            ) {
+                if (showFeeder) RegSingleTallHeader(headerLabels["feederDisplay"]?.ifBlank { "Feeder Name" } ?: "Feeder Name", feederW, hdrH, hdrFont, extra.colSe, hairline, alignStart = true)
+                if (showSched) RegSingleTallHeader(headerLabels["scheduledSupply"]?.ifBlank { "Scheduled Supply" } ?: "Scheduled Supply", schedW, hdrH, hdrFont, extra.colSide, hairline)
+                if (showActual) RegSingleTallHeader(headerLabels["actualSupply"]?.ifBlank { "Actual Supply" } ?: "Actual Supply", actualW, hdrH, hdrFont, extra.colTak, hairline)
+                if (showComp) RegSingleTallHeader(headerLabels["compensated"]?.ifBlank { "Compensated" } ?: "Compensated", compW, hdrH, hdrFont, extra.colSide, hairline)
+                if (showReason) RegSingleTallHeader(headerLabels["reason"]?.ifBlank { "Reason" } ?: "Reason", reasonW, hdrH, hdrFont, extra.colFlag, hairline, alignStart = true)
+                if (showRemarks) RegSingleTallHeader(headerLabels["remarks"]?.ifBlank { "Remarks" } ?: "Remarks", remarksW, hdrH, hdrFont, extra.colCheck, hairline, alignStart = true)
             }
         }
 
@@ -835,13 +1169,22 @@ private fun Report33TableView(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)
+                .clipToBounds()
+                .scrollable(
+                    state = hScroll,
+                    orientation = Orientation.Horizontal,
+                    reverseDirection = true
+                )
+                .pinchToZoom(
+                    currentZoom = rawSheetZoom,
+                    onZoomChange = onZoomChange
+                )
         ) {
             itemsIndexed(
                 items = rows,
-                key = { _, r -> r.cbNo }
-            ) { idx, row ->
-                val bg = if (idx % 2 == 1) extra.rowAlt else MaterialTheme.colorScheme.surface
-                val minRowH = (52 * zoom).coerceAtLeast(48f).dp
+                key = { _, r -> r.cbNo },
+                contentType = { _, _ -> "report33_row" }
+            ) { _, row ->
                 val isFull = row.actualSupply == "24"
                 val isZero = row.actualSupply == "0"
 
@@ -849,77 +1192,76 @@ private fun Report33TableView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = minRowH)
-                        .background(bg)
-                        .border(0.5.dp, extra.gridBorder.copy(alpha = 0.6f)),
+                        .background(MaterialTheme.colorScheme.surface),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showFeeder) {
-                        Box(
-                            modifier = Modifier
-                                .width(feederW)
-                                .heightIn(min = minRowH)
-                                .background(extra.frozenColBg)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = row.feederDisplay,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = cellFont,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    if (showSub) {
+                        Report33Cell(
+                            text = row.substation,
+                            width = subW,
+                            minH = minRowH,
+                            fontSp = cellFont,
+                            bold = row.substation.isNotEmpty(),
+                            alignStart = true,
+                            borderColor = borderColor,
+                            hairline = hairline
+                        )
                     }
 
-                    Row(
-                        modifier = Modifier.horizontalScroll(hScroll),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clipToBounds()
                     ) {
-                        if (showSub) Report33Cell(row.substation, subW, minRowH, cellFont, bold = row.substation.isNotEmpty())
-                        if (showSched) Report33Cell(row.scheduledSupply, schedW, minRowH, cellFont, mono = true)
-                        if (showActual) {
-                            Report33Cell(
-                                text = row.actualSupply,
-                                width = actualW,
-                                minH = minRowH,
-                                fontSp = cellFont,
-                                mono = true,
-                                bold = true,
-                                color = when {
-                                    isFull -> extra.validBadgeText
-                                    isZero -> extra.errorAccent
-                                    else -> MaterialTheme.colorScheme.secondary
-                                }
-                            )
-                        }
-                        if (showComp) Report33Cell(row.compensated, compW, minRowH, cellFont)
-                        if (showReason) Report33Cell(row.reason, reasonW, minRowH, cellFont, alignStart = true)
-                        if (showRemarks) {
-                            Box(
-                                modifier = Modifier
-                                    .width(remarksW)
-                                    .heightIn(min = minRowH)
-                                    .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Text(
-                                    text = row.remarks,
-                                    fontFamily = DevanagariFallbackFont,
-                                    fontSize = cellFont,
-                                    lineHeight = (cellFont.value + 4f).sp,
-                                    color = MaterialTheme.colorScheme.onSurface
+                        Row(
+                            modifier = Modifier.syncedHorizontalOffset(hScroll),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (showFeeder) Report33Cell(row.feederDisplay, feederW, minRowH, cellFont, bold = true, alignStart = true, borderColor = borderColor, hairline = hairline)
+                            if (showSched) Report33Cell(row.scheduledSupply, schedW, minRowH, cellFont, mono = true, alignEnd = true, color = MaterialTheme.colorScheme.onSurfaceVariant, borderColor = borderColor, hairline = hairline)
+                            if (showActual) {
+                                Report33Cell(
+                                    text = row.actualSupply,
+                                    width = actualW,
+                                    minH = minRowH,
+                                    fontSp = cellFont,
+                                    mono = true,
+                                    bold = true,
+                                    alignEnd = true,
+                                    color = when {
+                                        isFull -> extra.validBadgeText
+                                        isZero -> extra.errorAccent
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    borderColor = borderColor,
+                                    hairline = hairline
                                 )
+                            }
+                            if (showComp) Report33Cell(row.compensated, compW, minRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                            if (showReason) Report33Cell(row.reason, reasonW, minRowH, cellFont, alignStart = true, borderColor = borderColor, hairline = hairline)
+                            if (showRemarks) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(remarksW)
+                                        .heightIn(min = minRowH)
+                                        .border(hairline, borderColor)
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = row.remarks,
+                                        fontFamily = DevanagariFallbackFont,
+                                        fontSize = cellFont,
+                                        lineHeight = (cellFont.value + 3f).sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-
-            item { Spacer(modifier = Modifier.height(24.dp)) }
+            item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 }
@@ -933,16 +1275,22 @@ private fun Report33Cell(
     mono: Boolean = false,
     bold: Boolean = false,
     alignStart: Boolean = false,
-    color: Color = MaterialTheme.colorScheme.onSurface
+    alignEnd: Boolean = false,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    borderColor: Color,
+    hairline: Dp
 ) {
-    val extra = LocalToolkitColors.current
     Box(
         modifier = Modifier
             .width(width)
             .heightIn(min = minH)
-            .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-        contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center
+            .border(hairline, borderColor)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        contentAlignment = when {
+            alignStart -> Alignment.CenterStart
+            alignEnd -> Alignment.CenterEnd
+            else -> Alignment.Center
+        }
     ) {
         if (text.isNotEmpty()) {
             Text(
@@ -951,7 +1299,11 @@ private fun Report33Cell(
                 fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
                 fontSize = fontSp,
                 color = color,
-                textAlign = if (alignStart) TextAlign.Start else TextAlign.Center
+                textAlign = when {
+                    alignStart -> TextAlign.Start
+                    alignEnd -> TextAlign.End
+                    else -> TextAlign.Center
+                }
             )
         }
     }
@@ -962,31 +1314,33 @@ private fun EmptyReportState(
     title: String,
     description: String
 ) {
+    val appS = LocalToolkitScale.current.app
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding((16f * appS).dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Assessment,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size((32f * appS).dp)
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                fontSize = (10f * appS).sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = description,
-                style = MaterialTheme.typography.bodyMedium,
+                fontSize = (8.5f * appS).sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
@@ -1029,32 +1383,33 @@ private fun TextReportDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 600.dp)
-            .padding(horizontal = 14.dp, vertical = 20.dp),
+            .widthIn(max = 580.dp)
+            .padding(horizontal = 12.dp, vertical = 16.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = stringResource(R.string.dialog_text_report_title),
-                style = MaterialTheme.typography.titleMedium
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp
             )
         },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = editableText,
                     onValueChange = { editableText = it },
                     textStyle = TextStyle(
                         fontFamily = JetBrainsMonoFont,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 240.dp, max = 380.dp)
+                        .heightIn(min = 220.dp, max = 360.dp)
                         .testTag("text_report_editor")
                 )
 
@@ -1062,7 +1417,7 @@ private fun TextReportDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Button(
                         onClick = {
@@ -1076,10 +1431,10 @@ private fun TextReportDialog(
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(stringResource(R.string.btn_copy))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.btn_copy), fontSize = 11.sp)
                     }
 
                     OutlinedButton(
@@ -1096,10 +1451,10 @@ private fun TextReportDialog(
                         Icon(
                             imageVector = Icons.Rounded.Share,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(stringResource(R.string.btn_share))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.btn_share), fontSize = 11.sp)
                     }
 
                     OutlinedButton(
@@ -1109,19 +1464,16 @@ private fun TextReportDialog(
                         Icon(
                             imageVector = Icons.Rounded.SaveAlt,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(stringResource(R.string.btn_save_txt))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.btn_save_txt), fontSize = 11.sp)
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("text_report_close_button")
-            ) {
+            TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_close))
             }
         }

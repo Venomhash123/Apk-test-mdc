@@ -22,6 +22,9 @@ data class PersistedToolkitState(
     val mode: String = "E",
     val isDarkTheme: Boolean = true,
     val zoomScale: Float = 1.0f,
+    val appZoomScale: Float = 1.0f,
+    val sheetZoomScale: Float = 1.0f,
+    val zoomTarget: String = "APP",
     val events: List<EventRow> = DefaultConfig.createEmptyEvents(12),
     val feeders: List<FeederRow> = DefaultConfig.defaultFeeders(),
     val config: ToolkitConfig = DefaultConfig.create(),
@@ -49,6 +52,9 @@ class ToolkitStorage(context: Context) {
             if (raw.isBlank()) return@withContext PersistedToolkitState()
             val root = PureJson.parse(raw).asObj() ?: return@withContext PersistedToolkitState()
             val zoom = root.entries["zoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
+            val appZoom = root.entries["appZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
+            val sheetZoom = root.entries["sheetZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(zoom) } ?: zoom
+            val zoomTarget = root.entries["zoomTarget"]?.asStr()?.uppercase()?.let { if (it == "SHEET") "SHEET" else "APP" } ?: "APP"
 
             // Re-use BackupCodec to parse events, feeders, customization, history, theme, mode, askSaveHistory.
             // Wrap legacy v1 `config` key into `customization` if upgrading from Phase 1/2 saves.
@@ -87,7 +93,10 @@ class ToolkitStorage(context: Context) {
             PersistedToolkitState(
                 mode = payload.mode,
                 isDarkTheme = payload.isDarkTheme,
-                zoomScale = zoom.coerceIn(0.8f, 1.4f),
+                zoomScale = zoom.coerceIn(0.7f, 1.6f),
+                appZoomScale = appZoom.coerceIn(0.7f, 1.6f),
+                sheetZoomScale = sheetZoom.coerceIn(0.7f, 1.6f),
+                zoomTarget = zoomTarget,
                 events = payload.events,
                 feeders = payload.feeders,
                 config = payload.config,
@@ -116,7 +125,10 @@ class ToolkitStorage(context: Context) {
             )
             val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
             val obj = PureJson.parse(baseJson).asObj() ?: return@withContext
-            obj.entries["zoomScale"] = JsonVal.Num(state.zoomScale.toString())
+            obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+            obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
+            obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+            obj.entries["zoomTarget"] = JsonVal.Str(state.zoomTarget)
             obj.entries["preservedBackupRawJson"] = JsonVal.Str(state.preservedBackupRawJson)
 
             val bytes = PureJson.stringify(obj).toByteArray(Charsets.UTF_8)

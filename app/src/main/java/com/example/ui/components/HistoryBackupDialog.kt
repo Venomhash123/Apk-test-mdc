@@ -71,7 +71,7 @@ fun HistoryBackupDialog(
     onDeleteHistory: (String) -> Unit,
     onClearAllHistory: () -> Unit,
     onToggleAskSaveHistory: (Boolean) -> Unit,
-    onBuildBackupJson: () -> String,
+    onBuildBackupJson: suspend () -> String,
     backupFileName: String,
     onParseBackupJson: suspend (String) -> Result<BackupPreview>,
     onApplyBackup: (BackupPreview) -> Unit,

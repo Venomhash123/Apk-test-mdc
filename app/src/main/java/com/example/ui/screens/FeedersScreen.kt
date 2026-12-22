@@ -4,18 +4,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,18 +26,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,23 +46,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.model.FeederRow
 import com.example.ui.ToolkitUiState
+import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.pinchToZoom
+import com.example.ui.components.rememberHairlineDp
+import com.example.ui.components.syncedHorizontalOffset
+import com.example.ui.theme.ColHeaderTone
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
+import com.example.ui.theme.LocalToolkitScale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FeedersScreen(
     state: ToolkitUiState,
@@ -69,303 +84,391 @@ fun FeedersScreen(
     onUpdateFeeder: (String, (FeederRow) -> FeederRow) -> Unit,
     onDeleteFeeder: (String) -> Unit,
     onResetDefaults: () -> Unit,
-    countEventsUsingCb: (String) -> Int
+    countEventsUsingCb: (String) -> Int,
+    onZoomChange: (Float) -> Unit
 ) {
     val extra = LocalToolkitColors.current
-    val zoom = state.zoomScale
+    val scale = LocalToolkitScale.current
+    val appS = scale.app
+    val sheetS = scale.sheet
+    val hairline = rememberHairlineDp()
     val hScroll = rememberScrollState()
+    var activeEditKey by remember { mutableStateOf<String?>(null) }
 
     var showResetDialog by remember { mutableStateOf(false) }
     var pendingDeleteFeeder by remember { mutableStateOf<FeederRow?>(null) }
 
-    val idxW = (40 * zoom).dp
-    val cbW = (76 * zoom).dp
-    val kvW = (66 * zoom).dp
-    val nameW = (176 * zoom).dp
-    val hide33W = (84 * zoom).dp
-    val jbW = (84 * zoom).dp
-    val delW = 52.dp
-    val rowH = (48 * zoom).coerceAtLeast(48f).dp
-    val cellFontSp = (13f * zoom).sp
-    val headerFontSp = (11.5f * zoom).sp
+    val borderColor = extra.gridBorder
+    val cbW = (52f * sheetS).dp
+    val kvW = (72f * sheetS).dp
+    val nameW = (108f * sheetS).dp
+    val hide33W = (92f * sheetS).dp
+    val jbW = (66f * sheetS).dp
+    val delW = (32f * sheetS).dp
+    val headerH = (28f * sheetS).dp
+    val rowH = (34f * sheetS).dp
+    val headerFontSp = (8f * sheetS).sp
+    val cellFontSp = (9.5f * sheetS).sp
+    val cellPad = (6f * sheetS).dp
+    val totalBaseWidthDp = 52f + 72f + 108f + 92f + 66f + 32f
 
-    Column(
+    val cardPad = (8f * appS).dp
+    val cardGap = (8f * appS).dp
+    val cardCorner = (8f * appS).dp
+    val btnH = (26f * appS).dp
+    val btnCorner = (6f * appS).dp
+    val btnFont = (8f * appS).sp
+    val btnIcon = (11f * appS).dp
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .padding(cardPad)
     ) {
-        // Control bar
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        val fitZoom = remember(maxWidth.value, scale.screenScale) {
+            ((maxWidth.value - 2f) / (totalBaseWidthDp * scale.screenScale)).coerceIn(0.7f, 1.6f)
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(cardGap)
         ) {
-            Row(
+            // Top Feeders Master List Card (exact match to 4_feeders screenshot)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .clip(RoundedCornerShape(cardCorner))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(cardCorner))
+                    .padding(cardPad),
+                verticalArrangement = Arrangement.spacedBy((7f * appS).dp)
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, extra.gridBorder)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((8f * appS).dp)
                 ) {
-                    Text(
-                        text = stringResource(
-                            R.string.feeders_count,
-                            state.feeders.size,
-                            state.config.feedersMaxRows
-                        ),
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size((24f * appS).dp)
+                            .clip(RoundedCornerShape((6f * appS).dp))
+                            .background(extra.jackBusBadgeBg)
+                            .border(BorderStroke(1.dp, extra.jackBusBadgeText.copy(alpha = 0.35f)), RoundedCornerShape((6f * appS).dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bolt,
+                            contentDescription = null,
+                            tint = extra.jackBusBadgeText,
+                            modifier = Modifier.size((13f * appS).dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.feeders_master_title),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = (10.5f * appS).sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.feeders_subtitle, state.config.feedersMaxRows),
+                            fontSize = (7.8f * appS).sp,
+                            lineHeight = (10f * appS).sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((5f * appS).dp),
+                    verticalArrangement = Arrangement.spacedBy((5f * appS).dp)
                 ) {
-                    OutlinedButton(
+                    CompactActionButton(
                         onClick = { showResetDialog = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("reset_feeders_button")
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (8f * appS).dp,
+                        modifier = Modifier.testTag("reset_feeders_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.RestartAlt,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(btnIcon)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.btn_reset_feeders),
-                            style = MaterialTheme.typography.labelLarge
+                            text = "Reset Default Feeders",
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
-                    Button(
+                    CompactActionButton(
+                        onClick = { onZoomChange(fitZoom) },
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (7f * appS).dp,
+                        modifier = Modifier.testTag("fit_feeders_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FitScreen,
+                            contentDescription = null,
+                            tint = extra.activeNavAccent,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_fit),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    CompactActionButton(
                         onClick = onAddFeeder,
                         enabled = state.feeders.size < state.config.feedersMaxRows,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("add_feeder_button")
+                        bgColor = MaterialTheme.colorScheme.primary,
+                        borderColor = null,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (9f * appS).dp,
+                        modifier = Modifier.testTag("add_feeder_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(btnIcon)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.btn_add_feeder),
-                            style = MaterialTheme.typography.labelLarge
+                            text = "${stringResource(R.string.btn_add_feeder)} (${state.feeders.size}/${state.config.feedersMaxRows})",
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
                         )
                     }
                 }
             }
-        }
-        HorizontalDivider(color = extra.gridBorder)
 
-        // Frozen Table Header (CB column frozen on left, rest scrolls horizontally)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(extra.headerBg)
-                .border(0.5.dp, extra.gridBorder)
-        ) {
-            Row(modifier = Modifier.background(extra.headerBg)) {
-                HeaderCell("#", idxW, headerFontSp)
-                HeaderCell(stringResource(R.string.col_feeder_cb), cbW, headerFontSp)
-            }
-            Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                HeaderCell(stringResource(R.string.col_feeder_kv), kvW, headerFontSp)
-                HeaderCell(stringResource(R.string.col_feeder_name), nameW, headerFontSp, TextAlign.Start)
-                HeaderCell(stringResource(R.string.col_feeder_hide_33), hide33W, headerFontSp)
-                HeaderCell(stringResource(R.string.col_feeder_jack_bus), jbW, headerFontSp)
-                HeaderCell("", delW, headerFontSp)
-            }
-        }
-
-        // Scrollable rows
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
-        ) {
-            itemsIndexed(
-                items = state.feeders,
-                key = { _, item -> item.id }
-            ) { index, feeder ->
-                val isJackBus = feeder.isJackBus.trim().equals("Y", ignoreCase = true)
-                val rowBg = when {
-                    isJackBus -> extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.42f else 0.55f)
-                    index % 2 == 1 -> extra.rowAlt
-                    else -> MaterialTheme.colorScheme.surface
-                }
-                val frozenBg = when {
-                    isJackBus -> extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.55f else 0.7f)
-                    else -> extra.frozenColBg
-                }
-
+            // Feeders Table Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(cardCorner))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(cardCorner))
+            ) {
+                // Frozen colored header row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(rowH)
-                        .background(rowBg)
-                        .border(0.5.dp, extra.gridBorder.copy(alpha = 0.7f)),
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(headerH)
+                        .background(extra.colCb.bg)
                 ) {
-                    // Frozen columns
-                    Row(modifier = Modifier.background(frozenBg)) {
-                        Box(
-                            modifier = Modifier
-                                .width(idxW)
-                                .height(rowH)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${index + 1}",
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = (11f * zoom).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        FeederTextCell(
-                            value = feeder.cbNo,
-                            width = cbW,
-                            height = rowH,
-                            fontSp = cellFontSp,
-                            mono = true,
-                            bold = true,
-                            placeholder = "CB",
-                            textAlign = TextAlign.Center,
-                            onValueChange = { newVal ->
-                                onUpdateFeeder(feeder.id) { it.copy(cbNo = newVal) }
-                            }
-                        )
-                    }
-
-                    // Horizontally scrollable columns
-                    Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                        FeederTextCell(
-                            value = feeder.kv,
-                            width = kvW,
-                            height = rowH,
-                            fontSp = cellFontSp,
-                            mono = true,
-                            placeholder = "33",
-                            numericOnly = true,
-                            textAlign = TextAlign.Center,
-                            onValueChange = { newVal ->
-                                onUpdateFeeder(feeder.id) { it.copy(kv = newVal) }
-                            }
-                        )
-
-                        FeederTextCell(
-                            value = feeder.name,
-                            width = nameW,
-                            height = rowH,
-                            fontSp = cellFontSp,
-                            placeholder = "Feeder name",
-                            textAlign = TextAlign.Start,
-                            onValueChange = { newVal ->
-                                onUpdateFeeder(feeder.id) { it.copy(name = newVal) }
-                            }
-                        )
-
-                        // hideIn33kV toggle cell ('Y' shows, 'N' hides)
-                        val isHidden33 = feeder.hideIn33kV.trim().equals("N", ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .width(hide33W)
-                                .height(rowH)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                                .clickable {
-                                    val next = if (isHidden33) "Y" else "N"
-                                    onUpdateFeeder(feeder.id) { it.copy(hideIn33kV = next) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isHidden33) MaterialTheme.colorScheme.surfaceVariant
-                                else extra.validBadgeBg
-                            ) {
-                                Text(
-                                    text = if (isHidden33) "N (Hide)" else "Y (Show)",
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = (10.5f * zoom).sp,
-                                    color = if (isHidden33) MaterialTheme.colorScheme.onSurfaceVariant
-                                    else extra.validBadgeText,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        // isJackBus toggle cell ('Y' marks Jack Bus, '' otherwise)
-                        Box(
-                            modifier = Modifier
-                                .width(jbW)
-                                .height(rowH)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                                .clickable {
-                                    val next = if (isJackBus) "" else "Y"
-                                    onUpdateFeeder(feeder.id) { it.copy(isJackBus = next) }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isJackBus) extra.jackBusBadgeBg
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                            ) {
-                                Text(
-                                    text = if (isJackBus) "Y (JB)" else "—",
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = (11f * zoom).sp,
-                                    color = if (isJackBus) extra.jackBusBadgeText
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        // Delete action
-                        Box(
-                            modifier = Modifier
-                                .width(delW)
-                                .height(rowH),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            IconButton(
-                                onClick = { pendingDeleteFeeder = feeder },
-                                modifier = Modifier.testTag("delete_feeder_$index")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = stringResource(R.string.action_delete),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                    FeederHeaderCell("A · CB no.", cbW, headerH, headerFontSp, cellPad, extra.colCb, hairline)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(hScroll)
+                    ) {
+                        FeederHeaderCell("B · kV (11/33/132)", kvW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
+                        FeederHeaderCell("C · Name", nameW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
+                        FeederHeaderCell(stringResource(R.string.col_feeder_hide_33_long), hide33W, headerH, headerFontSp, cellPad, extra.colTak, hairline)
+                        FeederHeaderCell(stringResource(R.string.col_feeder_jack_bus_long), jbW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
+                        FeederHeaderCell("", delW, headerH, headerFontSp, cellPad, extra.colType, hairline)
                     }
                 }
-            }
 
-            item {
-                Spacer(modifier = Modifier.height(24.dp))
+                // Virtualized rows: single horizontal gesture + placement-only offset
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clipToBounds()
+                        .scrollable(
+                            state = hScroll,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection = true
+                        )
+                        .pinchToZoom(
+                            currentZoom = state.sheetZoomScale,
+                            onZoomChange = onZoomChange
+                        )
+                ) {
+                    itemsIndexed(
+                        items = state.feeders,
+                        key = { _, item -> item.id },
+                        contentType = { _, _ -> "feeder_row" }
+                    ) { index, feeder ->
+                        val isJackBus = feeder.isJackBus.trim().equals("Y", ignoreCase = true)
+                        val rowBg = if (isJackBus) {
+                            extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.45f else 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(rowH)
+                                .background(rowBg),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val cbKey = "${feeder.id}:cb"
+                            Box(
+                                modifier = Modifier
+                                    .width(cbW)
+                                    .height(rowH)
+                                    .background(if (isJackBus) rowBg else extra.frozenColBg)
+                            ) {
+                                FeederTextCell(
+                                    cellKey = cbKey,
+                                    value = feeder.cbNo,
+                                    width = cbW,
+                                    height = rowH,
+                                    fontSp = cellFontSp,
+                                    cellPad = cellPad,
+                                    hairline = hairline,
+                                    borderColor = borderColor,
+                                    mono = true,
+                                    bold = false,
+                                    placeholder = "",
+                                    textAlign = TextAlign.Start,
+                                    isEditing = activeEditKey == cbKey,
+                                    onStartEdit = { activeEditKey = cbKey },
+                                    onStopEdit = { if (activeEditKey == cbKey) activeEditKey = null },
+                                    onValueChange = { newVal ->
+                                        onUpdateFeeder(feeder.id) { it.copy(cbNo = newVal) }
+                                    }
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clipToBounds()
+                            ) {
+                                Row(modifier = Modifier.syncedHorizontalOffset(hScroll)) {
+                                    val kvKey = "${feeder.id}:kv"
+                                    FeederTextCell(
+                                        cellKey = kvKey,
+                                        value = feeder.kv,
+                                        width = kvW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = borderColor,
+                                        mono = true,
+                                        placeholder = "",
+                                        numericOnly = true,
+                                        textAlign = TextAlign.Start,
+                                        isEditing = activeEditKey == kvKey,
+                                        onStartEdit = { activeEditKey = kvKey },
+                                        onStopEdit = { if (activeEditKey == kvKey) activeEditKey = null },
+                                        onValueChange = { newVal ->
+                                            onUpdateFeeder(feeder.id) { it.copy(kv = newVal) }
+                                        }
+                                    )
+
+                                    val nameKey = "${feeder.id}:name"
+                                    FeederTextCell(
+                                        cellKey = nameKey,
+                                        value = feeder.name,
+                                        width = nameW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = borderColor,
+                                        placeholder = "Feeder name",
+                                        textAlign = TextAlign.Start,
+                                        isEditing = activeEditKey == nameKey,
+                                        onStartEdit = { activeEditKey = nameKey },
+                                        onStopEdit = { if (activeEditKey == nameKey) activeEditKey = null },
+                                        onValueChange = { newVal ->
+                                            onUpdateFeeder(feeder.id) { it.copy(name = newVal) }
+                                        }
+                                    )
+
+                                    // D · hideIn33kV toggle cell ('Y' shows, 'N' hides) — plain text matching screenshot
+                                    val isHidden33 = feeder.hideIn33kV.trim().equals("N", ignoreCase = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(hide33W)
+                                            .height(rowH)
+                                            .border(hairline, borderColor)
+                                            .clickable {
+                                                activeEditKey = null
+                                                val next = if (isHidden33) "Y" else "N"
+                                                onUpdateFeeder(feeder.id) { it.copy(hideIn33kV = next) }
+                                            }
+                                            .padding(horizontal = cellPad),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = if (isHidden33) "N" else "Y",
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = cellFontSp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+
+                                    // E · isJackBus toggle cell ('Y' marks Jack Bus, '' otherwise)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(jbW)
+                                            .height(rowH)
+                                            .border(hairline, borderColor)
+                                            .clickable {
+                                                activeEditKey = null
+                                                val next = if (isJackBus) "" else "Y"
+                                                onUpdateFeeder(feeder.id) { it.copy(isJackBus = next) }
+                                            }
+                                            .padding(horizontal = cellPad),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Text(
+                                            text = if (isJackBus) "Y" else "",
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = cellFontSp,
+                                            color = if (isJackBus) extra.jackBusBadgeText
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    // Delete button
+                                    Box(
+                                        modifier = Modifier
+                                            .width(delW)
+                                            .height(rowH)
+                                            .border(hairline, borderColor)
+                                            .clickable { pendingDeleteFeeder = feeder }
+                                            .testTag("delete_feeder_$index"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = stringResource(R.string.action_delete),
+                                            tint = extra.errorAccent,
+                                            modifier = Modifier.size((13f * sheetS).dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(12.dp)) }
+                }
             }
         }
     }
@@ -411,57 +514,96 @@ fun FeedersScreen(
 }
 
 @Composable
-private fun HeaderCell(
+private fun FeederHeaderCell(
     label: String,
     width: Dp,
-    fontSp: androidx.compose.ui.unit.TextUnit,
-    textAlign: TextAlign = TextAlign.Center
+    height: Dp,
+    fontSp: TextUnit,
+    cellPad: Dp,
+    tone: ColHeaderTone,
+    hairline: Dp
 ) {
     val extra = LocalToolkitColors.current
     Box(
         modifier = Modifier
             .width(width)
-            .height(40.dp)
-            .border(0.5.dp, extra.gridBorder)
-            .padding(horizontal = 6.dp),
-        contentAlignment = if (textAlign == TextAlign.Start) Alignment.CenterStart else Alignment.Center
+            .height(height)
+            .background(tone.bg)
+            .border(hairline, extra.gridBorder)
+            .padding(horizontal = cellPad),
+        contentAlignment = Alignment.CenterStart
     ) {
         Text(
             text = label,
             fontWeight = FontWeight.Bold,
             fontSize = fontSp,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            textAlign = textAlign
+            lineHeight = (fontSp.value + 1.8f).sp,
+            color = tone.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
 private fun FeederTextCell(
+    cellKey: String,
     value: String,
     width: Dp,
     height: Dp,
-    fontSp: androidx.compose.ui.unit.TextUnit,
+    fontSp: TextUnit,
+    cellPad: Dp,
+    hairline: Dp,
+    borderColor: Color,
     placeholder: String,
     mono: Boolean = false,
     bold: Boolean = false,
     numericOnly: Boolean = false,
     textAlign: TextAlign = TextAlign.Start,
+    isEditing: Boolean,
+    onStartEdit: () -> Unit,
+    onStopEdit: () -> Unit,
     onValueChange: (String) -> Unit
 ) {
     val extra = LocalToolkitColors.current
-    var localText by remember { mutableStateOf(value) }
-    LaunchedEffect(value) {
-        if (localText != value) localText = value
+    if (!isEditing) {
+        Box(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .border(hairline, borderColor)
+                .clickable(onClick = onStartEdit)
+                .padding(horizontal = cellPad),
+            contentAlignment = if (textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart
+        ) {
+            Text(
+                text = value.ifEmpty { placeholder },
+                fontFamily = if (mono) JetBrainsMonoFont else MaterialTheme.typography.bodyMedium.fontFamily,
+                fontWeight = if (bold && value.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = fontSp,
+                color = if (value.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                else MaterialTheme.colorScheme.onSurface,
+                textAlign = textAlign,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        return
+    }
+
+    val requester = remember(cellKey) { FocusRequester() }
+    var localText by remember(cellKey) { mutableStateOf(value) }
+    LaunchedEffect(cellKey) {
+        try { requester.requestFocus() } catch (_: Exception) { }
     }
 
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
-            .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-            .padding(horizontal = 8.dp),
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
+            .border(1.dp, extra.activeNavAccent)
+            .padding(horizontal = cellPad),
         contentAlignment = if (textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart
     ) {
         BasicTextField(
@@ -479,26 +621,14 @@ private fun FeederTextCell(
                 textAlign = textAlign
             ),
             keyboardOptions = KeyboardOptions(
-                keyboardType = if (numericOnly) KeyboardType.Number else KeyboardType.Text
+                keyboardType = if (numericOnly) KeyboardType.Number else KeyboardType.Text,
+                imeAction = ImeAction.Done
             ),
-            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            modifier = Modifier.fillMaxWidth(),
-            decorationBox = { inner ->
-                Box(
-                    contentAlignment = if (textAlign == TextAlign.Center) Alignment.Center else Alignment.CenterStart
-                ) {
-                    if (localText.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            fontSize = fontSp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            textAlign = textAlign,
-                            maxLines = 1
-                        )
-                    }
-                    inner()
-                }
-            }
+            keyboardActions = KeyboardActions(onDone = { onStopEdit() }),
+            cursorBrush = SolidColor(extra.activeNavAccent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(requester)
         )
     }
 }

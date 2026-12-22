@@ -5,53 +5,68 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Assignment
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ElectricBolt
-import androidx.compose.material.icons.outlined.TableRows
-import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ElectricBolt
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.TableRows
-import androidx.compose.material.icons.rounded.TextDecrease
-import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,14 +85,19 @@ import com.example.ui.MainTab
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
 import com.example.ui.ToolkitViewModel
+import com.example.ui.ZoomTarget
 import com.example.ui.components.CustomizeDialog
 import com.example.ui.components.HistoryBackupDialog
+import com.example.ui.components.rememberHairlineDp
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
+import com.example.ui.theme.LocalToolkitScale
+import com.example.ui.theme.ToolkitScale
 import com.example.ui.theme.ToolkitTheme
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,8 +113,10 @@ class MainActivity : ComponentActivity() {
                     onSelectTab = vm::selectTab,
                     onSelectReportTab = vm::selectReportTab,
                     onGenerateText = vm::buildTextReport,
+                    onZoomTargetChange = vm::setZoomTarget,
                     onZoomOut = vm::zoomOut,
                     onZoomIn = vm::zoomIn,
+                    onSheetZoomChange = vm::setZoomScale,
                     onToggleTheme = vm::toggleTheme,
                     onDateChange = vm::updateDate,
                     onTodayClick = vm::resetDateToToday,
@@ -131,14 +153,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ToolkitApp(
     state: ToolkitUiState,
     onSelectTab: (MainTab) -> Unit,
     onSelectReportTab: (ReportSubTab) -> Unit,
     onGenerateText: () -> String,
+    onZoomTargetChange: (ZoomTarget) -> Unit,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
+    onSheetZoomChange: (Float) -> Unit,
     onToggleTheme: () -> Unit,
     onDateChange: (String) -> Unit,
     onTodayClick: () -> Unit,
@@ -159,7 +184,7 @@ private fun ToolkitApp(
     onDeleteHistory: (String) -> Unit,
     onClearAllHistory: () -> Unit,
     onToggleAskSaveHistory: (Boolean) -> Unit,
-    onBuildBackupJson: () -> String,
+    onBuildBackupJson: suspend () -> String,
     backupFileName: String,
     onParseBackupJson: suspend (String) -> Result<BackupPreview>,
     onApplyBackup: (BackupPreview) -> Unit,
@@ -170,7 +195,6 @@ private fun ToolkitApp(
     onUpdateReport33Headers: (List<Report33HeaderConfig>) -> Unit,
     onResetCustomization: () -> Unit
 ) {
-    // Return to Events tab on back press from secondary tabs
     if (state.activeTab != MainTab.EVENTS) {
         BackHandler { onSelectTab(MainTab.EVENTS) }
     }
@@ -184,106 +208,122 @@ private fun ToolkitApp(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        val screenScale = (maxWidth.value / 360f).coerceIn(0.85f, 1.45f)
         val useRail = maxWidth >= 600.dp
+        val toolkitScale = remember(screenScale, state.appZoomScale, state.sheetZoomScale) {
+            ToolkitScale(
+                screenScale = screenScale,
+                appZoom = state.appZoomScale,
+                sheetZoom = state.sheetZoomScale
+            )
+        }
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            contentWindowInsets = WindowInsets.safeDrawing,
-            topBar = {
-                ToolkitTopHeader(
-                    zoomScale = state.zoomScale,
-                    isDarkTheme = state.isDarkTheme,
-                    mode = state.mode,
-                    onZoomOut = onZoomOut,
-                    onZoomIn = onZoomIn,
-                    onToggleTheme = onToggleTheme,
-                    onOpenHistoryBackup = { showHistoryDialog = true },
-                    onOpenCustomize = { showCustomizeDialog = true }
-                )
-            },
-            bottomBar = {
-                if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp
-                    ) {
-                        MainTab.entries.forEach { tab ->
-                            val selected = state.activeTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { onSelectTab(tab) },
-                                icon = { TabIcon(tab = tab, selected = selected) },
-                                label = { Text(tabLabel(tab), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal) },
-                                modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
+        CompositionLocalProvider(
+            LocalToolkitScale provides toolkitScale
+        ) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                        ToolkitTopHeader(
+                            zoomTarget = state.zoomTarget,
+                            appZoomScale = state.appZoomScale,
+                            sheetZoomScale = state.sheetZoomScale,
+                            isDarkTheme = state.isDarkTheme,
+                            onZoomTargetChange = onZoomTargetChange,
+                            onZoomOut = onZoomOut,
+                            onZoomIn = onZoomIn,
+                            onToggleTheme = onToggleTheme,
+                            onOpenCustomize = { showCustomizeDialog = true }
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (!useRail) {
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                            ToolkitCompactBottomBar(
+                                activeTab = state.activeTab,
+                                onSelectTab = onSelectTab
                             )
                         }
                     }
                 }
-            }
-        ) { innerPadding ->
-            if (!state.isLoaded) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 0))
-                        ) {
-                            MainTab.entries.forEach { tab ->
-                                val selected = state.activeTab == tab
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { onSelectTab(tab) },
-                                    icon = { TabIcon(tab = tab, selected = selected) },
-                                    label = { Text(tabLabel(tab)) },
-                                    modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
-                                )
+            ) { innerPadding ->
+                if (!state.isLoaded) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .then(
+                                if (useRail) Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                                else Modifier
+                            )
+                    ) {
+                        if (useRail) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 0))
+                            ) {
+                                MainTab.entries.forEach { tab ->
+                                    val selected = state.activeTab == tab
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { onSelectTab(tab) },
+                                        icon = { TabIcon(tab = tab, selected = selected, sizeDp = 18.dp) },
+                                        label = { Text(tabLabel(tab), fontSize = 10.sp) },
+                                        modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        HorizontalDivider(color = extra.gridBorder)
-                        when (state.activeTab) {
-                            MainTab.EVENTS -> EventsScreen(
-                                state = state,
-                                onDateChange = onDateChange,
-                                onTodayClick = onTodayClick,
-                                onModeChange = onModeChange,
-                                onCellChange = onCellChange,
-                                onAddRow = onAddEventRow,
-                                onClearEvents = onClearEvents,
-                                onMoveUp = onMoveEventUp,
-                                onMoveDown = onMoveEventDown,
-                                onDeleteRow = onDeleteEventRow
-                            )
-                            MainTab.REPORTS -> ReportsScreen(
-                                state = state,
-                                onSelectReportTab = onSelectReportTab,
-                                onSwitchToReportMode = { onModeChange("R") },
-                                onGenerateText = onGenerateText,
-                                onSaveHistory = onSaveHistory
-                            )
-                            MainTab.FEEDERS -> FeedersScreen(
-                                state = state,
-                                onAddFeeder = onAddFeeder,
-                                onUpdateFeeder = onUpdateFeeder,
-                                onDeleteFeeder = onDeleteFeeder,
-                                onResetDefaults = onResetFeeders,
-                                countEventsUsingCb = countEventsUsingCb
-                            )
+                        Column(modifier = Modifier.weight(1f)) {
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                                when (state.activeTab) {
+                                    MainTab.EVENTS -> EventsScreen(
+                                        state = state,
+                                        onDateChange = onDateChange,
+                                        onTodayClick = onTodayClick,
+                                        onModeChange = onModeChange,
+                                        onCellChange = onCellChange,
+                                        onAddRow = onAddEventRow,
+                                        onClearEvents = onClearEvents,
+                                        onMoveUp = onMoveEventUp,
+                                        onMoveDown = onMoveEventDown,
+                                        onDeleteRow = onDeleteEventRow,
+                                        onZoomChange = onSheetZoomChange
+                                    )
+                                    MainTab.REPORTS -> ReportsScreen(
+                                        state = state,
+                                        onSelectReportTab = onSelectReportTab,
+                                        onSwitchToReportMode = { onModeChange("R") },
+                                        onGenerateText = onGenerateText,
+                                        onSaveHistory = onSaveHistory,
+                                        onOpenHistoryBackup = { showHistoryDialog = true },
+                                        onZoomChange = onSheetZoomChange
+                                    )
+                                    MainTab.FEEDERS -> FeedersScreen(
+                                        state = state,
+                                        onAddFeeder = onAddFeeder,
+                                        onUpdateFeeder = onUpdateFeeder,
+                                        onDeleteFeeder = onDeleteFeeder,
+                                        onResetDefaults = onResetFeeders,
+                                        countEventsUsingCb = countEventsUsingCb,
+                                        onZoomChange = onSheetZoomChange
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -323,121 +363,307 @@ private fun ToolkitApp(
 
 @Composable
 private fun ToolkitTopHeader(
-    zoomScale: Float,
+    zoomTarget: ZoomTarget,
+    appZoomScale: Float,
+    sheetZoomScale: Float,
     isDarkTheme: Boolean,
-    mode: String,
+    onZoomTargetChange: (ZoomTarget) -> Unit,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onToggleTheme: () -> Unit,
-    onOpenHistoryBackup: () -> Unit,
     onOpenCustomize: () -> Unit
 ) {
     val extra = LocalToolkitColors.current
-    val zoomPercent = (zoomScale * 100).toInt()
+    val s = LocalToolkitScale.current.app
+    val hairline = rememberHairlineDp()
+    val activeZoom = if (zoomTarget == ZoomTarget.APP) appZoomScale else sheetZoomScale
+    val zoomPercent = (activeZoom * 100f).roundToInt()
+    var targetMenuOpen by remember { mutableStateOf(false) }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+    val barH = (32f * s).dp
+    val logoSize = (20f * s).dp
+    val ctrlH = (22f * s).dp
+    val ctrlCorner = (6f * s).dp
+    val titleFont = (11f * s).sp
+    val ctrlFont = (8.5f * s).sp
+    val iconSize = (12.5f * s).dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(extra.topBarBg)
+            .statusBarsPadding()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                .height(barH)
+                .padding(horizontal = (8f * s).dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            // Left: Logo 20dp + Title "Toolkit" 11sp bold
             Row(
-                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy((6f * s).dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(30.dp)
+                Box(
+                    modifier = Modifier
+                        .size(logoSize)
+                        .clip(RoundedCornerShape((5f * s).dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF0EA5E9), Color(0xFF1447E6))
+                            )
+                        )
+                        .border(hairline, Color(0xFF38BDF8).copy(alpha = 0.5f), RoundedCornerShape((5f * s).dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size((13f * s).dp)
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.app_name),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = titleFont,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1
+                )
+            }
+
+            // Right: Compact Zoom pill (App/Sheet ▾ | - | 100% | +) + Theme + Customize
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((4f * s).dp)
+            ) {
+                // Zoom container
+                Row(
+                    modifier = Modifier
+                        .height(ctrlH)
+                        .clip(RoundedCornerShape(ctrlCorner))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(ctrlCorner)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Target dropdown button: App / Sheet
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .clickable { targetMenuOpen = true }
+                                .padding(horizontal = (5f * s).dp)
+                                .testTag("zoom_target_button"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = if (zoomTarget == ZoomTarget.APP) "App" else "Sheet",
+                                fontSize = ctrlFont,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.action_zoom_target),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size((10f * s).dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = targetMenuOpen,
+                            onDismissRequest = { targetMenuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "App (${(appZoomScale * 100f).roundToInt()}%)",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (zoomTarget == ZoomTarget.APP) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    targetMenuOpen = false
+                                    onZoomTargetChange(ZoomTarget.APP)
+                                },
+                                modifier = Modifier.testTag("zoom_target_app")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Sheet (${(sheetZoomScale * 100f).roundToInt()}%)",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (zoomTarget == ZoomTarget.SHEET) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    targetMenuOpen = false
+                                    onZoomTargetChange(ZoomTarget.SHEET)
+                                },
+                                modifier = Modifier.testTag("zoom_target_sheet")
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(hairline)
+                            .fillMaxHeight()
+                            .background(extra.gridBorder)
+                    )
+
+                    // Zoom Out
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width((20f * s).dp)
+                            .alpha(if (activeZoom > 0.7f) 1f else 0.4f)
+                            .clickable(enabled = activeZoom > 0.7f, onClick = onZoomOut)
+                            .testTag("zoom_out_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Rounded.ZoomOut,
+                            contentDescription = stringResource(R.string.action_zoom_out),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size((11.5f * s).dp)
+                        )
+                    }
+
+                    // Percentage label
+                    Text(
+                        text = "$zoomPercent%",
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (8f * s).sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = (2f * s).dp)
+                    )
+
+                    // Zoom In
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width((20f * s).dp)
+                            .alpha(if (activeZoom < 1.6f) 1f else 0.4f)
+                            .clickable(enabled = activeZoom < 1.6f, onClick = onZoomIn)
+                            .testTag("zoom_in_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomIn,
+                            contentDescription = stringResource(R.string.action_zoom_in),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size((11.5f * s).dp)
                         )
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "${if (mode == "R") "R" else "E"} · $zoomPercent%",
-                        fontFamily = JetBrainsMonoFont,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (mode == "R") extra.validBadgeText else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onOpenCustomize,
-                    modifier = Modifier.testTag("customize_config_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = stringResource(R.string.action_customize),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onOpenHistoryBackup,
-                    modifier = Modifier.testTag("history_backup_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = stringResource(R.string.action_history_backup),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onZoomOut,
-                    enabled = zoomScale > 0.8f,
-                    modifier = Modifier.testTag("zoom_out_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.TextDecrease,
-                        contentDescription = stringResource(R.string.action_zoom_out),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onZoomIn,
-                    enabled = zoomScale < 1.4f,
-                    modifier = Modifier.testTag("zoom_in_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.TextIncrease,
-                        contentDescription = stringResource(R.string.action_zoom_in),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onToggleTheme,
-                    modifier = Modifier.testTag("theme_toggle_button")
+                // Theme button (22dp)
+                Box(
+                    modifier = Modifier
+                        .size(ctrlH)
+                        .clip(RoundedCornerShape(ctrlCorner))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(ctrlCorner))
+                        .clickable(onClick = onToggleTheme)
+                        .testTag("theme_toggle_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
                         contentDescription = stringResource(R.string.action_toggle_theme),
                         tint = if (isDarkTheme) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(iconSize)
                     )
+                }
+
+                // Customize button (22dp)
+                Box(
+                    modifier = Modifier
+                        .size(ctrlH)
+                        .clip(RoundedCornerShape(ctrlCorner))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(ctrlCorner))
+                        .clickable(onClick = onOpenCustomize)
+                        .testTag("customize_config_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.action_customize),
+                        tint = extra.activeNavAccent,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+            }
+        }
+        HorizontalDivider(thickness = hairline, color = extra.gridBorder)
+    }
+}
+
+@Composable
+private fun ToolkitCompactBottomBar(
+    activeTab: MainTab,
+    onSelectTab: (MainTab) -> Unit
+) {
+    val extra = LocalToolkitColors.current
+    val s = LocalToolkitScale.current.app
+    val hairline = rememberHairlineDp()
+    val barH = (36f * s).dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(extra.topBarBg)
+            .navigationBarsPadding()
+    ) {
+        HorizontalDivider(thickness = hairline, color = extra.gridBorder)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(barH),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MainTab.entries.forEach { tab ->
+                val selected = activeTab == tab
+                val tint = if (selected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelectTab(tab) }
+                        .testTag("tab_${tab.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .width((26f * s).dp)
+                                .height((2f * s).dp)
+                                .background(
+                                    color = extra.activeNavAccent,
+                                    shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
+                                )
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy((1.5f * s).dp)
+                    ) {
+                        TabIcon(tab = tab, selected = selected, sizeDp = (11f * s).dp, tint = tint)
+                        Text(
+                            text = tabLabel(tab),
+                            fontSize = (8f * s).sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = tint,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -445,13 +671,23 @@ private fun ToolkitTopHeader(
 }
 
 @Composable
-private fun TabIcon(tab: MainTab, selected: Boolean) {
+private fun TabIcon(
+    tab: MainTab,
+    selected: Boolean,
+    sizeDp: androidx.compose.ui.unit.Dp,
+    tint: Color = Color.Unspecified
+) {
     val icon = when (tab) {
-        MainTab.EVENTS -> if (selected) Icons.Rounded.TableRows else Icons.Outlined.TableRows
-        MainTab.REPORTS -> if (selected) Icons.Rounded.Assessment else Icons.Outlined.Assessment
+        MainTab.EVENTS -> if (selected) Icons.Rounded.Assignment else Icons.Outlined.Assignment
+        MainTab.REPORTS -> if (selected) Icons.Rounded.Description else Icons.Outlined.Description
         MainTab.FEEDERS -> if (selected) Icons.Rounded.ElectricBolt else Icons.Outlined.ElectricBolt
     }
-    Icon(imageVector = icon, contentDescription = tabLabel(tab))
+    Icon(
+        imageVector = icon,
+        contentDescription = tabLabel(tab),
+        tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurface else tint,
+        modifier = Modifier.size(sizeDp)
+    )
 }
 
 @Composable

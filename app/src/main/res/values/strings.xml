@@ -173,4 +173,17 @@
     <string name="label_excel_output_name">Output File Name</string>
     <string name="label_excel_preview">Matched Rows Preview (%1$d)</string>
     <string name="excel_empty_hint">Pick an official 33 kV .xlsx file or tap Use Saved Template. Only Actual Supply (number), Reason, Remarks, and Date are updated — all formatting stays intact.</string>
+    <string name="btn_fit">Fit</string>
+    <string name="action_zoom_target">Choose zoom target</string>
+    <string name="feeders_master_title">Feeders Master List</string>
+    <string name="feeders_subtitle">Max %1$d feeders · Col D me N likhne par 33 kV report se chhupta hai · Col E me Y likhne par Jack Bus maana jata hai</string>
+    <string name="btn_excel_fill_long">33 kV report Excel me bharo</string>
+    <string name="btn_pdf_save_long">Save / Print PDF</string>
+    <string name="btn_history_count">History (%1$d)</string>
+    <string name="reg_card_title">Substation Daily Register</string>
+    <string name="reg_card_subtitle">Tripping · Break Down · Shut Down · Rostering · Useful Supply</string>
+    <string name="r33_card_title">DETAILS OF 33 KV FEEDERS HAVING LESS THAN SCHEDULED SUPPLY</string>
+    <string name="r33_card_subtitle">33 kV Supply Summary · Scheduled vs Actual · Interruptions &amp; Remarks</string>
+    <string name="col_feeder_hide_33_long">D · 33 kV report se chhupao (N)</string>
+    <string name="col_feeder_jack_bus_long">E · Jack Bus (Y)</string>
 </resources>

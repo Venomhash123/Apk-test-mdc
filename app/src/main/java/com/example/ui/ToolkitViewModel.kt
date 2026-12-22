@@ -1,11 +1,14 @@
 package com.example.ui
 
 import android.app.Application
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.config.DefaultConfig
 import com.example.core.engine.BackupCodec
 import com.example.core.engine.HistoryEngine
+import com.example.core.engine.JsonVal
+import com.example.core.engine.PureJson
 import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.generateTextReport
 import com.example.core.model.BackupPayload
@@ -23,6 +26,7 @@ import com.example.core.model.Report33Row
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.ValidatedEvent
+import com.example.data.ExcelTemplateStore
 import com.example.data.PersistedToolkitState
 import com.example.data.ToolkitStorage
 import com.example.data.currentIsoTimestamp
@@ -42,6 +46,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class MainTab {
     EVENTS,
@@ -52,6 +57,11 @@ enum class MainTab {
 enum class ReportSubTab {
     REGISTER,
     REPORT_33KV
+}
+
+enum class ZoomTarget {
+    APP,
+    SHEET
 }
 
 private data class CalcInputs(
@@ -69,6 +79,9 @@ data class ToolkitUiState(
     val mode: String = "E",
     val isDarkTheme: Boolean = true,
     val zoomScale: Float = 1.0f,
+    val appZoomScale: Float = 1.0f,
+    val sheetZoomScale: Float = 1.0f,
+    val zoomTarget: ZoomTarget = ZoomTarget.APP,
     val events: List<EventRow> = DefaultConfig.createEmptyEvents(12),
     val feeders: List<FeederRow> = DefaultConfig.defaultFeeders(),
     val config: ToolkitConfig = DefaultConfig.create(),
@@ -90,6 +103,7 @@ fun getTodayMmDdYyyy(): String {
 @OptIn(FlowPreview::class)
 class ToolkitViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ToolkitStorage(application)
+    private val templateStore = ExcelTemplateStore(application)
 
     private val _uiState = MutableStateFlow(ToolkitUiState())
     val uiState: StateFlow<ToolkitUiState> = _uiState.asStateFlow()
@@ -108,7 +122,10 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 date = getTodayMmDdYyyy(),
                 mode = saved.mode,
                 isDarkTheme = saved.isDarkTheme,
-                zoomScale = saved.zoomScale,
+                zoomScale = saved.sheetZoomScale,
+                appZoomScale = saved.appZoomScale,
+                sheetZoomScale = saved.sheetZoomScale,
+                zoomTarget = if (saved.zoomTarget == "SHEET") ZoomTarget.SHEET else ZoomTarget.APP,
                 events = saved.events,
                 feeders = saved.feeders,
                 config = saved.config,
@@ -156,7 +173,10 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     PersistedToolkitState(
                         mode = state.mode,
                         isDarkTheme = state.isDarkTheme,
-                        zoomScale = state.zoomScale,
+                        zoomScale = state.sheetZoomScale,
+                        appZoomScale = state.appZoomScale,
+                        sheetZoomScale = state.sheetZoomScale,
+                        zoomTarget = state.zoomTarget.name,
                         events = state.events,
                         feeders = state.feeders,
                         config = state.config,
@@ -186,17 +206,45 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
     }
 
+    fun setZoomTarget(target: ZoomTarget) {
+        _uiState.update { it.copy(zoomTarget = target) }
+    }
+
     fun zoomIn() {
-        _uiState.update {
-            val next = ((it.zoomScale + 0.1f) * 10f).toInt() / 10f
-            it.copy(zoomScale = next.coerceIn(0.8f, 1.4f))
+        _uiState.update { state ->
+            when (state.zoomTarget) {
+                ZoomTarget.APP -> {
+                    val next = (((state.appZoomScale + 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
+                    state.copy(appZoomScale = next)
+                }
+                ZoomTarget.SHEET -> {
+                    val next = (((state.sheetZoomScale + 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
+                    state.copy(sheetZoomScale = next, zoomScale = next)
+                }
+            }
         }
     }
 
     fun zoomOut() {
-        _uiState.update {
-            val next = ((it.zoomScale - 0.1f) * 10f).toInt() / 10f
-            it.copy(zoomScale = next.coerceIn(0.8f, 1.4f))
+        _uiState.update { state ->
+            when (state.zoomTarget) {
+                ZoomTarget.APP -> {
+                    val next = (((state.appZoomScale - 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
+                    state.copy(appZoomScale = next)
+                }
+                ZoomTarget.SHEET -> {
+                    val next = (((state.sheetZoomScale - 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
+                    state.copy(sheetZoomScale = next, zoomScale = next)
+                }
+            }
+        }
+    }
+
+    fun setZoomScale(scale: Float) {
+        val clamped = ((scale * 100f).roundToInt() / 100f).coerceIn(0.7f, 1.6f)
+        _uiState.update { state ->
+            if (state.sheetZoomScale == clamped && state.zoomScale == clamped) state
+            else state.copy(sheetZoomScale = clamped, zoomScale = clamped)
         }
     }
 
@@ -377,7 +425,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
 
     // ---- Backup Import/Export (B11) ----
 
-    fun buildBackupExportJson(): String {
+    suspend fun buildBackupExportJson(): String = withContext(Dispatchers.IO) {
         val state = _uiState.value
         val now = currentIsoTimestamp()
         val payload = BackupPayload(
@@ -392,7 +440,25 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             askSaveHistory = state.askSaveHistory,
             preservedRawJson = state.preservedBackupRawJson
         )
-        return BackupCodec.exportBackup(payload, now)
+        val baseJson = BackupCodec.exportBackup(payload, now)
+        val rootObj = PureJson.parse(baseJson).asObj() ?: return@withContext baseJson
+
+        val meta = templateStore.loadSavedTemplateMeta()
+        val bytes = templateStore.loadSavedTemplateBytes()
+        rootObj.entries["savedTemplate"] = if (meta != null && bytes != null && bytes.isNotEmpty()) {
+            JsonVal.Obj(
+                linkedMapOf(
+                    "fileName" to JsonVal.Str(meta.fileName),
+                    "base64Data" to JsonVal.Str(Base64.encodeToString(bytes, Base64.NO_WRAP)),
+                    "selectedSheetPath" to JsonVal.Str(meta.selectedSheetPath),
+                    "selectedSheetName" to JsonVal.Str(meta.selectedSheetName),
+                    "savedAt" to JsonVal.Str(meta.savedAt)
+                )
+            )
+        } else {
+            JsonVal.Null
+        }
+        PureJson.stringify(rootObj)
     }
 
     fun getBackupFileName(): String = BackupCodec.exportFileName(_uiState.value.date)
@@ -416,6 +482,27 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 askSaveHistory = p.askSaveHistory,
                 preservedBackupRawJson = p.preservedRawJson
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val root = PureJson.parse(p.preservedRawJson).asObj() ?: return@launch
+                val tplObj = root.entries["savedTemplate"]?.asObj() ?: return@launch
+                val fileName = tplObj.entries["fileName"]?.asStr()?.trim().orEmpty()
+                val base64 = tplObj.entries["base64Data"]?.asStr()?.trim().orEmpty()
+                if (fileName.isNotEmpty() && base64.isNotEmpty()) {
+                    val bytes = Base64.decode(base64, Base64.DEFAULT)
+                    if (bytes.isNotEmpty()) {
+                        templateStore.saveTemplate(
+                            fileName = fileName,
+                            bytes = bytes,
+                            selectedSheetName = tplObj.entries["selectedSheetName"]?.asStr().orEmpty(),
+                            selectedSheetPath = tplObj.entries["selectedSheetPath"]?.asStr().orEmpty()
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep backup restore non-fatal if savedTemplate payload is malformed
+            }
         }
     }
 

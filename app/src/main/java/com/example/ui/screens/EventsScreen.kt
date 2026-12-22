@@ -4,18 +4,21 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,35 +32,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FitScreen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Today
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -75,15 +75,20 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.EventColumnKey
-import com.example.core.model.EventRow
 import com.example.ui.ToolkitUiState
+import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FullFormsDialog
 import com.example.ui.components.OptionPickerDialog
 import com.example.ui.components.PickerChoice
+import com.example.ui.components.pinchToZoom
+import com.example.ui.components.rememberHairlineDp
+import com.example.ui.components.syncedHorizontalOffset
+import com.example.ui.theme.ColHeaderTone
 import com.example.ui.theme.DevanagariFallbackFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
+import com.example.ui.theme.LocalToolkitScale
 
 private data class ActivePickerRequest(
     val rowId: String,
@@ -92,6 +97,7 @@ private data class ActivePickerRequest(
     val currentValue: String
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EventsScreen(
     state: ToolkitUiState,
@@ -103,38 +109,53 @@ fun EventsScreen(
     onClearEvents: () -> Unit,
     onMoveUp: (String) -> Unit,
     onMoveDown: (String) -> Unit,
-    onDeleteRow: (String) -> Unit
+    onDeleteRow: (String) -> Unit,
+    onZoomChange: (Float) -> Unit
 ) {
     val extra = LocalToolkitColors.current
-    val zoom = state.zoomScale
+    val scale = LocalToolkitScale.current
+    val appS = scale.app
+    val sheetS = scale.sheet
+    val hairline = rememberHairlineDp()
     val rules = state.config.columnRules
     val hScroll = rememberScrollState()
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
-    val focusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    var activeEditKey by remember { mutableStateOf<String?>(null) }
 
     var showFullForms by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var activePicker by remember { mutableStateOf<ActivePickerRequest?>(null) }
 
-    // Precompute column widths scaled by zoom; Check column is strictly fixed width so errors never resize table
-    val idxW = (34 * zoom).dp
-    val cbW = (92 * zoom).dp
-    val seW = (94 * zoom).dp
-    val flagW = (100 * zoom).dp
-    val takW = (94 * zoom).dp
-    val typeW = (92 * zoom).dp
-    val sideW = (84 * zoom).dp
-    val jbW = (104 * zoom).dp
-    val checkW = (244 * zoom).dp
-    val actionsW = 148.dp
-    val rowMinH = (52 * zoom).coerceAtLeast(50f).dp
-    val cellFontSp = (12.5f * zoom).sp
-    val headerFontSp = (11f * zoom).sp
+    // Exact Phase 6 column widths at 360dp width, scaled by screenWidth/360 and sheetZoom
+    val cbW = (56f * sheetS).dp
+    val seW = (73f * sheetS).dp
+    val flagW = (61f * sheetS).dp
+    val takW = (77f * sheetS).dp
+    val typeW = (61f * sheetS).dp
+    val sideW = (55f * sheetS).dp
+    val jbW = (63f * sheetS).dp
+    val checkW = (140f * sheetS).dp
+    val actionsW = (64f * sheetS).dp
+    val headerH = (26f * sheetS).dp
+    val rowH = (34f * sheetS).dp
+    val headerFontSp = (8f * sheetS).sp
+    val cellFontSp = (9.5f * sheetS).sp
+    val cellPad = (6f * sheetS).dp
+    val totalBaseWidthDp = 56f + 73f + 61f + 77f + 61f + 55f + 63f + 140f + 64f
 
-    val feederByCb = remember(state.feeders) {
-        state.feeders.filter { it.cbNo.isNotBlank() }.associateBy { it.cbNo.trim() }
-    }
+    // Memoize card/button tokens
+    val cardPad = (8f * appS).dp
+    val cardGap = (8f * appS).dp
+    val cardCorner = (8f * appS).dp
+    val btnH = (26f * appS).dp
+    val btnCorner = (6f * appS).dp
+    val btnFont = (8f * appS).sp
+    val btnIcon = (11f * appS).dp
+    val labelFont = (8f * appS).sp
+
+    val cellBorderColor = extra.gridBorder
+    val rowBorderColor = extra.gridBorder
 
     val cbChoices = remember(state.feeders) {
         state.feeders
@@ -185,12 +206,9 @@ fun EventsScreen(
         }
     }
 
-    fun requestFocusSafe(key: String) {
-        try {
-            focusRequesters[key]?.requestFocus()
-        } catch (_: Exception) {
-            focusManager.clearFocus()
-        }
+    fun focusEditKey(key: String?) {
+        activeEditKey = key
+        if (key == null) focusManager.clearFocus()
     }
 
     fun nextEditableTarget(rowIndex: Int, currentCol: EventColumnKey): String? {
@@ -209,7 +227,6 @@ fun EventsScreen(
                 return "${state.events[rowIndex].id}:${col.key}"
             }
         }
-        // Wrap to next row's Se (or first editable)
         val nextIdx = rowIndex + 1
         if (nextIdx < state.events.size) {
             for (col in order) {
@@ -221,539 +238,604 @@ fun EventsScreen(
         return null
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .padding(cardPad)
     ) {
-        // Control Header Panel
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        val fitZoom = remember(maxWidth.value, scale.screenScale) {
+            ((maxWidth.value - 2f) / (totalBaseWidthDp * scale.screenScale)).coerceIn(0.7f, 1.6f)
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(cardGap)
         ) {
+            // Control Card (exact match to 1_events screenshot)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .clip(RoundedCornerShape(cardCorner))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(cardCorner))
+                    .padding(cardPad),
+                verticalArrangement = Arrangement.spacedBy((6f * appS).dp)
             ) {
-                // Row 1: Date + Today + Mode Toggle
+                // Row 1: Date + Today + Mode segmented toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy((6f * appS).dp),
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    // Date editable pill
-                    DateInputBox(
-                        date = state.date,
-                        onDateChange = onDateChange,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    OutlinedButton(
-                        onClick = onTodayClick,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("today_button")
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy((3f * appS).dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Today,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = stringResource(R.string.btn_today),
-                            style = MaterialTheme.typography.labelLarge
+                            text = "Date (mm/dd/yyyy)",
+                            fontSize = labelFont,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy((4f * appS).dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DateInputBox(
+                                date = state.date,
+                                onDateChange = onDateChange,
+                                height = btnH,
+                                corner = btnCorner,
+                                fontSp = (9.5f * appS).sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CompactActionButton(
+                                onClick = onTodayClick,
+                                bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                                borderColor = extra.gridBorder,
+                                height = btnH,
+                                cornerRadius = btnCorner,
+                                horizontalPadding = (7f * appS).dp,
+                                modifier = Modifier.testTag("today_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Today,
+                                    contentDescription = null,
+                                    tint = extra.activeNavAccent,
+                                    modifier = Modifier.size(btnIcon)
+                                )
+                                Text(
+                                    text = stringResource(R.string.btn_today),
+                                    fontSize = btnFont,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = extra.activeNavAccent
+                                )
+                            }
+                        }
                     }
 
-                    // Mode toggle: E · Entry / R · Report
-                    ModeSegmentedToggle(
-                        mode = state.mode,
-                        onModeChange = onModeChange
-                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy((3f * appS).dp)
+                    ) {
+                        Text(
+                            text = "Mode (E / R)",
+                            fontSize = labelFont,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        ModeSegmentedToggle(
+                            mode = state.mode,
+                            onModeChange = onModeChange,
+                            height = btnH,
+                            corner = btnCorner,
+                            fontSp = btnFont,
+                            horizontalPad = (8f * appS).dp
+                        )
+                    }
                 }
 
-                // Row 2: Counters + Action buttons (horizontally scrollable on narrow phones)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // Row 2: Wrapping compact action buttons (26dp high, 8sp text, 6dp corner)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((5f * appS).dp),
+                    verticalArrangement = Arrangement.spacedBy((5f * appS).dp)
                 ) {
-                    // Valid counter
-                    Surface(
-                        color = extra.validBadgeBg,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                                .testTag("valid_counter"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = extra.validBadgeText,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.counter_valid, state.validCount),
-                                fontFamily = JetBrainsMonoFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                color = extra.validBadgeText
-                            )
-                        }
-                    }
-
-                    // Error counter
-                    Surface(
-                        color = if (state.errorCount > 0) extra.errorRowBg
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(8.dp),
-                        border = if (state.errorCount > 0) BorderStroke(1.dp, extra.errorAccent.copy(alpha = 0.5f)) else null
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
-                                .testTag("error_counter"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                tint = if (state.errorCount > 0) extra.errorAccent
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.counter_errors, state.errorCount),
-                                fontFamily = JetBrainsMonoFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.sp,
-                                color = if (state.errorCount > 0) extra.errorAccent
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    OutlinedButton(
+                    CompactActionButton(
                         onClick = { showFullForms = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("full_forms_button")
+                        bgColor = if (extra.isDark) Color(0xFF1F1E3F) else Color(0xFFEEF2FF),
+                        borderColor = if (extra.isDark) Color(0xFF3E3B75) else Color(0xFFC7D2FE),
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (7f * appS).dp,
+                        modifier = Modifier.testTag("full_forms_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MenuBook,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (extra.isDark) Color(0xFFC4B5FD) else Color(0xFF4338CA),
+                            modifier = Modifier.size(btnIcon)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = stringResource(R.string.btn_full_forms),
-                            style = MaterialTheme.typography.labelLarge
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = if (extra.isDark) Color(0xFFE0E7FF) else Color(0xFF3730A3)
                         )
                     }
 
-                    OutlinedButton(
+                    CompactActionButton(
                         onClick = { showClearConfirm = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("clear_events_button")
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (7f * appS).dp,
+                        modifier = Modifier.testTag("clear_events_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
+                            imageVector = Icons.Rounded.RestartAlt,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(btnIcon)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = stringResource(R.string.btn_clear_events),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.error
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
-                    Button(
+                    CompactActionButton(
+                        onClick = { onZoomChange(fitZoom) },
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (7f * appS).dp,
+                        modifier = Modifier.testTag("fit_events_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FitScreen,
+                            contentDescription = null,
+                            tint = extra.activeNavAccent,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_fit),
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    CompactActionButton(
                         onClick = onAddRow,
                         enabled = state.events.size < state.config.eventsMaxRows,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("add_event_row_button")
+                        bgColor = MaterialTheme.colorScheme.primary,
+                        borderColor = null,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (9f * appS).dp,
+                        modifier = Modifier.testTag("add_event_row_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(btnIcon)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(
                                 R.string.btn_add_row,
                                 state.events.size,
                                 state.config.eventsMaxRows
                             ),
-                            style = MaterialTheme.typography.labelLarge
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }
-            }
-        }
-        HorizontalDivider(color = extra.gridBorder)
 
-        // Frozen Header Row (CB frozen left, columns B..H + Actions scroll horizontally)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(extra.headerBg)
-                .border(0.5.dp, extra.gridBorder)
-        ) {
-            Row(modifier = Modifier.background(extra.headerBg)) {
-                EventHeaderCell("#", idxW, headerFontSp)
-                EventHeaderCell(rules.cbNo.label, cbW, headerFontSp)
-            }
-            Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                EventHeaderCell(rules.se.label, seW, headerFontSp)
-                EventHeaderCell(rules.flag.label, flagW, headerFontSp)
-                EventHeaderCell(rules.tak.label, takW, headerFontSp)
-                EventHeaderCell(rules.type.label, typeW, headerFontSp)
-                EventHeaderCell(rules.side.label, sideW, headerFontSp)
-                EventHeaderCell(rules.jackBusCb.label, jbW, headerFontSp)
-                EventHeaderCell(stringResource(R.string.col_check), checkW, headerFontSp, TextAlign.Start)
-                EventHeaderCell(stringResource(R.string.col_actions), actionsW, headerFontSp)
-            }
-        }
+                HorizontalDivider(thickness = hairline, color = extra.gridBorder)
 
-        // Virtualized Rows
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
-        ) {
-            itemsIndexed(
-                items = state.events,
-                key = { _, item -> item.id }
-            ) { index, row ->
-                val validation = state.validationById[row.id]
-                val hasError = validation != null && !validation.isEmpty && !validation.isValid
-                val isValid = validation != null && validation.isValid
-
-                val rowBg = when {
-                    hasError -> extra.errorRowBg
-                    index % 2 == 1 -> extra.rowAlt
-                    else -> MaterialTheme.colorScheme.surface
+                // Status line matching screenshot: Valid: 4 · Check errors: 1
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((6f * appS).dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.counter_valid, state.validCount),
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (8.5f * appS).sp,
+                        color = extra.validBadgeText,
+                        modifier = Modifier.testTag("valid_counter")
+                    )
+                    Text(
+                        text = "·",
+                        fontSize = (8.5f * appS).sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = stringResource(R.string.counter_errors, state.errorCount),
+                        fontFamily = JetBrainsMonoFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (8.5f * appS).sp,
+                        color = if (state.errorCount > 0) extra.errorAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("error_counter")
+                    )
                 }
-                val frozenBg = when {
-                    hasError -> extra.errorRowBg
-                    else -> extra.frozenColBg
-                }
+            }
 
+            // Events Table Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(cardCorner))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(cardCorner))
+            ) {
+                // Frozen Colored Header Row (CB frozen left, rest scrolls horizontally)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(rowMinH)
-                        .background(rowBg)
-                        .border(0.5.dp, extra.gridBorder.copy(alpha = 0.7f)),
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(headerH)
+                        .background(extra.colCb.bg)
                 ) {
-                    // Frozen Left: Row # + A · CB no.
-                    Row(modifier = Modifier.background(frozenBg)) {
-                        Box(
-                            modifier = Modifier
-                                .width(idxW)
-                                .height(rowMinH)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (hasError) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .width(3.dp)
-                                        .height(rowMinH)
-                                        .background(extra.errorAccent)
-                                )
-                            } else if (isValid) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .width(3.dp)
-                                        .height(rowMinH)
-                                        .background(extra.validBadgeText)
-                                )
-                            }
-                            Text(
-                                text = "${index + 1}",
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = (11f * zoom).sp,
-                                color = if (hasError) extra.errorAccent
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        // A · CB no.
-                        val feederHint = feederByCb[row.cbNo.trim()]?.name?.trim().orEmpty()
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.CB_NO,
-                            value = row.cbNo,
-                            subtitle = if (row.cbNo.isNotBlank() && feederHint.isNotEmpty()) feederHint else "",
-                            rule = rules.cbNo,
-                            width = cbW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = false,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.CB_NO, it) },
-                            onOpenPicker = {
-                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.CB_NO, row.cbNo)
-                            },
-                            onNextFocus = {
-                                nextEditableTarget(index, EventColumnKey.CB_NO)?.let { requestFocusSafe(it) }
-                            },
-                            tag = "cell_cb_$index"
-                        )
+                    EventHeaderCell(rules.cbNo.label, cbW, headerH, headerFontSp, cellPad, extra.colCb, hairline)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(hScroll)
+                    ) {
+                        EventHeaderCell(rules.se.label, seW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
+                        EventHeaderCell(rules.flag.label, flagW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
+                        EventHeaderCell(rules.tak.label, takW, headerH, headerFontSp, cellPad, extra.colTak, hairline)
+                        EventHeaderCell(rules.type.label, typeW, headerH, headerFontSp, cellPad, extra.colType, hairline)
+                        EventHeaderCell(rules.side.label, sideW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
+                        EventHeaderCell(rules.jackBusCb.label, jbW, headerH, headerFontSp, cellPad, extra.colJackBus, hairline)
+                        EventHeaderCell(stringResource(R.string.col_check), checkW, headerH, headerFontSp, cellPad, extra.colCheck, hairline)
+                        EventHeaderCell(stringResource(R.string.col_actions), actionsW, headerH, headerFontSp, cellPad, extra.colActions, hairline, TextAlign.Center)
                     }
+                }
 
-                    // Scrollable Right: B..H + Row Actions
-                    Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                        // B · Se
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.SE,
-                            value = row.se,
-                            rule = rules.se,
-                            width = seW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = true,
-                            maxChars = 4,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.SE, it) },
-                            onOpenPicker = null,
-                            onNextFocus = {
-                                nextEditableTarget(index, EventColumnKey.SE)?.let { requestFocusSafe(it) }
-                            },
-                            tag = "cell_se_$index"
+                // Virtualized Rows: single horizontal gesture + placement-only offset + tap-to-edit
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .clipToBounds()
+                        .scrollable(
+                            state = hScroll,
+                            orientation = Orientation.Horizontal,
+                            reverseDirection = true
                         )
-
-                        // C · Flag
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.FLAG,
-                            value = row.flag,
-                            rule = rules.flag,
-                            width = flagW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = false,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.FLAG, it) },
-                            onOpenPicker = {
-                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.FLAG, row.flag)
-                            },
-                            onNextFocus = {
-                                nextEditableTarget(index, EventColumnKey.FLAG)?.let { requestFocusSafe(it) }
-                            },
-                            tag = "cell_flag_$index"
+                        .pinchToZoom(
+                            currentZoom = state.sheetZoomScale,
+                            onZoomChange = onZoomChange
                         )
+                ) {
+                    itemsIndexed(
+                        items = state.events,
+                        key = { _, item -> item.id },
+                        contentType = { _, _ -> "event_row" }
+                    ) { index, row ->
+                        val validation = state.validationById[row.id]
+                        val hasError = validation != null && !validation.isEmpty && !validation.isValid
+                        val isValid = validation != null && validation.isValid
 
-                        // D · Tak
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.TAK,
-                            value = row.tak,
-                            rule = rules.tak,
-                            width = takW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = true,
-                            maxChars = 4,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.TAK, it) },
-                            onOpenPicker = null,
-                            onNextFocus = {
-                                nextEditableTarget(index, EventColumnKey.TAK)?.let { requestFocusSafe(it) }
-                            },
-                            tag = "cell_tak_$index"
-                        )
-
-                        // E · Type
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.TYPE,
-                            value = row.type,
-                            rule = rules.type,
-                            width = typeW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = false,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.TYPE, it) },
-                            onOpenPicker = {
-                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.TYPE, row.type)
-                            },
-                            onNextFocus = {
-                                nextEditableTarget(index, EventColumnKey.TYPE)?.let { requestFocusSafe(it) }
-                            },
-                            tag = "cell_type_$index"
-                        )
-
-                        // F · Side
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.SIDE,
-                            value = row.side,
-                            rule = rules.side,
-                            width = sideW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = false,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.SIDE, it) },
-                            onOpenPicker = {
-                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.SIDE, row.side)
-                            },
-                            onNextFocus = {
-                                nextEditableTarget(index, EventColumnKey.SIDE)?.let { requestFocusSafe(it) }
-                            },
-                            tag = "cell_side_$index"
-                        )
-
-                        // G · Jack Bus CB
-                        EventPickerOrTextCell(
-                            rowId = row.id,
-                            column = EventColumnKey.JACK_BUS_CB,
-                            value = row.jackBusCb,
-                            rule = rules.jackBusCb,
-                            width = jbW,
-                            height = rowMinH,
-                            fontSp = cellFontSp,
-                            numeric = true,
-                            focusRequesters = focusRequesters,
-                            onValueChange = { onCellChange(row.id, EventColumnKey.JACK_BUS_CB, it) },
-                            onOpenPicker = {
-                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.JACK_BUS_CB, row.jackBusCb)
-                            },
-                            onNextFocus = {
-                                val nextKey = nextEditableTarget(index, EventColumnKey.JACK_BUS_CB)
-                                if (nextKey != null) requestFocusSafe(nextKey) else focusManager.clearFocus()
-                            },
-                            tag = "cell_jb_$index"
-                        )
-
-                        // H · Check (STRICT fixed width so errors never resize table)
-                        Box(
-                            modifier = Modifier
-                                .width(checkW)
-                                .height(rowMinH)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .testTag("cell_check_$index"),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            when {
-                                hasError -> Text(
-                                    text = validation.checkMessage,
-                                    fontFamily = DevanagariFallbackFont,
-                                    fontSize = (11f * zoom).sp,
-                                    lineHeight = (14.5f * zoom).sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = extra.errorAccent,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                isValid -> Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Valid",
-                                        tint = extra.validBadgeText,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "OK",
-                                        fontFamily = JetBrainsMonoFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = (11.5f * zoom).sp,
-                                        color = extra.validBadgeText
-                                    )
-                                }
-                                else -> Text(
-                                    text = "",
-                                    fontSize = (11f * zoom).sp
-                                )
-                            }
+                        val rowBg = if (hasError) extra.errorRowBg else MaterialTheme.colorScheme.surface
+                        val cbBg = if (hasError) extra.errorCbBg else extra.frozenColBg
+                        val accentBarColor = when {
+                            hasError -> extra.errorAccent
+                            isValid -> extra.validBadgeText.copy(alpha = 0.65f)
+                            else -> extra.gridBorder
                         }
 
-                        // Row actions (move up, move down, delete)
                         Row(
                             modifier = Modifier
-                                .width(actionsW)
-                                .height(rowMinH),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                                .fillMaxWidth()
+                                .height(rowH)
+                                .background(rowBg),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IconButton(
-                                onClick = { onMoveUp(row.id) },
-                                enabled = index > 0,
-                                modifier = Modifier.testTag("move_up_$index")
+                            // Frozen A · CB no. cell with thin status edge bar
+                            Box(
+                                modifier = Modifier
+                                    .width(cbW)
+                                    .height(rowH)
+                                    .background(cbBg)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ArrowUpward,
-                                    contentDescription = stringResource(R.string.action_move_up),
-                                    modifier = Modifier.size(18.dp)
+                                EventPickerOrTextCell(
+                                    rowId = row.id,
+                                    column = EventColumnKey.CB_NO,
+                                    value = row.cbNo,
+                                    rule = rules.cbNo,
+                                    width = cbW,
+                                    height = rowH,
+                                    fontSp = cellFontSp,
+                                    cellPad = cellPad,
+                                    hairline = hairline,
+                                    borderColor = cellBorderColor,
+                                    numeric = false,
+                                    isEditing = activeEditKey == "${row.id}:${EventColumnKey.CB_NO.key}",
+                                    onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.CB_NO.key}" },
+                                    onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.CB_NO.key}") focusEditKey(null) },
+                                    onValueChange = { onCellChange(row.id, EventColumnKey.CB_NO, it) },
+                                    onOpenPicker = {
+                                        focusEditKey(null)
+                                        activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.CB_NO, row.cbNo)
+                                    },
+                                    onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.CB_NO)) },
+                                    tag = "cell_cb_$index"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .width((2f * sheetS).dp)
+                                        .height(rowH)
+                                        .background(accentBarColor)
                                 )
                             }
-                            IconButton(
-                                onClick = { onMoveDown(row.id) },
-                                enabled = index < state.events.lastIndex,
-                                modifier = Modifier.testTag("move_down_$index")
+
+                            // Clipped Right Pane (zero nested ScrollableNodes)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clipToBounds()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ArrowDownward,
-                                    contentDescription = stringResource(R.string.action_move_down),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDeleteRow(row.id) },
-                                modifier = Modifier.testTag("delete_row_$index")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = stringResource(R.string.action_delete_row),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Row(modifier = Modifier.syncedHorizontalOffset(hScroll)) {
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.SE,
+                                        value = row.se,
+                                        rule = rules.se,
+                                        width = seW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = true,
+                                        maxChars = 4,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.SE.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.SE.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SE.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.SE, it) },
+                                        onOpenPicker = null,
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SE)) },
+                                        tag = "cell_se_$index"
+                                    )
+
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.FLAG,
+                                        value = row.flag,
+                                        rule = rules.flag,
+                                        width = flagW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = false,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.FLAG.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.FLAG.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.FLAG.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.FLAG, it) },
+                                        onOpenPicker = {
+                                            focusEditKey(null)
+                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.FLAG, row.flag)
+                                        },
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.FLAG)) },
+                                        tag = "cell_flag_$index"
+                                    )
+
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.TAK,
+                                        value = row.tak,
+                                        rule = rules.tak,
+                                        width = takW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = true,
+                                        maxChars = 4,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.TAK.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.TAK.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TAK.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.TAK, it) },
+                                        onOpenPicker = null,
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TAK)) },
+                                        tag = "cell_tak_$index"
+                                    )
+
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.TYPE,
+                                        value = row.type,
+                                        rule = rules.type,
+                                        width = typeW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = false,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.TYPE.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.TYPE.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TYPE.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.TYPE, it) },
+                                        onOpenPicker = {
+                                            focusEditKey(null)
+                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.TYPE, row.type)
+                                        },
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TYPE)) },
+                                        tag = "cell_type_$index"
+                                    )
+
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.SIDE,
+                                        value = row.side,
+                                        rule = rules.side,
+                                        width = sideW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = false,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.SIDE.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.SIDE.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SIDE.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.SIDE, it) },
+                                        onOpenPicker = {
+                                            focusEditKey(null)
+                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.SIDE, row.side)
+                                        },
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SIDE)) },
+                                        tag = "cell_side_$index"
+                                    )
+
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.JACK_BUS_CB,
+                                        value = row.jackBusCb,
+                                        rule = rules.jackBusCb,
+                                        width = jbW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = true,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.JACK_BUS_CB.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.JACK_BUS_CB.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.JACK_BUS_CB.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.JACK_BUS_CB, it) },
+                                        onOpenPicker = {
+                                            focusEditKey(null)
+                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.JACK_BUS_CB, row.jackBusCb)
+                                        },
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.JACK_BUS_CB)) },
+                                        tag = "cell_jb_$index"
+                                    )
+
+                                    // H · Check (strict fixed width 140dp scaled)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(checkW)
+                                            .height(rowH)
+                                            .border(hairline, rowBorderColor)
+                                            .padding(horizontal = cellPad, vertical = 2.dp)
+                                            .testTag("cell_check_$index"),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        when {
+                                            hasError -> Text(
+                                                text = validation.checkMessage,
+                                                fontFamily = DevanagariFallbackFont,
+                                                fontSize = (8f * sheetS).sp,
+                                                lineHeight = (10.5f * sheetS).sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = extra.errorAccent,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            isValid -> Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = "Valid",
+                                                    tint = extra.validBadgeText,
+                                                    modifier = Modifier.size((11f * sheetS).dp)
+                                                )
+                                                Text(
+                                                    text = "OK",
+                                                    fontFamily = JetBrainsMonoFont,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = (8.5f * sheetS).sp,
+                                                    color = extra.validBadgeText
+                                                )
+                                            }
+                                            else -> Text(text = "", fontSize = (8f * sheetS).sp)
+                                        }
+                                    }
+
+                                    // Compact row actions
+                                    Row(
+                                        modifier = Modifier
+                                            .width(actionsW)
+                                            .height(rowH)
+                                            .border(hairline, rowBorderColor),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceEvenly
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size((19f * sheetS).dp)
+                                                .alpha(if (index > 0) 1f else 0.3f)
+                                                .clickable(enabled = index > 0) { onMoveUp(row.id) }
+                                                .testTag("move_up_$index"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowUpward,
+                                                contentDescription = stringResource(R.string.action_move_up),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size((12f * sheetS).dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size((19f * sheetS).dp)
+                                                .alpha(if (index < state.events.lastIndex) 1f else 0.3f)
+                                                .clickable(enabled = index < state.events.lastIndex) { onMoveDown(row.id) }
+                                                .testTag("move_down_$index"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowDownward,
+                                                contentDescription = stringResource(R.string.action_move_down),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size((12f * sheetS).dp)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size((19f * sheetS).dp)
+                                                .clickable { onDeleteRow(row.id) }
+                                                .testTag("delete_row_$index"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = stringResource(R.string.action_delete_row),
+                                                tint = extra.errorAccent,
+                                                modifier = Modifier.size((12f * sheetS).dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
 
-    // Full Forms reference dialog
     if (showFullForms) {
         FullFormsDialog(
             dropdowns = state.config.dropdowns,
@@ -761,7 +843,6 @@ fun EventsScreen(
         )
     }
 
-    // Clear Events confirmation dialog
     if (showClearConfirm) {
         ConfirmActionDialog(
             title = stringResource(R.string.dialog_clear_events_title),
@@ -776,7 +857,6 @@ fun EventsScreen(
         )
     }
 
-    // Column Picker dialog
     activePicker?.let { req ->
         val ruleLabel = rules.get(req.column).label
         val (choices, emptyMsg) = when (req.column) {
@@ -806,6 +886,9 @@ fun EventsScreen(
 private fun DateInputBox(
     date: String,
     onDateChange: (String) -> Unit,
+    height: Dp,
+    corner: Dp,
+    fontSp: TextUnit,
     modifier: Modifier = Modifier
 ) {
     val extra = LocalToolkitColors.current
@@ -814,113 +897,105 @@ private fun DateInputBox(
         if (localDate != date) localDate = date
     }
 
-    Surface(
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, extra.gridBorder)
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(RoundedCornerShape(corner))
+            .background(extra.topBarBg)
+            .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(corner))
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.CalendarToday,
-                contentDescription = stringResource(R.string.date_label),
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
-            BasicTextField(
-                value = localDate,
-                onValueChange = {
-                    localDate = it
-                    onDateChange(it)
-                },
-                singleLine = true,
-                textStyle = TextStyle(
-                    fontFamily = JetBrainsMonoFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("date_input"),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (localDate.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.date_placeholder),
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            )
-                        }
-                        inner()
+        BasicTextField(
+            value = localDate,
+            onValueChange = {
+                localDate = it
+                onDateChange(it)
+            },
+            singleLine = true,
+            textStyle = TextStyle(
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = fontSp,
+                color = MaterialTheme.colorScheme.onSurface
+            ),
+            cursorBrush = SolidColor(extra.activeNavAccent),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("date_input"),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (localDate.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.date_placeholder),
+                            fontFamily = JetBrainsMonoFont,
+                            fontSize = fontSp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        )
                     }
+                    inner()
                 }
-            )
-        }
+            }
+        )
     }
 }
 
 @Composable
 private fun ModeSegmentedToggle(
     mode: String,
-    onModeChange: (String) -> Unit
+    onModeChange: (String) -> Unit,
+    height: Dp,
+    corner: Dp,
+    fontSp: TextUnit,
+    horizontalPad: Dp
 ) {
     val extra = LocalToolkitColors.current
     val isReport = mode == "R"
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, extra.gridBorder)
+    Row(
+        modifier = Modifier
+            .height(height)
+            .clip(RoundedCornerShape(corner))
+            .background(extra.topBarBg)
+            .border(BorderStroke(1.dp, extra.gridBorder), RoundedCornerShape(corner))
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(corner - 2.dp))
+                .background(if (!isReport) MaterialTheme.colorScheme.primary else Color.Transparent)
+                .clickable { onModeChange("E") }
+                .padding(horizontal = horizontalPad)
+                .testTag("mode_entry_button"),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (!isReport) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable { onModeChange("E") }
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
-                    .testTag("mode_entry_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "E",
-                    fontFamily = JetBrainsMonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    color = if (!isReport) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isReport) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable { onModeChange("R") }
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
-                    .testTag("mode_report_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "R",
-                    fontFamily = JetBrainsMonoFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    color = if (isReport) MaterialTheme.colorScheme.onTertiary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "E · Entry",
+                fontWeight = if (!isReport) FontWeight.Bold else FontWeight.Medium,
+                fontSize = fontSp,
+                color = if (!isReport) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(corner - 2.dp))
+                .background(if (isReport) MaterialTheme.colorScheme.primary else Color.Transparent)
+                .clickable { onModeChange("R") }
+                .padding(horizontal = horizontalPad)
+                .testTag("mode_report_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "R · Report",
+                fontWeight = if (isReport) FontWeight.Bold else FontWeight.Medium,
+                fontSize = fontSp,
+                color = if (isReport) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }
@@ -929,23 +1004,28 @@ private fun ModeSegmentedToggle(
 private fun EventHeaderCell(
     label: String,
     width: Dp,
+    height: Dp,
     fontSp: TextUnit,
-    textAlign: TextAlign = TextAlign.Center
+    cellPad: Dp,
+    tone: ColHeaderTone,
+    hairline: Dp,
+    textAlign: TextAlign = TextAlign.Start
 ) {
     val extra = LocalToolkitColors.current
     Box(
         modifier = Modifier
             .width(width)
-            .height(42.dp)
-            .border(0.5.dp, extra.gridBorder)
-            .padding(horizontal = 6.dp),
+            .height(height)
+            .background(tone.bg)
+            .border(hairline, extra.gridBorder)
+            .padding(horizontal = cellPad),
         contentAlignment = if (textAlign == TextAlign.Start) Alignment.CenterStart else Alignment.Center
     ) {
         Text(
             text = label,
             fontWeight = FontWeight.Bold,
             fontSize = fontSp,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = tone.text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = textAlign
@@ -962,133 +1042,146 @@ private fun EventPickerOrTextCell(
     width: Dp,
     height: Dp,
     fontSp: TextUnit,
+    cellPad: Dp,
+    hairline: Dp,
+    borderColor: Color,
     numeric: Boolean,
     maxChars: Int = 0,
-    subtitle: String = "",
-    focusRequesters: MutableMap<String, FocusRequester>,
+    isEditing: Boolean,
+    onStartEdit: () -> Unit,
+    onStopEdit: () -> Unit,
     onValueChange: (String) -> Unit,
     onOpenPicker: (() -> Unit)?,
     onNextFocus: () -> Unit,
     tag: String
 ) {
+    val isTime = column == EventColumnKey.SE || column == EventColumnKey.TAK
     val extra = LocalToolkitColors.current
 
     if (rule.disableManualEntry && onOpenPicker != null) {
-        // Pure picker cell (no typing allowed when disableManualEntry is true)
         Row(
             modifier = Modifier
                 .width(width)
                 .height(height)
-                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
+                .border(hairline, borderColor)
                 .clickable(onClick = onOpenPicker)
-                .padding(horizontal = 6.dp)
+                .padding(horizontal = cellPad)
                 .testTag(tag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = value.ifEmpty { "—" },
-                    fontFamily = JetBrainsMonoFont,
-                    fontWeight = if (value.isNotEmpty()) FontWeight.SemiBold else FontWeight.Normal,
-                    fontSize = fontSp,
-                    color = if (value.isNotEmpty()) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        fontSize = (fontSp.value - 2.5f).coerceAtLeast(8.5f).sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            Text(
+                text = value,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = fontSp,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.action_pick),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(11.dp)
+            )
+        }
+    } else if (!isEditing) {
+        Row(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .border(hairline, borderColor)
+                .clickable(onClick = onStartEdit)
+                .padding(start = cellPad, end = if (onOpenPicker != null) 2.dp else cellPad)
+                .testTag(tag),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = value,
+                fontFamily = if (isTime || value.all { it.isDigit() }) JetBrainsMonoFont else MaterialTheme.typography.bodyMedium.fontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = fontSp,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (onOpenPicker != null) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(onClick = onOpenPicker)
+                        .testTag("${tag}_picker"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.action_pick),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(11.dp)
                     )
                 }
             }
-            Icon(
-                imageVector = Icons.Rounded.ArrowDropDown,
-                contentDescription = stringResource(R.string.action_pick),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(16.dp)
-            )
         }
     } else {
-        // Editable cell (numeric for Se/Tak, optional picker icon for Jack Bus CB or non-strict dropdowns)
-        val focusKey = "$rowId:${column.key}"
-        val requester = remember(focusKey) {
-            focusRequesters.getOrPut(focusKey) { FocusRequester() }
-        }
+        val requester = remember(rowId, column) { FocusRequester() }
         var localText by remember(rowId, column) { mutableStateOf(value) }
-        LaunchedEffect(value) {
-            if (localText != value) localText = value
+        LaunchedEffect(rowId, column) {
+            try { requester.requestFocus() } catch (_: Exception) { }
         }
 
         Row(
             modifier = Modifier
                 .width(width)
                 .height(height)
-                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                .padding(start = 6.dp, end = if (onOpenPicker != null) 0.dp else 6.dp),
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
+                .border(1.dp, extra.activeNavAccent)
+                .padding(start = cellPad, end = if (onOpenPicker != null) 2.dp else cellPad),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                BasicTextField(
-                    value = localText,
-                    onValueChange = { raw ->
-                        val next = if (maxChars > 0) raw.take(maxChars) else raw
-                        localText = next
-                        onValueChange(next)
-                    },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = fontSp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    ),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { onNextFocus() }
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(requester)
-                        .testTag(tag),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.Center) {
-                            if (localText.isEmpty()) {
-                                Text(
-                                    text = if (column == EventColumnKey.SE || column == EventColumnKey.TAK) "hhmm" else "—",
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontSize = (fontSp.value - 1f).sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                )
-                            }
-                            inner()
-                        }
-                    }
-                )
-            }
+            BasicTextField(
+                value = localText,
+                onValueChange = { raw ->
+                    val next = if (maxChars > 0) raw.take(maxChars) else raw
+                    localText = next
+                    onValueChange(next)
+                },
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontFamily = if (isTime) JetBrainsMonoFont else MaterialTheme.typography.bodyMedium.fontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = fontSp,
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (numeric) KeyboardType.Number else KeyboardType.Text,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { onNextFocus() },
+                    onDone = { onStopEdit() }
+                ),
+                cursorBrush = SolidColor(extra.activeNavAccent),
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(requester)
+                    .testTag(tag)
+            )
             if (onOpenPicker != null) {
-                IconButton(
-                    onClick = onOpenPicker,
-                    modifier = Modifier.testTag("${tag}_picker")
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(onClick = onOpenPicker)
+                        .testTag("${tag}_picker"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ArrowDropDown,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = stringResource(R.string.action_pick),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                 }
             }
