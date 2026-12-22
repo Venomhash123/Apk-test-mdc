@@ -1,0 +1,141 @@
+name: Build Android 7 APK (v1 + v2 Signed)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37 & Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug keystore (no PC setup required)
+        run: |
+          if [ -s debug.keystore.base64 ]; then
+            echo "Decoding existing debug.keystore.base64..."
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          fi
+          if ! keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey > /dev/null 2>&1; then
+            echo "Generating fresh debug.keystore..."
+            rm -f debug.keystore
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run pure Kotlin unit tests (T4)
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ValidationT4Test" --no-daemon
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Align & Sign APK with v1 (JAR) + v2 (Android 7+)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            echo "Error: APK not found at $RAW_APK"
+            exit 1
+          fi
+
+          BT_DIR="$(ls -d "${ANDROID_HOME}/build-tools"/* | sort -V | tail -n 1)"
+          ZIPALIGN="${BT_DIR}/zipalign"
+          APKSIGNER="${BT_DIR}/apksigner"
+          echo "Using build-tools: $BT_DIR"
+
+          mkdir -p out
+          ALIGNED_APK="out/Toolkit-aligned.apk"
+          SIGNED_APK="out/Toolkit-Android7-v1v2.apk"
+
+          # Remove existing signatures so apksigner applies a clean v1 + v2 signature
+          cp "$RAW_APK" out/Toolkit-unsigned.apk
+          zip -d out/Toolkit-unsigned.apk "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" "META-INF/MANIFEST.MF" > /dev/null 2>&1 || true
+
+          "$ZIPALIGN" -f -p 4 out/Toolkit-unsigned.apk "$ALIGNED_APK"
+
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            echo "Signing with custom GitHub Secret keystore (v1 + v2)..."
+            printf '%s' "${KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > out/custom.jks
+            SIGN_KS="out/custom.jks"
+            SIGN_KS_PASS="${KEYSTORE_PASSWORD}"
+            SIGN_ALIAS="${KEY_ALIAS}"
+            SIGN_KEY_PASS="${KEY_PASSWORD}"
+          else
+            echo "Signing with debug.keystore (v1 + v2)..."
+            SIGN_KS="debug.keystore"
+            SIGN_KS_PASS="android"
+            SIGN_ALIAS="androiddebugkey"
+            SIGN_KEY_PASS="android"
+          fi
+
+          "$APKSIGNER" sign \
+            --ks "$SIGN_KS" \
+            --ks-pass "pass:${SIGN_KS_PASS}" \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --key-pass "pass:${SIGN_KEY_PASS}" \
+            --min-sdk-version 24 \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+
+          echo "=== Verifying APK Signature ==="
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK")"
+          echo "$VERIFY_OUT"
+
+          echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" || {
+            echo "ERROR: v1 signature verification failed!"
+            exit 1
+          }
+          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || {
+            echo "ERROR: v2 signature verification failed!"
+            exit 1
+          }
+          echo "SUCCESS: APK verified with BOTH v1 (JAR) and v2 (Android 7+) signatures."
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toolkit-Android7-v1v2-APK
+          path: out/Toolkit-Android7-v1v2.apk
+          retention-days: 30
+          if-no-files-found: error
