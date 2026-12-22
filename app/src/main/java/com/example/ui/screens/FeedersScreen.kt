@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -77,8 +81,10 @@ import com.example.ui.components.PickableValue
 import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.highlightAccentColor
 import com.example.ui.components.highlightRowBgColor
+import com.example.ui.components.SheetKeyboardAutoScroller
 import com.example.ui.components.pinchToZoom
 import com.example.ui.components.rememberHairlineDp
+import com.example.ui.components.rememberSheetBottomClearance
 import com.example.ui.components.syncedHorizontalOffset
 import com.example.ui.theme.ColHeaderTone
 import com.example.ui.theme.JetBrainsMonoFont
@@ -104,8 +110,15 @@ fun FeedersScreen(
     val sheetS = scale.sheet
     val hairline = rememberHairlineDp()
     val hScroll = rememberScrollState()
+    val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     var activeEditKey by remember { mutableStateOf<String?>(null) }
+    val sheetBottomClearance = rememberSheetBottomClearance()
+    val activeRowIndex = remember(activeEditKey, state.feeders) {
+        val feederId = activeEditKey?.substringBefore(':') ?: return@remember null
+        state.feeders.indexOfFirst { it.id == feederId }.takeIf { it >= 0 }
+    }
+    SheetKeyboardAutoScroller(listState = listState, activeRowIndex = activeRowIndex)
 
     BackHandler(enabled = activeEditKey != null) {
         activeEditKey = null
@@ -342,8 +355,12 @@ fun FeedersScreen(
                     }
                 }
 
-                // Virtualized rows: single horizontal gesture + placement-only offset
+                HorizontalDivider(thickness = hairline, color = borderColor, modifier = Modifier.zIndex(2f))
+
+                // Virtualized rows: single horizontal gesture + placement-only offset + free-slide under sticky header
                 LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = sheetBottomClearance),
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surface)
@@ -622,7 +639,6 @@ fun FeedersScreen(
                             }
                         }
                     }
-                    item { Spacer(modifier = Modifier.height(12.dp)) }
                 }
             }
         }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,8 +67,10 @@ import com.example.ui.components.customTabButtonBgColor
 import com.example.ui.components.customTabIconVector
 import com.example.ui.components.highlightAccentColor
 import com.example.ui.components.highlightRowBgColor
+import com.example.ui.components.SheetKeyboardAutoScroller
 import com.example.ui.components.pinchToZoom
 import com.example.ui.components.rememberHairlineDp
+import com.example.ui.components.rememberSheetBottomClearance
 import com.example.ui.components.syncedHorizontalOffset
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
@@ -110,6 +116,13 @@ fun CustomTabScreen(
 
     var editingKey by remember(tab.id) { mutableStateOf<String?>(null) }
     var editingMeta by remember(tab.id) { mutableStateOf<Pair<String, String>?>(null) } // rowId to colId
+    val listState = rememberLazyListState()
+    val sheetBottomClearance = rememberSheetBottomClearance()
+    val activeRowIndex = remember(editingMeta, evaluatedRows) {
+        val rId = editingMeta?.first ?: return@remember null
+        evaluatedRows.indexOfFirst { it.row.id == rId }.takeIf { it >= 0 }
+    }
+    SheetKeyboardAutoScroller(listState = listState, activeRowIndex = activeRowIndex)
 
     val numColW = (30f * s).dp
     val dataColW = (96f * s).dp
@@ -303,6 +316,8 @@ fun CustomTabScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(headerH)
+                            .zIndex(2f)
+                            .background(extra.frozenColBg)
                             .horizontalScroll(hScroll)
                     ) {
                         Box(
@@ -371,8 +386,12 @@ fun CustomTabScreen(
                         }
                     }
 
-                    // Body rows
+                    HorizontalDivider(thickness = hairline, color = extra.gridBorder, modifier = Modifier.zIndex(2f))
+
+                    // Body rows (free-slide under sticky header + persistent keyboard cushion)
                     LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = sheetBottomClearance),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)

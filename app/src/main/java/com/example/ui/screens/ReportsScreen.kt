@@ -967,7 +967,9 @@ private fun RegisterTableView(
         }
 
         val borderColor = extra.gridBorder
+        val regBottomClearance = com.example.ui.components.rememberSheetBottomClearance(minFreeScroll = 260.dp)
         LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = regBottomClearance),
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)
@@ -1506,7 +1508,9 @@ private fun Report33TableView(
             }
         }
 
+        val r33BottomClearance = com.example.ui.components.rememberSheetBottomClearance(minFreeScroll = 260.dp)
         LazyColumn(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = r33BottomClearance),
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surface)

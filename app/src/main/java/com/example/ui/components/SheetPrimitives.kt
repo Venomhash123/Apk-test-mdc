@@ -8,10 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -125,3 +127,96 @@ fun Modifier.pinchToZoom(
         }
     }
 }
+
+/**
+ * Returns a monotonically latched bottom padding for sheet [LazyColumn]s so:
+ * 1) Users can freely slide ALL rows up underneath the sticky header and back down anytime.
+ * 2) When the keyboard opens, the bottom space never shrinks back when the keyboard closes —
+ *    eliminating Viewport resize lag and preventing the sheet from snapping back down automatically.
+ */
+@Composable
+fun rememberSheetBottomClearance(
+    minFreeScroll: Dp = 320.dp,
+    extraMarginAboveKeyboard: Dp = 88.dp
+): Dp {
+    val imeInsets = androidx.compose.foundation.layout.WindowInsets.ime
+    val density = LocalDensity.current
+    val extraPx = with(density) { extraMarginAboveKeyboard.roundToPx() }
+    val minPx = with(density) { minFreeScroll.roundToPx() }
+    val latchedPx = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(minPx) }
+
+    androidx.compose.runtime.LaunchedEffect(imeInsets, density) {
+        androidx.compose.runtime.snapshotFlow { imeInsets.getBottom(density) }
+            .collect { imePx ->
+                val needed = imePx + extraPx
+                if (needed > latchedPx.intValue) {
+                    latchedPx.intValue = needed
+                }
+            }
+    }
+
+    return with(density) { latchedPx.intValue.toDp() }
+}
+
+/**
+ * Smoothly scrolls ONLY upward when editing a lower row so it sits cleanly above the keyboard.
+ * Never scrolls back down when the keyboard closes or focus clears — the user stays in full control.
+ */
+@Composable
+fun SheetKeyboardAutoScroller(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    activeRowIndex: Int?,
+    rowBuffer: Dp = 28.dp
+) {
+    val imeInsets = androidx.compose.foundation.layout.WindowInsets.ime
+    val density = LocalDensity.current
+    val bufferPx = with(density) { rowBuffer.roundToPx() }
+    val fallbackImePx = with(density) { 280.dp.roundToPx() }
+    val maxSeenImePx = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+
+    androidx.compose.runtime.LaunchedEffect(listState, activeRowIndex, imeInsets, density) {
+        if (activeRowIndex == null || activeRowIndex < 0) return@LaunchedEffect
+
+        var prevImePx = -1
+        var isClosing = false
+        androidx.compose.runtime.snapshotFlow { imeInsets.getBottom(density) }
+            .collect { liveImePx ->
+                if (liveImePx > maxSeenImePx.intValue) {
+                    maxSeenImePx.intValue = liveImePx
+                }
+                // Once keyboard starts dismissing, stop auto-scrolling completely so the sheet stays put.
+                if (prevImePx > 0 && liveImePx < prevImePx) {
+                    isClosing = true
+                } else if (liveImePx > prevImePx && prevImePx >= 0) {
+                    isClosing = false
+                }
+                prevImePx = liveImePx
+                if (isClosing) return@collect
+
+                val effectiveImePx = when {
+                    liveImePx > 0 -> liveImePx
+                    maxSeenImePx.intValue > 0 -> maxSeenImePx.intValue
+                    else -> fallbackImePx
+                }
+                val layoutInfo = listState.layoutInfo
+                val viewportBottom = layoutInfo.viewportEndOffset
+                if (viewportBottom <= 0) return@collect
+
+                val safeBottom = (viewportBottom - effectiveImePx - bufferPx)
+                    .coerceAtLeast(layoutInfo.viewportStartOffset + bufferPx)
+                val targetItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeRowIndex }
+
+                if (targetItem != null) {
+                    val itemBottom = targetItem.offset + targetItem.size
+                    val deltaUp = itemBottom - safeBottom
+                    if (deltaUp > 6) {
+                        listState.scrollBy(deltaUp.toFloat())
+                    }
+                } else if (liveImePx > 0) {
+                    listState.animateScrollToItem(activeRowIndex)
+                }
+            }
+    }
+}
+
+

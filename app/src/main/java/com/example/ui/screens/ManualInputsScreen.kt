@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.focus.onFocusChanged
+import com.example.ui.components.SheetKeyboardAutoScroller
+import com.example.ui.components.rememberSheetBottomClearance
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -198,15 +202,29 @@ fun ManualInputsScreen(
                     }
                 }
             } else {
+                val listState = rememberLazyListState()
+                var focusedTokenId by remember { mutableStateOf<String?>(null) }
+                val bottomClearance = rememberSheetBottomClearance(minFreeScroll = 260.dp)
+                val focusedIdx = remember(focusedTokenId, manualTokens) {
+                    val fid = focusedTokenId ?: return@remember null
+                    manualTokens.indexOfFirst { it.id == fid }.takeIf { it >= 0 }
+                }
+                SheetKeyboardAutoScroller(listState = listState, activeRowIndex = focusedIdx, rowBuffer = 36.dp)
+
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 18.dp)
+                    contentPadding = PaddingValues(bottom = bottomClearance)
                 ) {
                     items(manualTokens, key = { it.id }) { token ->
                         ManualTokenInputCard(
                             token = token,
-                            onUpdateValue = { onUpdateValue(token.id, it) }
+                            onUpdateValue = { onUpdateValue(token.id, it) },
+                            onFocusChanged = { focused ->
+                                if (focused) focusedTokenId = token.id
+                                else if (focusedTokenId == token.id) focusedTokenId = null
+                            }
                         )
                     }
                 }
@@ -219,7 +237,8 @@ fun ManualInputsScreen(
 @Composable
 private fun ManualTokenInputCard(
     token: CustomTokenConfig,
-    onUpdateValue: (String) -> Unit
+    onUpdateValue: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit = {}
 ) {
     val extra = LocalToolkitColors.current
     val spec = token.manualSpec ?: return
@@ -374,6 +393,7 @@ private fun ManualTokenInputCard(
                         keyboardOptions = KeyboardOptions(keyboardType = kbType),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged { onFocusChanged(it.isFocused) }
                             .testTag("manual_input_${token.key}")
                     )
                 }
