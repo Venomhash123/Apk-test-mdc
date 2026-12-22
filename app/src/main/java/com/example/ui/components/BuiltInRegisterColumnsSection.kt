@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -43,7 +46,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.config.DefaultConfig
+import com.example.core.engine.TokenEvalContext
+import com.example.core.engine.TokenSources
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.TokenFormat
 import com.example.ui.theme.LocalToolkitColors
@@ -51,6 +59,8 @@ import com.example.ui.theme.LocalToolkitColors
 @Composable
 fun BuiltInRegisterColumnsSection(
     headers: List<RegisterHeaderConfig>,
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null,
     onUpdateHeaders: (List<RegisterHeaderConfig>) -> Unit
 ) {
     val extra = LocalToolkitColors.current
@@ -120,9 +130,12 @@ fun BuiltInRegisterColumnsSection(
                         Text(
                             text = buildString {
                                 append("ID: ${h.id}")
+                                append(" · ${h.inputType.label}")
                                 if (h.groupLabel.isNotBlank()) append(" · Grp: ${h.groupLabel}")
                                 if (h.widthDp > 0) append(" · W:${h.widthDp}dp")
+                                if (h.required) append(" · Req")
                                 if (h.staticOverride.isNotBlank()) append(" · Override")
+                                if (h.conditionalRules.isNotEmpty()) append(" · ${h.conditionalRules.size} Rule(s)")
                             },
                             fontSize = 9.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -183,6 +196,8 @@ fun BuiltInRegisterColumnsSection(
     editing?.let { col ->
         BuiltInRegisterColEditDialog(
             initial = col,
+            customTokens = customTokens,
+            tokenContext = tokenContext,
             onDismiss = { editing = null },
             onSave = { updated ->
                 onUpdateHeaders(effective.map { if (it.id == updated.id) updated else it })
@@ -195,9 +210,12 @@ fun BuiltInRegisterColumnsSection(
 @Composable
 private fun BuiltInRegisterColEditDialog(
     initial: RegisterHeaderConfig,
+    customTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext?,
     onDismiss: () -> Unit,
     onSave: (RegisterHeaderConfig) -> Unit
 ) {
+    val extra = LocalToolkitColors.current
     var label by remember { mutableStateOf(initial.label) }
     var groupLabel by remember { mutableStateOf(initial.groupLabel) }
     var subSe by remember { mutableStateOf(initial.subLabels["se"].orEmpty()) }
@@ -206,14 +224,33 @@ private fun BuiltInRegisterColEditDialog(
     var widthStr by remember { mutableStateOf(if (initial.widthDp > 0) initial.widthDp.toString() else "") }
     var format by remember { mutableStateOf(initial.format) }
     var staticOverride by remember { mutableStateOf(initial.staticOverride) }
+    var inputType by remember { mutableStateOf(initial.inputType) }
+    var optionsCsv by remember { mutableStateOf(initial.options.joinToString(", ")) }
+    var minNumber by remember { mutableStateOf(initial.minNumber) }
+    var maxNumber by remember { mutableStateOf(initial.maxNumber) }
+    var minLength by remember { mutableStateOf(initial.minLength) }
+    var maxLength by remember { mutableStateOf(initial.maxLength) }
+    var customRegex by remember { mutableStateOf(initial.customRegex) }
+    var required by remember { mutableStateOf(initial.required) }
     var customErr by remember { mutableStateOf(initial.customErrorMsg) }
+    var conditionalRules by remember { mutableStateOf(initial.conditionalRules) }
     val isGroup = initial.id in setOf("trip", "bd", "sd", "ro")
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.96f)
+            .padding(vertical = 12.dp),
         title = { Text("Edit Register Col: ${initial.id}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 470.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
@@ -245,7 +282,10 @@ private fun BuiltInRegisterColEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Format", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf(TokenFormat.HHMM, TokenFormat.DOT, TokenFormat.MINUTES, TokenFormat.RAW).forEach { f ->
                         FilterChip(
                             selected = format == f,
@@ -261,12 +301,41 @@ private fun BuiltInRegisterColEditDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = customErr,
-                    onValueChange = { customErr = it },
-                    label = { Text("Custom validation note (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+
+                HorizontalDivider(color = extra.gridBorder)
+                DataTypeAndValidationSection(
+                    inputType = inputType,
+                    onInputTypeChange = { inputType = it },
+                    optionsCsv = optionsCsv,
+                    onOptionsCsvChange = { optionsCsv = it },
+                    minNumber = minNumber,
+                    onMinNumberChange = { minNumber = it },
+                    maxNumber = maxNumber,
+                    onMaxNumberChange = { maxNumber = it },
+                    minLength = minLength,
+                    onMinLengthChange = { minLength = it },
+                    maxLength = maxLength,
+                    onMaxLengthChange = { maxLength = it },
+                    customRegex = customRegex,
+                    onCustomRegexChange = { customRegex = it },
+                    required = required,
+                    onRequiredChange = { required = it },
+                    customErrorMsg = customErr,
+                    onCustomErrorMsgChange = { customErr = it },
+                    testTagPrefix = "reg_col_dtype"
+                )
+
+                HorizontalDivider(color = extra.gridBorder)
+                ConditioningRulesSection(
+                    rules = conditionalRules,
+                    onUpdateRules = { conditionalRules = it },
+                    defaultSource = TokenSources.REGISTER,
+                    defaultColumn = initial.id,
+                    customTokens = customTokens,
+                    tokenContext = tokenContext,
+                    title = "Conditioning Rules (IF / ELSE IF)",
+                    description = "Condition match hone par Register column ka output ya validation rule automatically customize karein.",
+                    testTagPrefix = "reg_col_cond"
                 )
             }
         },
@@ -277,6 +346,7 @@ private fun BuiltInRegisterColEditDialog(
                     if (subSe.isNotBlank()) subs["se"] = subSe.trim() else subs.remove("se")
                     if (subTak.isNotBlank()) subs["tak"] = subTak.trim() else subs.remove("tak")
                     if (subDur.isNotBlank()) subs["dur"] = subDur.trim() else subs.remove("dur")
+                    val opts = optionsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     onSave(
                         initial.copy(
                             label = label,
@@ -285,10 +355,20 @@ private fun BuiltInRegisterColEditDialog(
                             widthDp = widthStr.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                             format = format,
                             staticOverride = staticOverride.trim(),
-                            customErrorMsg = customErr.trim()
+                            inputType = inputType,
+                            options = opts,
+                            minNumber = minNumber.trim(),
+                            maxNumber = maxNumber.trim(),
+                            minLength = minLength,
+                            maxLength = maxLength,
+                            customRegex = customRegex.trim(),
+                            required = required,
+                            customErrorMsg = customErr.trim(),
+                            conditionalRules = conditionalRules
                         )
                     )
-                }
+                },
+                modifier = Modifier.testTag("reg_builtin_save_btn")
             ) { Text("Save") }
         },
         dismissButton = {

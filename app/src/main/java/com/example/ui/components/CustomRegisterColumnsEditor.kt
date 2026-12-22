@@ -88,6 +88,8 @@ fun CustomRegisterColumnsEditor(
             item {
                 BuiltInRegisterColumnsSection(
                     headers = registerHeaders,
+                    customTokens = customTokens,
+                    tokenContext = tokenContext,
                     onUpdateHeaders = onUpdateRegisterHeaders
                 )
             }

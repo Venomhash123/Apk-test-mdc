@@ -90,7 +90,22 @@ object ReferenceSyncEngine {
             h.copy(staticOverride = renameTokenKeyInText(h.staticOverride, oldClean, newClean))
         }
         val updatedR33Headers = config.report33Headers.map { h ->
-            h.copy(overrideExpr = renameTokenKeyInText(h.overrideExpr, oldClean, newClean))
+            h.copy(
+                overrideExpr = renameTokenKeyInText(h.overrideExpr, oldClean, newClean),
+                conditionalRules = h.conditionalRules.map { br ->
+                    br.copy(
+                        resultValue = renameTokenKeyInText(br.resultValue, oldClean, newClean),
+                        resultColumn = if (br.resultSource.equals("TOKEN", true)) renameTokenRefKey(br.resultColumn, oldClean, newClean) else br.resultColumn,
+                        clauses = br.clauses.map { cl ->
+                            cl.copy(
+                                column = if (cl.source.equals("TOKEN", true)) renameTokenRefKey(cl.column, oldClean, newClean) else cl.column,
+                                compareColumn = if (cl.compareSource.equals("TOKEN", true)) renameTokenRefKey(cl.compareColumn, oldClean, newClean) else cl.compareColumn,
+                                compareValue = renameTokenKeyInText(cl.compareValue, oldClean, newClean)
+                            )
+                        }
+                    )
+                }
+            )
         }
         val updatedTokens = config.customTokens.map { tok ->
             val newVal = renameTokenKeyInText(tok.value, oldClean, newClean)

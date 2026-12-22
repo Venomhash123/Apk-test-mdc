@@ -704,6 +704,35 @@ fun evaluateWorkbook(
         customTokens = config.customTokens
     )
 
+    val hasR33ColRules = config.report33Headers.any { h ->
+        !h.deleted && (
+            h.defaultValue.isNotBlank() ||
+                h.overrideExpr.isNotBlank() ||
+                h.conditionalRules.isNotEmpty() ||
+                h.format != com.example.core.model.TokenFormat.RAW
+            )
+    }
+    val rulesReport33Rows = if (!hasR33ColRules) {
+        baseReport33Rows
+    } else {
+        val rulesTokenCtx = TokenEvalContext(
+            date = "",
+            mode = "R",
+            feeders = feeders,
+            validatedEvents = finalValidated,
+            registerBlocks = baseBlocks,
+            report33Rows = baseReport33Rows,
+            errorCount = errorCount
+        )
+        applyReport33ColumnRules(
+            rows = baseReport33Rows,
+            headers = config.report33Headers,
+            feeders = feeders,
+            customTokens = config.customTokens,
+            tokenContext = rulesTokenCtx
+        )
+    }
+
     val hasStaticTokens = config.customRegisterColumns.any {
         it.visible && it.operation == com.example.core.model.CustomRegOp.STATIC && it.staticText.contains('{')
     }
@@ -718,7 +747,7 @@ fun evaluateWorkbook(
             feeders = feeders,
             validatedEvents = finalValidated,
             registerBlocks = baseBlocks,
-            report33Rows = baseReport33Rows,
+            report33Rows = rulesReport33Rows,
             errorCount = errorCount
         )
     } else {
@@ -731,10 +760,10 @@ fun evaluateWorkbook(
         config.report33HighlightRules.isEmpty() &&
         report33CustomCells.isEmpty()
     ) {
-        baseReport33Rows
+        rulesReport33Rows
     } else {
         val feederByCb = feeders.associateBy { it.cbNo.trim() }
-        baseReport33Rows.map { row ->
+        rulesReport33Rows.map { row ->
             val rawCells = report33CustomCells[row.cbNo]
                 ?: report33CustomCells.entries.firstOrNull { compareCb(it.key, row.cbNo) == 0 }?.value
                 ?: emptyMap()
@@ -783,4 +812,130 @@ fun evaluateWorkbook(
         eventExtraValues = eventExtraValues,
         feederExtraValues = feederExtraValues
     )
+}
+
+fun applyReport33ColumnRules(
+    rows: List<Report33Row>,
+    headers: List<com.example.core.model.Report33HeaderConfig>,
+    feeders: List<FeederRow>,
+    customTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext
+): List<Report33Row> {
+    val activeById = headers.filter { !it.deleted }.associateBy { it.id }
+    val feederByCb = feeders.associateBy { it.cbNo.trim() }
+    val allTokensByKey = customTokens.associateBy { it.key.lowercase() }
+    val builtInsLower = setOf(
+        "value", "cb", "cbno", "feeder", "substation", "feederdisplay",
+        "scheduledsupply", "actualsupply", "compensated", "reason", "remarks"
+    )
+
+    fun resolveExpr(rawExpr: String, row: Report33Row, currentVal: String, feederId: String?): String {
+        val withRow = rawExpr
+            .replace(Regex("\\{value\\}", RegexOption.IGNORE_CASE), currentVal)
+            .replace(Regex("\\{cb\\}", RegexOption.IGNORE_CASE), row.cbNo)
+            .replace(Regex("\\{cbNo\\}", RegexOption.IGNORE_CASE), row.cbNo)
+            .replace(Regex("\\{feeder\\}", RegexOption.IGNORE_CASE), row.feederDisplay)
+            .replace(Regex("\\{feederDisplay\\}", RegexOption.IGNORE_CASE), row.feederDisplay)
+            .replace(Regex("\\{substation\\}", RegexOption.IGNORE_CASE), row.substation)
+            .replace(Regex("\\{scheduledSupply\\}", RegexOption.IGNORE_CASE), row.scheduledSupply)
+            .replace(Regex("\\{actualSupply\\}", RegexOption.IGNORE_CASE), row.actualSupply)
+            .replace(Regex("\\{compensated\\}", RegexOption.IGNORE_CASE), row.compensated)
+            .replace(Regex("\\{reason\\}", RegexOption.IGNORE_CASE), row.reason)
+            .replace(Regex("\\{remarks\\}", RegexOption.IGNORE_CASE), row.remarks)
+        return if (withRow.contains('{') && customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = withRow,
+                tokens = customTokens,
+                context = tokenContext,
+                rowFeederId = feederId,
+                rowCbNo = row.cbNo,
+                builtInKeysLower = builtInsLower
+            )
+        } else {
+            withRow
+        }
+    }
+
+    fun formatValue(value: String, fmt: com.example.core.model.TokenFormat): String {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty() || fmt == com.example.core.model.TokenFormat.RAW) return value
+        val mins = parseReport33DurationMinutes(trimmed) ?: return value
+        return when (fmt) {
+            com.example.core.model.TokenFormat.HHMM -> minutesToHHMM(mins)
+            com.example.core.model.TokenFormat.DOT -> formatSupplyHoursDotMinutes(mins)
+            com.example.core.model.TokenFormat.MINUTES -> mins.toString()
+            com.example.core.model.TokenFormat.RAW -> value
+        }
+    }
+
+    fun applyForCol(colId: String, currentVal: String, row: Report33Row, feederId: String?): String {
+        val h = activeById[colId] ?: return currentVal
+        var out = currentVal
+        if (h.overrideExpr.isNotBlank()) {
+            out = resolveExpr(h.overrideExpr, row, out, feederId)
+        }
+        if (h.conditionalRules.isNotEmpty()) {
+            val spec = com.example.core.model.ConditionalTokenSpec(
+                branches = h.conditionalRules,
+                elseValue = out
+            )
+            val synthetic = CustomTokenConfig(
+                id = "r33_col_${colId}",
+                key = "r33_col_${colId}",
+                description = h.label.ifBlank { colId },
+                conditionalSpec = spec
+            )
+            val res = ConditionalTokenEvaluator.evaluate(
+                token = synthetic,
+                spec = spec,
+                context = tokenContext,
+                allTokensByKey = allTokensByKey,
+                rowFeederId = feederId,
+                rowCbNo = row.cbNo,
+                visiting = mutableSetOf("r33_col_${colId.lowercase()}"),
+                resolveNested = { resolveExpr(it, row, out, feederId) }
+            )
+            out = res.resolvedValue
+        }
+        if (out.isBlank() && h.defaultValue.isNotBlank()) {
+            out = h.defaultValue
+        }
+        if (h.format != com.example.core.model.TokenFormat.RAW) {
+            out = formatValue(out, h.format)
+        }
+        return out
+    }
+
+    return rows.map { row ->
+        val feederId = feederByCb[row.cbNo.trim()]?.id
+        row.copy(
+            substation = applyForCol("substation", row.substation, row, feederId),
+            feederDisplay = applyForCol("feederDisplay", row.feederDisplay, row, feederId),
+            scheduledSupply = applyForCol("scheduledSupply", row.scheduledSupply, row, feederId),
+            actualSupply = applyForCol("actualSupply", row.actualSupply, row, feederId),
+            compensated = applyForCol("compensated", row.compensated, row, feederId),
+            reason = applyForCol("reason", row.reason, row, feederId),
+            remarks = applyForCol("remarks", row.remarks, row, feederId)
+        )
+    }
+}
+
+private fun parseReport33DurationMinutes(raw: String): Int? {
+    val s = raw.trim()
+    if (s.isEmpty()) return null
+    if (s.contains(':')) {
+        val parts = s.split(':')
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return h * 60 + m
+    }
+    if (s.contains('.')) {
+        val parts = s.split('.')
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val mStr = parts.getOrNull(1).orEmpty().padEnd(2, '0').take(2)
+        val m = mStr.toIntOrNull() ?: return null
+        return h * 60 + m
+    }
+    val n = s.toIntOrNull() ?: return null
+    return if (s.length == 4 && n >= 100) (n / 100) * 60 + (n % 100) else n * 60
 }

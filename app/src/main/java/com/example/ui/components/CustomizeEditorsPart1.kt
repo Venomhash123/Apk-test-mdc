@@ -54,6 +54,7 @@ import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
+import com.example.core.model.ManualInputType
 import com.example.core.model.RemarksTemplateConfig
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
@@ -300,6 +301,41 @@ fun ColumnRulesEditor(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("cust_rule_label")
+                )
+            }
+
+            item {
+                var optionsCsv by remember(selectedKey, activeRule.options) {
+                    mutableStateOf(activeRule.options.joinToString(", "))
+                }
+                DataTypeAndValidationSection(
+                    inputType = activeRule.inputType,
+                    onInputTypeChange = { saveRule(activeRule.copy(inputType = it)) },
+                    optionsCsv = optionsCsv,
+                    onOptionsCsvChange = { raw ->
+                        optionsCsv = raw
+                        val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        saveRule(activeRule.copy(options = parsed))
+                    },
+                    minNumber = activeRule.minNumber,
+                    onMinNumberChange = { saveRule(activeRule.copy(minNumber = it)) },
+                    maxNumber = activeRule.maxNumber,
+                    onMaxNumberChange = { saveRule(activeRule.copy(maxNumber = it)) },
+                    minLength = activeRule.minLength,
+                    onMinLengthChange = { saveRule(activeRule.copy(minLength = it)) },
+                    maxLength = activeRule.maxLength,
+                    onMaxLengthChange = { saveRule(activeRule.copy(maxLength = it)) },
+                    customRegex = activeRule.customRegex,
+                    onCustomRegexChange = { saveRule(activeRule.copy(customRegex = it)) },
+                    required = activeRule.required,
+                    onRequiredChange = { saveRule(activeRule.copy(required = it)) },
+                    customErrorMsg = activeRule.customErrorMsg,
+                    onCustomErrorMsgChange = { saveRule(activeRule.copy(customErrorMsg = it)) },
+                    showRequiredToggle = false,
+                    showLengthAndRegex = false,
+                    showCustomErrorMsg = false,
+                    title = "Data Type & Range (${activeRule.key.key})",
+                    testTagPrefix = "cust_rule_dtype"
                 )
             }
 

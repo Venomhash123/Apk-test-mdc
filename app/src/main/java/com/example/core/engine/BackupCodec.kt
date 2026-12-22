@@ -312,7 +312,11 @@ object BackupCodec {
             customRegex = obj.entries["customRegex"]?.asStr() ?: fallback.customRegex,
             checkOutsideDropdown = obj.entries["checkOutsideDropdown"]?.asBool() ?: fallback.checkOutsideDropdown,
             customErrorMsg = obj.entries["customErrorMsg"]?.asStr() ?: fallback.customErrorMsg,
-            disableManualEntry = obj.entries["disableManualEntry"]?.asBool() ?: fallback.disableManualEntry
+            disableManualEntry = obj.entries["disableManualEntry"]?.asBool() ?: fallback.disableManualEntry,
+            inputType = ManualInputType.fromRaw(obj.entries["inputType"]?.asStr()),
+            minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
+            maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
+            options = obj.entries["options"]?.asArr()?.items?.mapNotNull { it.asStr() }.orEmpty()
         )
     }
 
@@ -597,7 +601,12 @@ object BackupCodec {
                 maxLength = obj.entries["maxLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
                 customRegex = obj.entries["customRegex"]?.asStr().orEmpty(),
                 customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty(),
-                overrideExpr = obj.entries["overrideExpr"]?.asStr().orEmpty()
+                overrideExpr = obj.entries["overrideExpr"]?.asStr().orEmpty(),
+                inputType = ManualInputType.fromRaw(obj.entries["inputType"]?.asStr()),
+                minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
+                maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
+                options = obj.entries["options"]?.asArr()?.items?.mapNotNull { it.asStr() }.orEmpty(),
+                conditionalRules = parseConditionalTokenSpec(obj.entries["conditionalSpec"]?.asObj())?.branches.orEmpty()
             )
         }
         if (parsed.isEmpty()) return base
@@ -611,7 +620,7 @@ object BackupCodec {
 
     private fun serializeReport33Headers(headers: List<Report33HeaderConfig>): JsonVal.Arr =
         JsonVal.Arr(ArrayList(headers.map { h ->
-            JsonVal.Obj(linkedMapOf(
+            val map = linkedMapOf<String, JsonVal>(
                 "id" to JsonVal.Str(h.id),
                 "label" to JsonVal.Str(h.label),
                 "visible" to JsonVal.Bool(h.visible),
@@ -626,8 +635,18 @@ object BackupCodec {
                 "maxLength" to JsonVal.Num(h.maxLength.toString()),
                 "customRegex" to JsonVal.Str(h.customRegex),
                 "customErrorMsg" to JsonVal.Str(h.customErrorMsg),
-                "overrideExpr" to JsonVal.Str(h.overrideExpr)
-            ))
+                "overrideExpr" to JsonVal.Str(h.overrideExpr),
+                "inputType" to JsonVal.Str(h.inputType.raw),
+                "minNumber" to JsonVal.Str(h.minNumber),
+                "maxNumber" to JsonVal.Str(h.maxNumber),
+                "options" to JsonVal.Arr(ArrayList(h.options.map { JsonVal.Str(it) }))
+            )
+            if (h.conditionalRules.isNotEmpty()) {
+                map["conditionalSpec"] = serializeConditionalTokenSpec(
+                    ConditionalTokenSpec(branches = h.conditionalRules)
+                )
+            }
+            JsonVal.Obj(map)
         }))
 
     private fun parseRegisterHeaders(
@@ -651,7 +670,15 @@ object BackupCodec {
                 deleted = obj.entries["deleted"]?.asBool() ?: false,
                 staticOverride = obj.entries["staticOverride"]?.asStr().orEmpty(),
                 required = obj.entries["required"]?.asBool() ?: false,
-                customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty()
+                customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty(),
+                inputType = ManualInputType.fromRaw(obj.entries["inputType"]?.asStr()),
+                minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
+                maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
+                minLength = obj.entries["minLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                maxLength = obj.entries["maxLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                options = obj.entries["options"]?.asArr()?.items?.mapNotNull { it.asStr() }.orEmpty(),
+                customRegex = obj.entries["customRegex"]?.asStr().orEmpty(),
+                conditionalRules = parseConditionalTokenSpec(obj.entries["conditionalSpec"]?.asObj())?.branches.orEmpty()
             )
         }
         if (parsed.isEmpty()) return base
@@ -665,7 +692,7 @@ object BackupCodec {
 
     private fun serializeRegisterHeaders(headers: List<RegisterHeaderConfig>): JsonVal.Arr =
         JsonVal.Arr(ArrayList(headers.map { h ->
-            JsonVal.Obj(linkedMapOf(
+            val map = linkedMapOf<String, JsonVal>(
                 "id" to JsonVal.Str(h.id),
                 "label" to JsonVal.Str(h.label),
                 "visible" to JsonVal.Bool(h.visible),
@@ -677,8 +704,21 @@ object BackupCodec {
                 "deleted" to JsonVal.Bool(h.deleted),
                 "staticOverride" to JsonVal.Str(h.staticOverride),
                 "required" to JsonVal.Bool(h.required),
-                "customErrorMsg" to JsonVal.Str(h.customErrorMsg)
-            ))
+                "customErrorMsg" to JsonVal.Str(h.customErrorMsg),
+                "inputType" to JsonVal.Str(h.inputType.raw),
+                "minNumber" to JsonVal.Str(h.minNumber),
+                "maxNumber" to JsonVal.Str(h.maxNumber),
+                "minLength" to JsonVal.Num(h.minLength.toString()),
+                "maxLength" to JsonVal.Num(h.maxLength.toString()),
+                "options" to JsonVal.Arr(ArrayList(h.options.map { JsonVal.Str(it) })),
+                "customRegex" to JsonVal.Str(h.customRegex)
+            )
+            if (h.conditionalRules.isNotEmpty()) {
+                map["conditionalSpec"] = serializeConditionalTokenSpec(
+                    ConditionalTokenSpec(branches = h.conditionalRules)
+                )
+            }
+            JsonVal.Obj(map)
         }))
 
     private fun parseCustomRegisterColumns(arr: JsonVal.Arr?): List<CustomRegisterColumnConfig> =
@@ -1024,6 +1064,10 @@ object BackupCodec {
         map["checkOutsideDropdown"] = JsonVal.Bool(rule.checkOutsideDropdown)
         map["customErrorMsg"] = JsonVal.Str(rule.customErrorMsg)
         map["disableManualEntry"] = JsonVal.Bool(rule.disableManualEntry)
+        map["inputType"] = JsonVal.Str(rule.inputType.raw)
+        map["minNumber"] = JsonVal.Str(rule.minNumber)
+        map["maxNumber"] = JsonVal.Str(rule.maxNumber)
+        map["options"] = JsonVal.Arr(ArrayList(rule.options.map { JsonVal.Str(it) }))
         return JsonVal.Obj(map)
     }
 
@@ -1107,7 +1151,17 @@ object BackupCodec {
                 kind = kind,
                 options = options,
                 calc = calc,
-                visible = obj.entries["visible"]?.asBool() ?: true
+                visible = obj.entries["visible"]?.asBool() ?: true,
+                inputType = ManualInputType.fromRaw(obj.entries["inputType"]?.asStr()),
+                required = obj.entries["required"]?.asBool() ?: false,
+                minLength = obj.entries["minLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                maxLength = obj.entries["maxLength"]?.asInt()?.coerceAtLeast(0) ?: 0,
+                minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
+                maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
+                customRegex = obj.entries["customRegex"]?.asStr().orEmpty(),
+                customErrorMsg = obj.entries["customErrorMsg"]?.asStr().orEmpty(),
+                defaultValue = obj.entries["defaultValue"]?.asStr().orEmpty(),
+                conditionalRules = parseConditionalTokenSpec(obj.entries["conditionalSpec"]?.asObj())?.branches.orEmpty()
             )
         } ?: emptyList()
 
@@ -1119,6 +1173,20 @@ object BackupCodec {
             map["kind"] = JsonVal.Str(c.kind.raw)
             map["options"] = JsonVal.Arr(ArrayList(c.options.map { JsonVal.Str(it) }))
             map["visible"] = JsonVal.Bool(c.visible)
+            map["inputType"] = JsonVal.Str(c.inputType.raw)
+            map["required"] = JsonVal.Bool(c.required)
+            map["minLength"] = JsonVal.Num(c.minLength.toString())
+            map["maxLength"] = JsonVal.Num(c.maxLength.toString())
+            map["minNumber"] = JsonVal.Str(c.minNumber)
+            map["maxNumber"] = JsonVal.Str(c.maxNumber)
+            map["customRegex"] = JsonVal.Str(c.customRegex)
+            map["customErrorMsg"] = JsonVal.Str(c.customErrorMsg)
+            map["defaultValue"] = JsonVal.Str(c.defaultValue)
+            if (c.conditionalRules.isNotEmpty()) {
+                map["conditionalSpec"] = serializeConditionalTokenSpec(
+                    ConditionalTokenSpec(branches = c.conditionalRules)
+                )
+            }
             if (c.calc != null) {
                 map["calc"] = JsonVal.Obj(linkedMapOf(
                     "colA" to JsonVal.Str(c.calc.colA),

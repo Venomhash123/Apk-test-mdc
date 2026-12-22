@@ -325,4 +325,174 @@ class Turn2CustomizationTest {
         assertEquals("abc", newCells["3399"]?.get("extra1"))
         assertEquals("3399", newToks.first().spec?.fallbackCb)
     }
+
+    @Test
+    fun report33ColumnRules_applyLiveAndRoundTripInBackup() {
+        val headers = DefaultConfig.defaultReport33Headers().map { h ->
+            when (h.id) {
+                "compensated" -> h.copy(defaultValue = "0.00")
+                "actualSupply" -> h.copy(format = com.example.core.model.TokenFormat.MINUTES)
+                "reason" -> h.copy(
+                    inputType = ManualInputType.DROPDOWN,
+                    options = listOf("Distribution", "Transmission", "Low Supply Alert"),
+                    conditionalRules = listOf(
+                        ConditionalTokenBranch(
+                            name = "Low supply alert",
+                            join = HighlightJoin.AND,
+                            clauses = listOf(TokenConditionClause(source = "REPORT33", column = "actualSupply", op = "lt", compareValue = "20")),
+                            resultValue = "Low Supply Alert"
+                        )
+                    )
+                )
+                "substation" -> h.copy(
+                    overrideExpr = "SS-{cb}",
+                    minNumber = "10",
+                    maxNumber = "5" // intentional invalid bound for Health test
+                )
+                else -> h
+            }
+        }
+        val rowLow = com.example.core.model.Report33Row(
+            cbNo = "3301",
+            substation = "Main",
+            feederDisplay = "Town Feeder",
+            scheduledSupply = "24",
+            actualSupply = "18.00",
+            compensated = "",
+            reason = "distribution",
+            remarks = ""
+        )
+        val ctx = TokenEvalContext("22/12/2026", "R", DefaultConfig.defaultFeeders(), emptyList(), emptyList(), listOf(rowLow), customTabData = emptyMap())
+        val applied = com.example.core.engine.applyReport33ColumnRules(
+            rows = listOf(rowLow),
+            headers = headers,
+            feeders = DefaultConfig.defaultFeeders(),
+            customTokens = emptyList(),
+            tokenContext = ctx
+        ).first()
+        assertEquals("SS-3301", applied.substation)
+        assertEquals("0.00", applied.compensated)
+        assertEquals("1080", applied.actualSupply) // 18h in minutes
+        assertEquals("Low Supply Alert", applied.reason)
+
+        // Backup round-trip check
+        val cfg = DefaultConfig.create().copy(report33Headers = headers)
+        val json = BackupCodec.exportBackup(
+            BackupPayload("2026-12-22T00:00:00Z", "22/12/2026", "R", false, emptyList(), DefaultConfig.defaultFeeders(), cfg, emptyList(), false),
+            "2026-12-22T00:00:00Z"
+        )
+        val parsed = BackupCodec.importBackup(json).getOrThrow()
+        val rtReason = parsed.payload.config.report33Headers.first { it.id == "reason" }
+        assertEquals(ManualInputType.DROPDOWN, rtReason.inputType)
+        assertEquals(3, rtReason.options.size)
+        assertEquals(1, rtReason.conditionalRules.size)
+        assertEquals("Low Supply Alert", rtReason.conditionalRules.first().resultValue)
+
+        // Health Inspector flags minNumber > maxNumber
+        val issues = HealthInspector.inspectAll(cfg, emptyList(), ctx)
+        assertTrue(issues.any { it.id == "r33_num_range_substation" && it.solution.isNotBlank() })
+    }
+
+    @Test
+    fun expandedRulesAndValidation_allEnginesAndBackupRoundTrip() {
+        // 1. All new HighlightOp operators
+        val fields = mapOf("cbNo" to "CB-3301", "load" to "45", "mode" to "TR", "time" to "1030")
+        fun eval(f: String, op: com.example.core.model.HighlightOp, v: String): Boolean =
+            com.example.core.engine.ExtraAndHighlightEngine.evaluateCondition(
+                com.example.core.model.HighlightCondition(f, op, v),
+                fields
+            )
+        assertTrue(eval("load", com.example.core.model.HighlightOp.GTE, "45"))
+        assertFalse(eval("load", com.example.core.model.HighlightOp.GTE, "46"))
+        assertTrue(eval("load", com.example.core.model.HighlightOp.LTE, "45"))
+        assertTrue(eval("load", com.example.core.model.HighlightOp.BETWEEN, "40,50"))
+        assertFalse(eval("load", com.example.core.model.HighlightOp.BETWEEN, "46,60"))
+        assertTrue(eval("time", com.example.core.model.HighlightOp.BETWEEN, "0800,1200"))
+        assertTrue(eval("cbNo", com.example.core.model.HighlightOp.STARTS_WITH, "CB-"))
+        assertTrue(eval("cbNo", com.example.core.model.HighlightOp.ENDS_WITH, "01"))
+        assertTrue(eval("cbNo", com.example.core.model.HighlightOp.NOT_CONTAINS, "999"))
+        assertTrue(eval("cbNo", com.example.core.model.HighlightOp.REGEX_MATCH, "^CB-\\d{4}$"))
+        assertTrue(eval("mode", com.example.core.model.HighlightOp.IN_LIST, "TR, BD, SD"))
+        assertTrue(eval("mode", com.example.core.model.HighlightOp.NOT_IN_LIST, "OP, FR"))
+
+        // 2. ColumnRuleConfig enforcing ManualInputType bounds & email
+        val intRule = com.example.core.model.ColumnRuleConfig(
+            key = com.example.core.model.EventColumnKey.CB_NO,
+            label = "CB no.",
+            required = true,
+            allowedMode = com.example.core.model.ColumnAllowedMode.ANY,
+            inputType = ManualInputType.INTEGER,
+            minNumber = "100",
+            maxNumber = "500"
+        )
+        assertEquals(null, com.example.core.engine.checkColumnRule("250", intRule, emptyList()))
+        assertTrue(com.example.core.engine.checkColumnRule("99", intRule, emptyList()) != null)
+        assertTrue(com.example.core.engine.checkColumnRule("abc", intRule, emptyList()) != null)
+
+        val emailRule = intRule.copy(inputType = ManualInputType.EMAIL, minNumber = "", maxNumber = "")
+        assertEquals(null, com.example.core.engine.checkColumnRule("ops@grid.in", emailRule, emptyList()))
+        assertTrue(com.example.core.engine.checkColumnRule("not-email", emailRule, emptyList()) != null)
+
+        // 3. ExtraColumnConfig defaultValue & conditionalRules live evaluation
+        val extraCol = com.example.core.model.ExtraColumnConfig(
+            id = "statusNote",
+            label = "Status Note",
+            kind = com.example.core.model.ExtraColKind.TEXT,
+            inputType = ManualInputType.ALPHANUMERIC,
+            required = true,
+            minLength = 2,
+            maxLength = 30,
+            defaultValue = "OK",
+            conditionalRules = listOf(
+                ConditionalTokenBranch(
+                    name = "Alert rule",
+                    join = HighlightJoin.AND,
+                    clauses = listOf(TokenConditionClause(source = "TOKEN", column = "alertTok", op = "eq", compareValue = "HIGH")),
+                    resultValue = "CHECK NOW"
+                )
+            )
+        )
+        val tok = CustomTokenConfig(id = "tAlert", key = "alertTok", value = "HIGH", manualSpec = ManualTokenSpec())
+        val ctx = TokenEvalContext("22/12/2026", "R", DefaultConfig.defaultFeeders(), emptyList(), emptyList(), emptyList(), customTabData = emptyMap())
+        val (_, extraOut) = com.example.core.engine.ExtraAndHighlightEngine.evaluateExtraColumns(
+            baseFields = emptyMap(),
+            extraCols = listOf(extraCol),
+            rawCustomValues = emptyMap(),
+            customTokens = listOf(tok),
+            tokenContext = ctx
+        )
+        assertEquals("CHECK NOW", extraOut["statusNote"])
+
+        // 4. BackupCodec round-trip for ColumnRuleConfig, RegisterHeaderConfig, and ExtraColumnConfig
+        val baseCfg = DefaultConfig.create()
+        val cfg = baseCfg.copy(
+            columnRules = baseCfg.columnRules.copy(cbNo = intRule),
+            registerHeaders = baseCfg.registerHeaders.map { h ->
+                if (h.id == "cb") h.copy(
+                    inputType = ManualInputType.ALPHANUMERIC,
+                    minLength = 2,
+                    maxLength = 12,
+                    conditionalRules = extraCol.conditionalRules
+                ) else h
+            },
+            eventsExtraColumns = listOf(extraCol),
+            customTokens = listOf(tok)
+        )
+        val json = BackupCodec.exportBackup(
+            BackupPayload("2026-12-22T00:00:00Z", "22/12/2026", "R", false, emptyList(), DefaultConfig.defaultFeeders(), cfg, emptyList(), false),
+            "2026-12-22T00:00:00Z"
+        )
+        val rt = BackupCodec.importBackup(json).getOrThrow().payload.config
+        assertEquals(ManualInputType.INTEGER, rt.columnRules.cbNo.inputType)
+        assertEquals("100", rt.columnRules.cbNo.minNumber)
+        assertEquals("500", rt.columnRules.cbNo.maxNumber)
+        val rtRegCb = rt.registerHeaders.first { it.id == "cb" }
+        assertEquals(ManualInputType.ALPHANUMERIC, rtRegCb.inputType)
+        assertEquals(1, rtRegCb.conditionalRules.size)
+        val rtXCol = rt.eventsExtraColumns.first()
+        assertEquals(ManualInputType.ALPHANUMERIC, rtXCol.inputType)
+        assertEquals("OK", rtXCol.defaultValue)
+        assertTrue(rtXCol.required)
+        assertEquals(1, rtXCol.conditionalRules.size)
+    }
 }

@@ -543,6 +543,69 @@ private fun CustomTabColumnsSection(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    OutlinedTextField(
+                        value = col.defaultValue,
+                        onValueChange = { dv ->
+                            onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(defaultValue = dv) else it })
+                        },
+                        label = { Text("Default value (khali hone par)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    var showVal by remember(col.id) { mutableStateOf(false) }
+                    var showCond by remember(col.id) { mutableStateOf(false) }
+                    var optsCsv by remember(col.id, col.options) { mutableStateOf(col.options.joinToString(", ")) }
+                    ExpandableEditorToggle(
+                        title = "Data Type & Validation",
+                        summary = "${col.inputType.label}" + if (col.required) " · Required" else "",
+                        expanded = showVal,
+                        onToggle = { showVal = !showVal }
+                    )
+                    if (showVal) {
+                        DataTypeAndValidationSection(
+                            inputType = col.inputType,
+                            onInputTypeChange = { nt -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(inputType = nt) else it }) },
+                            optionsCsv = optsCsv,
+                            onOptionsCsvChange = { raw ->
+                                optsCsv = raw
+                                val opts = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                                onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(options = opts) else it })
+                            },
+                            minNumber = col.minNumber,
+                            onMinNumberChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(minNumber = v) else it }) },
+                            maxNumber = col.maxNumber,
+                            onMaxNumberChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(maxNumber = v) else it }) },
+                            minLength = col.minLength,
+                            onMinLengthChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(minLength = v) else it }) },
+                            maxLength = col.maxLength,
+                            onMaxLengthChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(maxLength = v) else it }) },
+                            customRegex = col.customRegex,
+                            onCustomRegexChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(customRegex = v) else it }) },
+                            required = col.required,
+                            onRequiredChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(required = v) else it }) },
+                            customErrorMsg = col.customErrorMsg,
+                            onCustomErrorMsgChange = { v -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(customErrorMsg = v) else it }) },
+                            title = "",
+                            testTagPrefix = "ctab_col_dtype_${col.id}"
+                        )
+                    }
+                    ExpandableEditorToggle(
+                        title = "Conditioning Rules (${col.conditionalRules.size})",
+                        summary = if (col.conditionalRules.isEmpty()) "Tap to add IF / ELSE IF rules" else "${col.conditionalRules.size} rule(s)",
+                        expanded = showCond,
+                        onToggle = { showCond = !showCond }
+                    )
+                    if (showCond) {
+                        ConditioningRulesSection(
+                            rules = col.conditionalRules,
+                            onUpdateRules = { nr -> onUpdateCols(tab.columns.map { if (it.id == col.id) it.copy(conditionalRules = nr) else it }) },
+                            defaultSource = "CTAB:${tab.id}",
+                            defaultColumn = col.id,
+                            customTokens = customTokens,
+                            title = "",
+                            testTagPrefix = "ctab_col_cond_${col.id}"
+                        )
+                    }
                     if (col.kind == ExtraColKind.CALCULATED) {
                         val calc = col.calc ?: ExtraColCalcSpec()
                         val otherFields = fieldPairs.filter { it.first != col.id }
@@ -696,7 +759,7 @@ private fun CustomTabHighlightsSection(
                                     val next = rule.conditions.toMutableList().apply { set(cIdx, cond.copy(value = v)) }
                                     onUpdateRules(tab.highlightRules.map { if (it.id == rule.id) it.copy(conditions = next) else it })
                                 },
-                                label = { Text("Value") },
+                                label = { Text(highlightOpValueHint(cond.op)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )

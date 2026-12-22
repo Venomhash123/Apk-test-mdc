@@ -247,6 +247,24 @@ fun checkColumnRule(
         }
     }
 
+    if (rule.inputType != com.example.core.model.ManualInputType.ANY_TEXT) {
+        val mSpec = com.example.core.model.ManualTokenSpec(
+            inputType = rule.inputType,
+            required = rule.required,
+            minLength = rule.minLength,
+            maxLength = rule.maxLength,
+            minNumber = rule.minNumber,
+            maxNumber = rule.maxNumber,
+            options = rule.options.ifEmpty { dropdownCodes },
+            customRegex = rule.customRegex,
+            customErrorMsg = rule.customErrorMsg
+        )
+        val mRes = ManualTokenValidator.validate(trimmed, mSpec)
+        if (!mRes.isValid) {
+            return rule.customErrorMsg.ifEmpty { "CHECK: ${rule.label} — ${mRes.error}" }
+        }
+    }
+
     return null
 }
 

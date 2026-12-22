@@ -452,6 +452,7 @@ fun HighlightRulesEditor(
                                         }
                                     }
                                     if (cond.op != HighlightOp.EMPTY && cond.op != HighlightOp.NOT_EMPTY) {
+                                        val hint = highlightOpValueHint(cond.op)
                                         OutlinedTextField(
                                             value = cond.value,
                                             onValueChange = { newVal ->
@@ -460,7 +461,7 @@ fun HighlightRulesEditor(
                                                 }
                                                 updateThis(rule.copy(conditions = next))
                                             },
-                                            label = { Text("Value") },
+                                            label = { Text(hint) },
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )

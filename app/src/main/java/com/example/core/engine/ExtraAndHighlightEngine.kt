@@ -88,7 +88,7 @@ object ExtraAndHighlightEngine {
         }
         // Evaluate in definition order so calculated cols can chain cleanly
         for (col in extraCols) {
-            val value = if (col.kind == ExtraColKind.CALCULATED) {
+            val baseValue = if (col.kind == ExtraColKind.CALCULATED) {
                 evaluateCalculatedColumn(
                     col = col,
                     fields = fields,
@@ -98,7 +98,28 @@ object ExtraAndHighlightEngine {
                     rowCbNo = rowCbNo
                 )
             } else {
-                rawCustomValues[col.id].orEmpty()
+                rawCustomValues[col.id].orEmpty().ifBlank { col.defaultValue }
+            }
+            val value = if (col.conditionalRules.isNotEmpty() && tokenContext != null) {
+                val synthetic = CustomTokenConfig(
+                    id = "__xcol_${col.id}",
+                    key = "__xcol_${col.id}",
+                    conditionalSpec = com.example.core.model.ConditionalTokenSpec(
+                        branches = col.conditionalRules,
+                        elseValue = baseValue
+                    )
+                )
+                val out = TokenEngine.evaluateToken(
+                    token = synthetic,
+                    context = tokenContext,
+                    allTokensByKey = customTokens.associateBy { it.key.lowercase() },
+                    rowFeederId = rowFeederId,
+                    rowCbNo = rowCbNo,
+                    visiting = mutableSetOf()
+                ).resolvedValue
+                out.replace("{value}", baseValue)
+            } else {
+                baseValue
             }
             fields[col.id] = value
             fields["extra:${col.id}"] = value
@@ -292,8 +313,23 @@ object ExtraAndHighlightEngine {
             HighlightOp.EQ -> actualRaw.equals(expectedRaw, ignoreCase = true)
             HighlightOp.NEQ -> !actualRaw.equals(expectedRaw, ignoreCase = true)
             HighlightOp.CONTAINS -> actualRaw.contains(expectedRaw, ignoreCase = true)
+            HighlightOp.NOT_CONTAINS -> !actualRaw.contains(expectedRaw, ignoreCase = true)
+            HighlightOp.STARTS_WITH -> actualRaw.startsWith(expectedRaw, ignoreCase = true)
+            HighlightOp.ENDS_WITH -> actualRaw.endsWith(expectedRaw, ignoreCase = true)
+            HighlightOp.REGEX_MATCH -> runCatching { Regex(expectedRaw).containsMatchIn(actualRaw) }.getOrDefault(false)
+            HighlightOp.IN_LIST -> expectedRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.any { actualRaw.equals(it, ignoreCase = true) }
+            HighlightOp.NOT_IN_LIST -> expectedRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.none { actualRaw.equals(it, ignoreCase = true) }
+            HighlightOp.BETWEEN -> {
+                val parts = expectedRaw.split(",", "..").map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.size == 2) {
+                    (compareForOrder(actualRaw, parts[0])?.let { it >= 0 } ?: false) &&
+                        (compareForOrder(actualRaw, parts[1])?.let { it <= 0 } ?: false)
+                } else false
+            }
             HighlightOp.GT -> compareForOrder(actualRaw, expectedRaw)?.let { it > 0 } ?: false
+            HighlightOp.GTE -> compareForOrder(actualRaw, expectedRaw)?.let { it >= 0 } ?: false
             HighlightOp.LT -> compareForOrder(actualRaw, expectedRaw)?.let { it < 0 } ?: false
+            HighlightOp.LTE -> compareForOrder(actualRaw, expectedRaw)?.let { it <= 0 } ?: false
         }
     }
 

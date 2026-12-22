@@ -571,7 +571,7 @@ object HealthInspector {
                 }
             }
             if (h.overrideExpr.contains('{')) {
-                val builtInsR33 = validPlaceholdersForSource("report33")
+                val builtInsR33 = validPlaceholdersForSource("report33") + setOf("value", "cb", "feeder", "cbno")
                 for (k in TokenEngine.extractTokenKeys(h.overrideExpr)) {
                     val kl = k.lowercase()
                     if (kl !in builtInsR33 && kl !in tokenByKey) {
@@ -584,6 +584,68 @@ object HealthInspector {
                                 reason = "Override template me likha token/field maujood nahi hai.",
                                 fixTarget = CustomizeFixTarget.REPORT33_COLS,
                                 solution = "33kV Cols tab me valid token/field chunein ya Tokens tab me {$k} banayein."
+                            )
+                        )
+                    }
+                }
+            }
+            val minN = h.minNumber.trim().toDoubleOrNull()
+            val maxN = h.maxNumber.trim().toDoubleOrNull()
+            if (minN != null && maxN != null && minN > maxN) {
+                issues.add(
+                    HealthIssue(
+                        id = "r33_num_range_${h.id}",
+                        severity = HealthSeverity.ERROR,
+                        category = "33kV Cols",
+                        title = "33 kV (${h.label.ifBlank { h.id }}) me Min > Max number",
+                        reason = "Min number (${h.minNumber}) Max number (${h.maxNumber}) se bada hai.",
+                        fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                        solution = "33kV Cols tab me is column ke Min number ko Max ke barabar ya chhota karein."
+                    )
+                )
+            }
+            if (h.inputType == com.example.core.model.ManualInputType.DROPDOWN && h.options.isEmpty()) {
+                issues.add(
+                    HealthIssue(
+                        id = "r33_dd_empty_${h.id}",
+                        severity = HealthSeverity.WARNING,
+                        category = "33kV Cols",
+                        title = "33 kV (${h.label.ifBlank { h.id }}) Dropdown list khali hai",
+                        reason = "Data Type 'Dropdown' chuna hai par options add nahi kiye.",
+                        fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                        solution = "33kV Cols tab me comma-separated options dalein ya Data Type badlein."
+                    )
+                )
+            }
+            for ((bi, br) in h.conditionalRules.withIndex()) {
+                for (cl in br.clauses) {
+                    if (cl.source.equals("TOKEN", true) && cl.column.isNotBlank() && cl.column.lowercase() !in tokenByKey) {
+                        issues.add(
+                            HealthIssue(
+                                id = "r33_cond_tok_${h.id}_${bi}_${cl.column}",
+                                severity = HealthSeverity.ERROR,
+                                category = "33kV Cols",
+                                title = "33 kV (${h.label.ifBlank { h.id }}) rule #${bi + 1} me token {${cl.column}} nahi mila",
+                                reason = "Condition me diya gaya Source A token maujood nahi hai.",
+                                fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                                solution = "33kV Cols tab me sahi token chunein ya Tokens tab me {${cl.column}} banayein."
+                            )
+                        )
+                    }
+                    if (ConditionalTokenEvaluator.opNeedsSourceB(cl.op) &&
+                        cl.compareSource.equals("TOKEN", true) &&
+                        cl.compareColumn.isNotBlank() &&
+                        cl.compareColumn.lowercase() !in tokenByKey
+                    ) {
+                        issues.add(
+                            HealthIssue(
+                                id = "r33_cond_tokb_${h.id}_${bi}_${cl.compareColumn}",
+                                severity = HealthSeverity.ERROR,
+                                category = "33kV Cols",
+                                title = "33 kV (${h.label.ifBlank { h.id }}) rule #${bi + 1} me Source B token {${cl.compareColumn}} nahi mila",
+                                reason = "Condition me diya gaya Source B token maujood nahi hai.",
+                                fixTarget = CustomizeFixTarget.REPORT33_COLS,
+                                solution = "33kV Cols tab me sahi Source B token chunein ya Tokens tab me {${cl.compareColumn}} banayein."
                             )
                         )
                     }
@@ -1185,15 +1247,29 @@ object HealthInspector {
                 errors.add("Shart #$n ka column \"${cond.field}\" delete ho chuka hai ya galat hai.")
             }
             when (cond.op) {
-                HighlightOp.GT, HighlightOp.LT -> {
+                HighlightOp.GT, HighlightOp.GTE, HighlightOp.LT, HighlightOp.LTE -> {
                     val v = cond.value.trim()
                     if (v.isEmpty()) errors.add("Shart #$n me ${cond.op.label} ke liye number ya HHMM likhein.")
                     else if (v.toDoubleOrNull() == null && !(v.length == 4 && v.all { it.isDigit() })) {
                         errors.add("Shart #$n ki value \"$v\" number ya 4-digit HHMM nahi hai.")
                     }
                 }
-                HighlightOp.CONTAINS -> {
-                    if (cond.value.isBlank()) errors.add("Shart #$n me 'contains' ke liye text likhein.")
+                HighlightOp.BETWEEN -> {
+                    val parts = cond.value.split(",", "..").map { it.trim() }.filter { it.isNotEmpty() }
+                    if (parts.size != 2) errors.add("Shart #$n me 'between' ke liye min,max likhein (e.g. 10,50).")
+                }
+                HighlightOp.REGEX_MATCH -> {
+                    if (cond.value.isBlank()) errors.add("Shart #$n me regex pattern likhein.")
+                    else {
+                        val rErr = validateCustomRegex(cond.value).errors.firstOrNull()
+                        if (rErr != null) errors.add("Shart #$n regex galat hai: $rErr")
+                    }
+                }
+                HighlightOp.IN_LIST, HighlightOp.NOT_IN_LIST -> {
+                    if (cond.value.isBlank()) errors.add("Shart #$n me comma-separated list likhein (e.g. TR, BD, SD).")
+                }
+                HighlightOp.CONTAINS, HighlightOp.NOT_CONTAINS, HighlightOp.STARTS_WITH, HighlightOp.ENDS_WITH -> {
+                    if (cond.value.isBlank()) errors.add("Shart #$n me '${cond.op.label}' ke liye text likhein.")
                 }
                 else -> {}
             }

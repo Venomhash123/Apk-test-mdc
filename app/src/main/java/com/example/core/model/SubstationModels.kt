@@ -59,7 +59,11 @@ data class ColumnRuleConfig(
     val customRegex: String = "",
     val checkOutsideDropdown: Boolean = false,
     val customErrorMsg: String = "",
-    val disableManualEntry: Boolean = false
+    val disableManualEntry: Boolean = false,
+    val inputType: ManualInputType = ManualInputType.ANY_TEXT,
+    val minNumber: String = "",
+    val maxNumber: String = "",
+    val options: List<String> = emptyList()
 )
 
 data class ColumnRulesConfig(
@@ -145,7 +149,12 @@ data class Report33HeaderConfig(
     val maxLength: Int = 0,
     val customRegex: String = "",
     val customErrorMsg: String = "",
-    val overrideExpr: String = ""
+    val overrideExpr: String = "",
+    val inputType: ManualInputType = ManualInputType.ANY_TEXT,
+    val minNumber: String = "",
+    val maxNumber: String = "",
+    val options: List<String> = emptyList(),
+    val conditionalRules: List<ConditionalTokenBranch> = emptyList()
 )
 
 data class RegisterHeaderConfig(
@@ -160,7 +169,15 @@ data class RegisterHeaderConfig(
     val deleted: Boolean = false,
     val staticOverride: String = "",
     val required: Boolean = false,
-    val customErrorMsg: String = ""
+    val customErrorMsg: String = "",
+    val inputType: ManualInputType = ManualInputType.ANY_TEXT,
+    val minNumber: String = "",
+    val maxNumber: String = "",
+    val minLength: Int = 0,
+    val maxLength: Int = 0,
+    val options: List<String> = emptyList(),
+    val customRegex: String = "",
+    val conditionalRules: List<ConditionalTokenBranch> = emptyList()
 )
 
 enum class CustomRegScope(val raw: String) {
@@ -288,7 +305,17 @@ data class ExtraColumnConfig(
     val kind: ExtraColKind = ExtraColKind.TEXT,
     val options: List<String> = emptyList(),
     val calc: ExtraColCalcSpec? = null,
-    val visible: Boolean = true
+    val visible: Boolean = true,
+    val inputType: ManualInputType = ManualInputType.ANY_TEXT,
+    val required: Boolean = false,
+    val minLength: Int = 0,
+    val maxLength: Int = 0,
+    val minNumber: String = "",
+    val maxNumber: String = "",
+    val customRegex: String = "",
+    val customErrorMsg: String = "",
+    val defaultValue: String = "",
+    val conditionalRules: List<ConditionalTokenBranch> = emptyList()
 )
 
 enum class HighlightColor(val raw: String, val label: String) {
@@ -317,8 +344,17 @@ enum class HighlightOp(val raw: String, val label: String) {
     EQ("=", "="),
     NEQ("!=", "not ="),
     GT(">", ">"),
+    GTE(">=", "≥"),
     LT("<", "<"),
+    LTE("<=", "≤"),
+    BETWEEN("between", "between (min,max)"),
     CONTAINS("contains", "contains"),
+    NOT_CONTAINS("not_contains", "not contains"),
+    STARTS_WITH("starts_with", "starts with"),
+    ENDS_WITH("ends_with", "ends with"),
+    REGEX_MATCH("regex_match", "regex"),
+    IN_LIST("in_list", "in list (a,b,c)"),
+    NOT_IN_LIST("not_in_list", "not in list"),
     EMPTY("empty", "empty"),
     NOT_EMPTY("not_empty", "not empty");
 
@@ -327,8 +363,17 @@ enum class HighlightOp(val raw: String, val label: String) {
             "=", "==", "eq" -> EQ
             "!=", "<>", "neq", "not =", "not=" -> NEQ
             ">", "gt" -> GT
+            ">=", "gte", "≥" -> GTE
             "<", "lt" -> LT
+            "<=", "lte", "≤" -> LTE
+            "between", "range" -> BETWEEN
             "contains", "includes" -> CONTAINS
+            "not_contains", "notcontains", "not contains" -> NOT_CONTAINS
+            "starts_with", "startswith", "starts with" -> STARTS_WITH
+            "ends_with", "endswith", "ends with" -> ENDS_WITH
+            "regex_match", "regex", "matches" -> REGEX_MATCH
+            "in_list", "inlist", "in list", "in" -> IN_LIST
+            "not_in_list", "notinlist", "not in list", "not_in" -> NOT_IN_LIST
             "empty", "blank" -> EMPTY
             "not_empty", "notempty", "not empty" -> NOT_EMPTY
             else -> EQ

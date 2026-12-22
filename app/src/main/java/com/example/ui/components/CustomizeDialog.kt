@@ -269,6 +269,9 @@ fun CustomizeDialog(
                     )
                     CustomizeTab.REPORT33_COLS -> Report33ColumnsEditor(
                         headers = config.report33Headers,
+                        extraColumns = config.report33ExtraColumns,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext,
                         onUpdateHeaders = onUpdateReport33Headers,
                         onJumpToExtraCols = { activeTab = CustomizeTab.EXTRA_COLS }
                     )

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,8 +12,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -22,6 +27,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,62 +49,90 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.config.DefaultConfig
-import com.example.core.engine.HealthInspector
+import com.example.core.engine.TokenEvalContext
+import com.example.core.engine.TokenSources
 import com.example.core.model.ColumnAllowedMode
+import com.example.core.model.CustomTokenConfig
+import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TokenFormat
+import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 
 @Composable
 fun Report33ColumnsEditor(
     headers: List<Report33HeaderConfig>,
+    extraColumns: List<ExtraColumnConfig> = emptyList(),
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null,
     onUpdateHeaders: (List<Report33HeaderConfig>) -> Unit,
     onJumpToExtraCols: () -> Unit = {}
 ) {
     val extra = LocalToolkitColors.current
-    val effective = remember(headers) { headers.ifEmpty { DefaultConfig.defaultReport33Headers() } }
+    val effective = remember(headers) {
+        val baseDefaults = DefaultConfig.defaultReport33Headers()
+        if (headers.isEmpty()) {
+            baseDefaults
+        } else {
+            val presentIds = headers.map { it.id }.toSet()
+            headers + baseDefaults.filter { it.id !in presentIds }
+        }
+    }
     var editing by remember { mutableStateOf<Report33HeaderConfig?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = extra.validBadgeBg.copy(alpha = 0.65f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "Auto-sync: Yahan 33 kV column ka naam, visibility, order, width, rules ya delete badalne se Headers tab, 33 kV Report screen aur PDF sab automatically update ho jayenge.",
-                fontSize = 10.5.sp,
-                color = extra.validBadgeText,
-                modifier = Modifier.padding(8.dp)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "33 kV Report Columns (${effective.count { !it.deleted }})",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            OutlinedButton(
-                onClick = { onUpdateHeaders(DefaultConfig.defaultReport33Headers()) },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .testTag("r33_cols_restore_defaults")
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 460.dp)
+            .testTag("r33_cols_list"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 10.dp)
+    ) {
+        item(key = "banner") {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = extra.validBadgeBg.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.Restore, contentDescription = "Restore 33kV defaults", modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Restore Defaults", fontSize = 10.5.sp)
+                Text(
+                    text = "Auto-sync: Yahan 33 kV column ka naam, visibility, order, width, data type, value override, conditioning rules ya delete badalne se Headers tab, 33 kV Report screen, Text/Excel aur PDF sab automatically update ho jayenge.",
+                    fontSize = 10.5.sp,
+                    color = extra.validBadgeText,
+                    modifier = Modifier.padding(8.dp)
+                )
             }
         }
 
-        effective.forEachIndexed { idx, col ->
+        item(key = "header_row") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "33 kV Report Columns (${effective.count { !it.deleted }}/${effective.size} built-in" +
+                        if (extraColumns.isNotEmpty()) " + ${extraColumns.size} extra)" else ")",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                OutlinedButton(
+                    onClick = { onUpdateHeaders(DefaultConfig.defaultReport33Headers()) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("r33_cols_restore_defaults")
+                ) {
+                    Icon(Icons.Rounded.Restore, contentDescription = "Restore 33kV defaults", modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Restore Defaults", fontSize = 10.5.sp)
+                }
+            }
+        }
+
+        itemsIndexed(effective, key = { _, c -> "r33_${c.id}" }) { idx, col ->
             Surface(
                 shape = RoundedCornerShape(9.dp),
                 color = if (col.deleted) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
@@ -118,7 +152,7 @@ fun Report33ColumnsEditor(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = col.label.ifBlank { col.id } + if (col.deleted) " (Deleted)" else "",
+                                text = "${idx + 1}. " + col.label.ifBlank { col.id } + if (col.deleted) " (Deleted)" else "",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (col.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
@@ -126,13 +160,16 @@ fun Report33ColumnsEditor(
                             Text(
                                 text = buildString {
                                     append("ID: ${col.id}")
+                                    append(" · ${col.inputType.label}")
                                     if (col.widthDp > 0) append(" · W:${col.widthDp}dp")
-                                    append(" · ${col.format.raw.uppercase()}")
+                                    if (col.format != TokenFormat.RAW) append(" · ${col.format.raw.uppercase()}")
                                     if (col.required) append(" · Req")
                                     if (col.overrideExpr.isNotBlank()) append(" · Override")
+                                    if (col.defaultValue.isNotBlank()) append(" · Default")
+                                    if (col.conditionalRules.isNotEmpty()) append(" · ${col.conditionalRules.size} Rule(s)")
                                     if (col.customRegex.isNotBlank()) append(" · Regex")
                                 },
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -162,7 +199,8 @@ fun Report33ColumnsEditor(
                                         val item = m.removeAt(idx)
                                         m.add(idx - 1, item)
                                         onUpdateHeaders(m)
-                                    }
+                                    },
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
                                 }
@@ -173,17 +211,22 @@ fun Report33ColumnsEditor(
                                         val item = m.removeAt(idx)
                                         m.add(idx + 1, item)
                                         onUpdateHeaders(m)
-                                    }
+                                    },
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { editing = col }) {
+                                IconButton(
+                                    onClick = { editing = col },
+                                    modifier = Modifier.size(34.dp).testTag("r33_col_edit_${col.id}")
+                                ) {
                                     Icon(Icons.Rounded.Edit, contentDescription = "Edit column", modifier = Modifier.size(16.dp))
                                 }
                                 IconButton(
                                     onClick = {
                                         onUpdateHeaders(effective.map { if (it.id == col.id) it.copy(deleted = true, visible = false) else it })
-                                    }
+                                    },
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.Delete,
@@ -199,20 +242,62 @@ fun Report33ColumnsEditor(
             }
         }
 
-        OutlinedButton(
-            onClick = onJumpToExtraCols,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .testTag("r33_cols_open_extra")
-        ) {
-            Text("Naya 33 kV Extra / Calculated Column jodein (Extra Cols)", fontSize = 11.5.sp)
+        if (extraColumns.isNotEmpty()) {
+            item(key = "extra_header") {
+                Text(
+                    text = "33 kV Extra / Calculated Columns (${extraColumns.size})",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            itemsIndexed(extraColumns, key = { _, e -> "r33_extra_${e.id}" }) { _, ec ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, extra.gridBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(ec.label.ifBlank { ec.id }, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Kind: ${ec.kind.name} · ${if (ec.visible) "Visible" else "Hidden"}",
+                                fontSize = 9.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = onJumpToExtraCols) {
+                            Text("Edit in Extra Cols", fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "add_extra_btn") {
+            OutlinedButton(
+                onClick = onJumpToExtraCols,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("r33_cols_open_extra")
+            ) {
+                Text("Naya 33 kV Extra / Calculated Column jodein (Extra Cols)", fontSize = 11.5.sp)
+            }
         }
     }
 
     editing?.let { col ->
         Report33ColumnEditDialog(
             initial = col,
+            customTokens = customTokens,
+            tokenContext = tokenContext,
             onDismiss = { editing = null },
             onSave = { updated ->
                 onUpdateHeaders(effective.map { if (it.id == updated.id) updated else it })
@@ -225,13 +310,20 @@ fun Report33ColumnsEditor(
 @Composable
 private fun Report33ColumnEditDialog(
     initial: Report33HeaderConfig,
+    customTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext?,
     onDismiss: () -> Unit,
     onSave: (Report33HeaderConfig) -> Unit
 ) {
+    val extra = LocalToolkitColors.current
     var label by remember { mutableStateOf(initial.label) }
     var widthStr by remember { mutableStateOf(if (initial.widthDp > 0) initial.widthDp.toString() else "") }
     var align by remember { mutableStateOf(initial.align) }
     var format by remember { mutableStateOf(initial.format) }
+    var inputType by remember { mutableStateOf(initial.inputType) }
+    var minNum by remember { mutableStateOf(initial.minNumber) }
+    var maxNum by remember { mutableStateOf(initial.maxNumber) }
+    var optionsCsv by remember { mutableStateOf(initial.options.joinToString(", ")) }
     var required by remember { mutableStateOf(initial.required) }
     var allowedMode by remember { mutableStateOf(initial.allowedMode) }
     var minLen by remember { mutableStateOf(if (initial.minLength > 0) initial.minLength.toString() else "") }
@@ -240,14 +332,28 @@ private fun Report33ColumnEditDialog(
     var errorMsg by remember { mutableStateOf(initial.customErrorMsg) }
     var defaultVal by remember { mutableStateOf(initial.defaultValue) }
     var overrideExpr by remember { mutableStateOf(initial.overrideExpr) }
+    var conditionalRules by remember { mutableStateOf(initial.conditionalRules) }
 
-    val regexFeedback = remember(regex) { HealthInspector.validateCustomRegex(regex) }
+    val tokenKeys = remember(customTokens) { customTokens.map { it.key } }
+    val rowPlaceholders = remember {
+        listOf("{value}", "{cb}", "{feeder}", "{substation}", "{scheduledSupply}", "{actualSupply}", "{compensated}", "{reason}", "{remarks}")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit 33 kV Col: ${initial.id}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.96f)
+            .padding(vertical = 12.dp),
+        title = { Text("Edit 33 kV Col: ${initial.label.ifBlank { initial.id }} (${initial.id})", fontSize = 14.5.sp, fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 470.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
@@ -267,23 +373,31 @@ private fun Report33ColumnEditDialog(
                     OutlinedTextField(
                         value = defaultVal,
                         onValueChange = { defaultVal = it },
-                        label = { Text("Default value") },
+                        label = { Text("Default value (khali par)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                 }
+
                 Text("Alignment", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf("start" to "Left", "center" to "Center", "end" to "Right").forEach { (k, l) ->
                         FilterChip(
                             selected = align == k,
                             onClick = { align = k },
-                            label = { Text(l, fontSize = 11.sp) }
+                            label = { Text(l, fontSize = 10.5.sp) }
                         )
                     }
                 }
-                Text("Format", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+                Text("Display Format", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     TokenFormat.entries.forEach { f ->
                         FilterChip(
                             selected = format == f,
@@ -292,25 +406,37 @@ private fun Report33ColumnEditDialog(
                         )
                     }
                 }
+
+                HorizontalDivider(color = extra.gridBorder)
+                Text("Value Override / Template", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 OutlinedTextField(
                     value = overrideExpr,
                     onValueChange = { overrideExpr = it },
-                    label = { Text("Override template / token (optional)") },
-                    placeholder = { Text("e.g. {custom_token} ya text") },
+                    label = { Text("Override template / {token} (optional)") },
+                    placeholder = { Text("e.g. {value} hrs ya {custom_token}") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Required rule", fontSize = 12.sp)
-                    Switch(checked = required, onCheckedChange = { required = it })
+                    (rowPlaceholders + tokenKeys.map { "{$it}" }).forEach { ph ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { overrideExpr = if (overrideExpr.isBlank()) ph else "$overrideExpr $ph" },
+                            label = { Text(ph, fontSize = 9.sp, fontFamily = JetBrainsMonoFont) }
+                        )
+                    }
                 }
+
+                HorizontalDivider(color = extra.gridBorder)
                 Text("Allowed mode", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(ColumnAllowedMode.ANY, ColumnAllowedMode.DIGITS_ONLY, ColumnAllowedMode.HHMM, ColumnAllowedMode.REGEX).forEach { m ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ColumnAllowedMode.entries.forEach { m ->
                         FilterChip(
                             selected = allowedMode == m,
                             onClick = { allowedMode = m },
@@ -318,53 +444,56 @@ private fun Report33ColumnEditDialog(
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = minLen,
-                        onValueChange = { minLen = it.filter(Char::isDigit) },
-                        label = { Text("Min len") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = maxLen,
-                        onValueChange = { maxLen = it.filter(Char::isDigit) },
-                        label = { Text("Max len") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = regex,
-                    onValueChange = { regex = it },
-                    label = { Text("Custom Regex (optional)") },
-                    isError = !regexFeedback.isSuccess,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                DataTypeAndValidationSection(
+                    inputType = inputType,
+                    onInputTypeChange = { inputType = it },
+                    optionsCsv = optionsCsv,
+                    onOptionsCsvChange = { optionsCsv = it },
+                    minNumber = minNum,
+                    onMinNumberChange = { minNum = it },
+                    maxNumber = maxNum,
+                    onMaxNumberChange = { maxNum = it },
+                    minLength = minLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                    onMinLengthChange = { minLen = if (it > 0) it.toString() else "" },
+                    maxLength = maxLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                    onMaxLengthChange = { maxLen = if (it > 0) it.toString() else "" },
+                    customRegex = regex,
+                    onCustomRegexChange = { regex = it },
+                    required = required,
+                    onRequiredChange = { required = it },
+                    customErrorMsg = errorMsg,
+                    onCustomErrorMsgChange = { errorMsg = it },
+                    testTagPrefix = "r33_col_dtype"
                 )
-                if (!regexFeedback.isSuccess) {
-                    Text(regexFeedback.errors.firstOrNull().orEmpty(), fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
-                }
-                OutlinedTextField(
-                    value = errorMsg,
-                    onValueChange = { errorMsg = it },
-                    label = { Text("Custom Error Message") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+
+                HorizontalDivider(color = extra.gridBorder)
+                ConditioningRulesSection(
+                    rules = conditionalRules,
+                    onUpdateRules = { conditionalRules = it },
+                    defaultSource = TokenSources.REPORT33,
+                    defaultColumn = initial.id,
+                    customTokens = customTokens,
+                    tokenContext = tokenContext,
+                    title = "Conditioning Rules (live 33 kV cell output)",
+                    description = "Condition match hone par is column ki value automatically badal jayegi (first matching rule jeetta hai). Koi match na ho to default/calculated value rahegi.",
+                    testTagPrefix = "r33_col_cond"
                 )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
+                    val opts = optionsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                     onSave(
                         initial.copy(
                             label = label.trim(),
                             widthDp = widthStr.toIntOrNull()?.coerceAtLeast(0) ?: 0,
                             align = align,
                             format = format,
+                            inputType = inputType,
+                            minNumber = minNum.trim(),
+                            maxNumber = maxNum.trim(),
+                            options = opts,
                             required = required,
                             allowedMode = allowedMode,
                             minLength = minLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
@@ -372,10 +501,12 @@ private fun Report33ColumnEditDialog(
                             customRegex = regex.trim(),
                             customErrorMsg = errorMsg.trim(),
                             defaultValue = defaultVal,
-                            overrideExpr = overrideExpr.trim()
+                            overrideExpr = overrideExpr.trim(),
+                            conditionalRules = conditionalRules
                         )
                     )
-                }
+                },
+                modifier = Modifier.testTag("r33_col_save_btn")
             ) {
                 Text("Save")
             }

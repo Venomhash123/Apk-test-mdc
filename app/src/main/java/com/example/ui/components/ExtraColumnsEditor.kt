@@ -57,6 +57,7 @@ import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.ExtraTarget
 import com.example.core.model.FeederRow
 import com.example.core.model.HighlightRuleConfig
+import com.example.core.engine.TokenSources
 import com.example.core.model.Report33Row
 import com.example.core.model.ValidatedEvent
 import com.example.ui.theme.LocalToolkitColors
@@ -227,7 +228,10 @@ fun ExtraColumnsEditor(
                             Text(
                                 text = buildString {
                                     append(col.kind.label)
+                                    append(" · ${col.inputType.label}")
                                     if (!col.visible) append(" · Hidden")
+                                    if (col.required) append(" · Req")
+                                    if (col.conditionalRules.isNotEmpty()) append(" · ${col.conditionalRules.size} Rule(s)")
                                     if (col.kind == ExtraColKind.CALCULATED && col.calc != null) {
                                         append(" · ${col.calc.colA.ifBlank { "?" }} ${col.calc.op.raw}")
                                     }
@@ -460,6 +464,89 @@ fun ExtraColumnsEditor(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
+                        }
+
+                        OutlinedTextField(
+                            value = col.defaultValue,
+                            onValueChange = { updateThis(col.copy(defaultValue = it)) },
+                            label = { Text("Default value (khali hone par)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cust_xcol_default_${col.id}")
+                        )
+
+                        var showValidation by remember(col.id) { mutableStateOf(false) }
+                        var showConditions by remember(col.id) { mutableStateOf(false) }
+                        var optionsCsv by remember(col.id, col.options) {
+                            mutableStateOf(col.options.joinToString(", "))
+                        }
+                        val defaultSource = when (target) {
+                            ExtraTarget.EVENTS -> TokenSources.EVENTS
+                            ExtraTarget.FEEDERS -> TokenSources.FEEDERS
+                            ExtraTarget.REPORT33 -> TokenSources.REPORT33
+                        }
+
+                        ExpandableEditorToggle(
+                            title = "Data Type & Validation Rules",
+                            summary = buildString {
+                                append(col.inputType.label)
+                                if (col.required) append(" · Required")
+                                if (col.minLength > 0 || col.maxLength > 0) append(" · Len:${col.minLength}-${col.maxLength}")
+                                if (col.customRegex.isNotBlank()) append(" · Regex")
+                            },
+                            expanded = showValidation,
+                            onToggle = { showValidation = !showValidation },
+                            modifier = Modifier.testTag("cust_xcol_toggle_val_${col.id}")
+                        )
+                        if (showValidation) {
+                            DataTypeAndValidationSection(
+                                inputType = col.inputType,
+                                onInputTypeChange = { updateThis(col.copy(inputType = it)) },
+                                optionsCsv = optionsCsv,
+                                onOptionsCsvChange = { raw ->
+                                    optionsCsv = raw
+                                    val parsed = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                    updateThis(col.copy(options = parsed))
+                                },
+                                minNumber = col.minNumber,
+                                onMinNumberChange = { updateThis(col.copy(minNumber = it)) },
+                                maxNumber = col.maxNumber,
+                                onMaxNumberChange = { updateThis(col.copy(maxNumber = it)) },
+                                minLength = col.minLength,
+                                onMinLengthChange = { updateThis(col.copy(minLength = it)) },
+                                maxLength = col.maxLength,
+                                onMaxLengthChange = { updateThis(col.copy(maxLength = it)) },
+                                customRegex = col.customRegex,
+                                onCustomRegexChange = { updateThis(col.copy(customRegex = it)) },
+                                required = col.required,
+                                onRequiredChange = { updateThis(col.copy(required = it)) },
+                                customErrorMsg = col.customErrorMsg,
+                                onCustomErrorMsgChange = { updateThis(col.copy(customErrorMsg = it)) },
+                                title = "",
+                                testTagPrefix = "cust_xcol_dtype_${col.id}"
+                            )
+                        }
+
+                        ExpandableEditorToggle(
+                            title = "Conditioning Rules (${col.conditionalRules.size})",
+                            summary = if (col.conditionalRules.isEmpty()) "Tap to add IF / ELSE IF dynamic value rules" else "${col.conditionalRules.size} rule(s) active",
+                            expanded = showConditions,
+                            onToggle = { showConditions = !showConditions },
+                            modifier = Modifier.testTag("cust_xcol_toggle_cond_${col.id}")
+                        )
+                        if (showConditions) {
+                            ConditioningRulesSection(
+                                rules = col.conditionalRules,
+                                onUpdateRules = { updateThis(col.copy(conditionalRules = it)) },
+                                defaultSource = defaultSource,
+                                defaultColumn = col.id,
+                                customTokens = customTokens,
+                                tokenContext = tokenContext,
+                                title = "",
+                                description = "Match hone par extra column ki value automatically badal jayegi (pehla matching rule jeetta hai).",
+                                testTagPrefix = "cust_xcol_cond_${col.id}"
+                            )
                         }
                     }
                 }
