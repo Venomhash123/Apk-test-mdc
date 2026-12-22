@@ -1,0 +1,6 @@
+{
+  "name": "Toolkit",
+  "description": "Offline 132/33 kV electrical substation logbook for event entry, live validation, and feeder management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

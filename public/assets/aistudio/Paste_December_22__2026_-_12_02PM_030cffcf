@@ -1,0 +1,435 @@
+# Substation "Toolkit" — native Android app (copy of an existing web app)
+
+> HOW TO USE (for me, the owner — do not paste this block): paste PART A + PART B + PART C first and ask for Phase 1 only. Test it, then send "Ab Phase 2 banao", and so on.
+
+## PART A — Instructions to the builder
+
+Build a NATIVE Android app in Kotlin + Jetpack Compose (Material 3). No WebView, no web code. minSdk 24 (must run well on Android 7.0, 3 GB RAM phone), single activity, fully offline, no server, no login, no AI features.
+
+This is a port of a working web app used for a 132/33 kV electrical substation logbook. The calculations and validation rules below must be copied EXACTLY, including message strings (Hindi/Hinglish text must stay character for character). UI may look different; behaviour must not. Do not invent, "improve" or simplify any rule. If something is unclear, ask me; do not guess. If I attach REFERENCE_CODE.txt (the original TypeScript), it is the authority wherever this text and the code differ.
+
+Architecture requirements:
+- Put all rules in pure Kotlin (no Android imports): Validation.kt, Register.kt, Report33.kt, TextReport.kt.
+- Write JUnit tests that reproduce every example in PART C exactly. Do not finish a phase with a failing test.
+- Lists use LazyColumn; calculations run off the main thread; typing in a cell must never lag.
+- Persist everything locally (Room or JSON files via DataStore). Data must survive app restarts.
+
+Build in phases. Do ONLY the phase I ask for:
+1. Data model, config, validation engine, Events screen, Feeders screen, saving, tests T4.
+2. Register and 33 kV report calculation + their screens (tests T1, T2, T3, T5), text report with Copy and Share.
+3. Backup import/export (same JSON format as web app), History.
+4. PDF export of Register and 33 kV report; editors for dropdowns, column rules, remarks templates, text template, column header names.
+5. Fill the official 33 kV Excel template (.xlsx).
+
+## PART B — Specification
+
+### B1. Data (all values are Strings)
+- Event: id, cbNo, se, flag, tak, type, side, jackBusCb. Columns on screen: A "CB no.", B "Se", C "Flag", D "Tak", E type, F side, G Jack Bus CB, H "Check" (read only). Use the column labels from config.columnRules[*].label.
+- Feeder: id, cbNo, kv, name, hideIn33kV, isJackBus.
+- Screen state: date ("MM/dd/yyyy" text, editable; reset to today on every app start, "Today" button), mode "E" or "R".
+- The default config (feeders, dropdowns, column rules, remarks templates, text template) is the JSON at the end of this part. Ship it as the app's default.
+
+### B2. Screens
+- Tabs: Events, Reports, Feeders. Header also has text-size/zoom +/- and light/dark theme (default dark).
+- Events: date, Today, mode toggle "E · Entry" / "R · Report", counters "Valid: n" and "Check errors: n", buttons Full Forms (list of all dropdown codes with full forms), Clear Events (confirm; resets to 12 empty rows), Add Row "(n/150)". Spreadsheet-like table, horizontally scrollable, header row and CB column frozen, each row has move up, move down, delete (deleting the last row leaves one empty row). Rows with an error are red and show the message in H. Check column has fixed width so errors never resize the table.
+- CB no. cell: pick only from Feeders' CB numbers, in Feeders order (no typing when rule.disableManualEntry is true). Jack Bus CB cell: pick only from feeders with isJackBus "Y". Flag/type/side: dropdown showing "code — full form"; typing allowed when disableManualEntry is false. Se/Tak: numeric keyboard, 4 digits, keyboard "Next" moves to the next cell.
+- Validation runs live in both modes. Register and 33 kV report are calculated only in mode R (in mode E show "Reports calculation paused").
+- Feeders: editable table CB no., kV, name, hide-33kV, Jack Bus(Y); add (max 30), delete with confirmation (warn if events use that CB), "Reset to defaults".
+- Reports: sub-tabs "1. Register" and "2. 33 kV Report", button "Generate Text".
+
+### B3. Time
+- Parse: trim, remove ':' and spaces, must be exactly 4 digits HHMM, mm <= 59, hh <= 24, hh 24 only with mm 00. Minutes = hh*60+mm.
+- Se: "2400" is invalid. Tak: "0000" and "2400" both mean 1440 and are shown as "2400".
+- HHMM(minutes): clamp 0..1440, 4 digits (90 -> "0130", 1440 -> "2400").
+- SupplyHours(minutes): 1440 -> "24", 0 -> "0", otherwise "H.MM" (1350 -> "22.30"). This is hours DOT minutes, not a decimal fraction.
+- Intervals are [start,end). Merge: drop end<=start, sort, merge overlapping OR touching. Overlap test: a.start < b.end AND b.start < a.end.
+
+### B4. Column rule check (used by validation)
+checkColumnRule(value, rule, dropdownCodes), value trimmed, first failure wins; message is rule.customErrorMsg if non-empty, else the default shown:
+1. required and empty -> "CHECK: {label} bharna zaroori hai"
+2. empty -> OK
+3. minLength>0 and shorter -> "CHECK: {label} kam se kam {n} akshar ka ho"
+4. maxLength>0 and longer -> "CHECK: {label} zyada se zyada {n} akshar ka ho"
+5. allowedMode digits_only and not ^\d+$ -> "CHECK: {label} me sirf numbers likho"; letters_only and not ^[A-Za-z\s]+$ -> "CHECK: {label} me sirf letters likho"; regex and customRegex fails -> "CHECK: {label} sahi format me nahi hai"
+6. checkOutsideDropdown and codes non-empty and no case-insensitive match -> "CHECK: {label} list (first 6 codes joined by /, then ... if more) me se chuno"
+
+### B5. Row validation — exact order, first failure wins
+A row with cbNo, se, flag, tak, type, side, jackBusCb all blank is EMPTY: no message, not counted.
+"cbMsg/typeMsg/seMsg/takMsg" = that column's customErrorMsg if non-empty, else the text given.
+1. Column rule on cbNo (codes = all feeder CB numbers).
+2. No feeder with this CB and cbNo.checkOutsideDropdown -> cbMsg or "CHECK: aisa koi feeder (CB no.) nahi hai".
+3. Column rule on type (codes = dropdown type codes + "FREE").
+4. Type must be TR, BD, TRBD, SD, RO, OP, FR (FREE = FR), JB (case-insensitive) -> typeMsg or "CHECK: type (TR/BD/TRBD/SD/RO/OP/FR/JB)". (If type checkOutsideDropdown is false, an unknown code is kept as a custom type that behaves like TR for sorting.)
+5. Column rule on se.
+6. Se parse fails -> seMsg or "CHECK: Se time (jaise 0956)".
+7. Se is 2400 -> "CHECK: Se 2400 nahi ho sakta (0000 se 2359)".
+8. Column rule on tak.
+9. Tak parse fails -> takMsg or "CHECK: Tak time (jaise 1234)".
+10. tak <= se -> "CHECK: Tak, Se se bada hona chahiye (raat 12 = 2400)".
+11. Column rule on flag (codes = flag codes).
+12. Column rule on jackBusCb (codes = jack bus CBs).
+If type is JB (jack bus feeds feeder A):
+13. No feeder has isJackBus Y -> "CHECK: Feeders me koi Jack Bus (E=Y) nahi hai".
+14. jackBusCb blank: if exactly one jack bus, use it; else "CHECK: G me Jack Bus ka CB no. likho". Non-blank but not a jack bus CB -> same message.
+15. Row's cbNo is itself a jack bus -> "CHECK: A me jis feeder ko feed kiya wo likho, Jack Bus nahi".
+JB rows ignore side (no side check).
+If type is not JB:
+16. Column rule on side (codes = side codes). Side is normalised to "D", "T" or "".
+17. Only if flag.allowedMode=="any" and flag.checkOutsideDropdown is false: flag that (after removing ':' and spaces) is 3+ digits, or contains a standalone 3+ digit number -> "CHECK: Flag me time nahi, oc/ef/86 jaisa likho".
+
+Second pass over JB rows that passed (evaluate in row order; a row already marked invalid still counts as "other" for later rows):
+18. Another JB row with the same jack bus, a different feeder and overlapping time -> "CHECK: Jack Bus ek time par ek hi feeder ko feed kare".
+19. Else another JB row with the same feeder, a different jack bus and overlapping time -> "CHECK: ye feeder ek time par ek hi Jack Bus se feed ho".
+Only rows that pass everything are used in reports.
+
+### B6. Common definitions
+- "Own events" of a CB = its valid non-JB events. "Feed events" of a CB = valid JB rows with cbNo = that CB.
+- Time order: by Se, then type priority TR/TRBD=0, BD=1, SD=2, RO/OP/FR=3, JB=4, then row number.
+- CB sort: numeric if both numbers, else natural string compare.
+
+### B7. Register
+One block for every CB that has any valid event, including feeders fed by a jack bus and the jack bus that fed them; sorted by CB.
+- Heading: "► CB-{cb} {name}".
+- Note for a fed feeder (its feed events sorted by Se, row), joined ", ": Se=0 and Tak=1440 -> "feeding from jack bus"; Tak=1440 -> "at {se}hrs start feeding from jack bus"; else "fed from jack bus {se} to {tak}".
+- Note for a jack bus (rows it fed, sorted by Se, Tak, row): "Jack Bus ne feed kiya: " + items joined ", ". Item label "{name} (CB-{cb})"; full day "{label} feeding (lagatar)"; Tak=1440 "{label} start feeding from {se}hrs"; else "{label} fed {se} to {tak}".
+- If both notes exist join with " | ".
+- Packing: take own events in time order; "last" = the last row of this block.
+  TR goes into last row if it has no trip and no trbd, else new row. BD: if no bd and no trbd. TRBD: if no trip, bd, trbd. SD: if no sd. RO/OP/FR: if no ro. A block always has at least one row (may be empty).
+- Columns: Trip(se,tak,dur) | BD(se,tak,dur,flag) | SD(se,tak,dur,reason) | RO(se,tak,dur,type) | कुल व्यवधान RO सहित | कुल व्यवधान RO छोड़कर | उपयोगी आपूर्ति. dur = HHMM(tak-se).
+  - TRBD: Trip shows se, "-", "-"; BD shows se, tak, dur.
+  - flag text (BD flag column): for TRBD: [flag, "d end"/"t end"] non-empty parts joined ", ". Otherwise: [trip flag, bd flag if different (case-insensitive), bd side as "d end"/"t end"] joined ", ". The TRIP's side is not included. If there is flag text but no BD event, the BD cell has blank times and only the flag text.
+  - SD reason = flag and side ("d end"/"t end", or raw side) joined with a space.
+  - RO type = RO, OP or FR.
+- First row only: "CB-{cb}", totalWithRo = HHMM(merged minutes of all own events), totalWithoutRo = HHMM(merged own events excluding RO/OP/FR), useful supply.
+  - Normal feeder: 1440 - totalWithRo minutes; if <=0 "NIL" else HHMM.
+  - Jack bus: (merged intervals in which it fed someone) minus (its own outages); if it fed nothing or nothing remains "NIL", else HHMM.
+
+### B8. 33 kV report
+Feeders: cbNo not blank, kv = "33", hideIn33kV is NOT "N" (yes: only "N" hides; "Y" or blank are shown), not a jack bus; sorted by CB; maximum 15.
+Columns: Substation Name ("Substation" on the first row only) | Feeder Name "{name}, (CB-{cb})" | Scheduled Supply "24" | Actual Supply | Compensated "" | Reason | Remarks.
+For each feeder: own = own events, feed = merged feed intervals, J = own events of the feeding jack bus whose Se is >= a feed row's Se and < that row's Tak (no duplicates).
+- No feed rows: supply = 1440 - merged(own). (J is empty.)
+- With feed rows: u1 = merged(own + feed + J), u2 = merged(feed + J), u3 = merged(J); supply = 1440 - (u1 - u2 + u3).
+- Actual Supply = SupplyHours(supply). This can differ from the Register's useful supply for jack-fed feeders; keep it that way.
+- Events used for reason and remarks: own events EXCEPT those lying completely inside the feed intervals, plus J, in time order.
+- Reason: ignore RO/OP/FR. Side "T" counts as transmission; anything else (D or blank) as distribution. Result "distribution", "transmission", "distribution/transmission" or "".
+- Remarks: one phrase per event, joined with remarksTemplates.separator (", "). Then if the feeder has feed rows add a space and "({fed note from B7})"; if there are no phrases the remarks is just the bracketed note.
+  - A TR and a BD of the same CB with identical Se and Tak become ONE phrase using trAndBdMerged, type TRBD, flag = BD flag or else TR flag, side = BD side.
+  - Template per type: remarksTemplates.TR/BD/TRBD/SD/RO/OP/FR (custom type: "{range} code {sideEnd}", code lower case).
+  - customRules are checked first, first enabled match wins: matchType ("" or ALL, or comma list), matchFlag ("NONE" = flag empty, or comma terms contained in flag), matchSide ("NONE" or exact), matchCbNo (comma list), minDurationMin.
+  - Placeholders (case-insensitive): custom placeholders first (2 passes), then {range}="se to tak", {se}, {tak}, {dur} (HHMM), {flagFull}, {flag}, {sideEnd} (= 'd' end or 't' end with the single quotes, else raw side), {side}, {typeFull}, {type}, {cb}, {feeder}, {kv}. Finally collapse repeated whitespace and trim.
+
+### B9. Text report ("Generate Text")
+Uses textTemplate from config, source = 33 kV report rows. Header ({date} replaced), then one item per row, items joined by the separator (the two characters \n in the separator mean a new line), then footer; header, items block and footer joined with "\n"; trim the whole result.
+Default item: "{feederDisplay}: {actualSupply} hrs" newline then the remarks with every ", " replaced by a newline. ({=REPLACE(remarks, ", ", "\n")} means exactly that; support {fieldName}, {date} and this REPLACE expression.)
+Show in an editable box with Copy, Share (Android share sheet) and Save .txt.
+
+### B10. History
+- Saved per date. Saving stores: date, savedAt, mode, the non-empty events, all feeders, counts. Saving the same date again replaces that entry.
+- List newest first; Load (confirm; restores date, mode, events padded to at least 12 rows, feeders), Delete, Clear all.
+- Switch "ask to save history" (default ON): after creating a PDF / Excel / text report, ask whether to save this date.
+
+### B11. Backup (must open backups made by the web app)
+JSON object: {"app":"substation-toolkit","version":1,"exportedAt":ISO,"date","mode","theme":"dark"|"light","events":[Event],"feeders":[Feeder],"customization":{columnRules,dropdowns,remarksTemplates,tableLayout,studio:{textTemplates,...},...},"customTabData":{},"report33CustomCells":{},"savedTemplate":{"fileName","base64Data","selectedSheetPath","selectedSheetName","savedAt"}|null,"history":[{"id","date","savedAt","mode","eventCount","validEventCount","events","feeders","customTabData","report33CustomCells"}],"askSaveHistory":bool}
+Export file name Toolkit_FullBackup_<date>.json. Import via system file picker with type */* (Android 7 greys out .json otherwise). Strip a BOM. Ignore unknown keys and KEEP them so re-export does not lose them. Confirm before overwriting.
+
+### B12. PDF (A4 landscape, Hindi headers must render correctly — use Android PdfDocument with system fonts)
+- File names Register_<date>.pdf and 33kV_Report_<date>.pdf (replace \ / : * ? " < > | with "-"). Save and share. "Page x of y" bottom right; table header repeats on each page; text wraps.
+- Register: two-level header (groups ट्रिपिंग, ब्रेक डाउन, शट डाउन, रोस्टिंग / CB open / Free with sub columns से, तक, अवधि, plus फ्लैग / कारण / प्रकार), per block a coloured heading row, a note row if any, then data rows. If there are no blocks, print every feeder with "-" in all outage and total columns and useful supply "2400".
+- 33 kV: title "DETAILS OF 33 KV FEEDERS HAVING LESS THAN SCHEDULED SUPPLY", right "Dated: {date}", columns as B8 (headers from config.report33Headers), Remarks widest.
+
+### B13. Excel fill (Phase 5)
+Pick an .xlsx (or use the saved template), choose sheet. Edit the file's XML directly (zip + XML) so ALL formatting is preserved; do not rebuild the workbook.
+- Scan first ~30 rows (respect merged cells): feeder column = header containing "NAME OF 33 KV FEEDER" or "NAME OF 33KV FEEDER"; "ACTUAL SUPPLY"; "REASON"; "REMARKS"; date cell = the cell right of a label "Dated". Let the user correct any column/date cell and remember it per file+sheet.
+- Below the header, rows whose feeder cell contains "(CB-n)" are matched to the app's 33 kV rows by n. Write date (as text), Actual Supply (as NUMBER, e.g. 22.3), Reason, Remarks (inline strings) only. Replace a formula in those cells; if any formula was removed delete xl/calcChain.xml and its references. Set calcPr fullCalcOnLoad="1".
+- Show a preview and warnings (feeders missing in sheet / extra in sheet). Output name "{original}_33kV_{date}.xlsx", editable; save and share. "Save as template" stores the file in the app.
+
+### B14. Default config (JSON)
+```json
+{"feeders":[{"id":"f-1","cbNo":"72","kv":"132","name":"Jagritivihar","hideIn33kV":"N","isJackBus":""},{"id":"f-2","cbNo":"74","kv":"132","name":"Shatabdinagar","hideIn33kV":"N","isJackBus":""},{"id":"f-3","cbNo":"781","kv":"132","name":"40 mva t/f 1","hideIn33kV":"N","isJackBus":""},{"id":"f-4","cbNo":"782","kv":"132","name":"40 mva t/f 2","hideIn33kV":"N","isJackBus":""},{"id":"f-5","cbNo":"783","kv":"132","name":"63 mva t/f 3","hideIn33kV":"N","isJackBus":""},{"id":"f-6","cbNo":"1","kv":"33","name":"Civil Line","hideIn33kV":"Y","isJackBus":""},{"id":"f-7","cbNo":"2","kv":"33","name":"Ladies Park","hideIn33kV":"Y","isJackBus":""},{"id":"f-8","cbNo":"3","kv":"33","name":"Shastrinagar","hideIn33kV":"Y","isJackBus":""},{"id":"f-9","cbNo":"4","kv":"33","name":"Jagritivihar","hideIn33kV":"Y","isJackBus":""},{"id":"f-10","cbNo":"5","kv":"33","name":"University","hideIn33kV":"Y","isJackBus":""},{"id":"f-11","cbNo":"6","kv":"33","name":"Rangoli","hideIn33kV":"Y","isJackBus":""},{"id":"f-12","cbNo":"7","kv":"33","name":"Nauchandi","hideIn33kV":"Y","isJackBus":""},{"id":"f-13","cbNo":"8","kv":"33","name":"Jack Bus","hideIn33kV":"N","isJackBus":"Y"},{"id":"f-14","cbNo":"9","kv":"33","name":"Distric Hospital","hideIn33kV":"Y","isJackBus":""},{"id":"f-15","cbNo":"10","kv":"33","name":"Medical College","hideIn33kV":"Y","isJackBus":""}],"dropdowns":{"flag":[{"code":"oc","fullForm":"Over Current"},{"code":"ef","fullForm":"Earth Fault"},{"code":"86","fullForm":"Master Trip / Lockout Relay"},{"code":"oc,ef","fullForm":"Over Current,Earth Fault"},{"code":"oc,ef,86","fullForm":"Over Current,Earth Fault,Master Trip / Lockout Relay"},{"code":"oc,86","fullForm":"Overcurrent,Master Trip / Lockout Relay"},{"code":"ef,86","fullForm":"Earth fault,Master Trip / Lockout Relay"}],"type":[{"code":"TR","fullForm":"Tripping"},{"code":"BD","fullForm":"Break Down"},{"code":"TRBD","fullForm":"Tripping & Break Down"},{"code":"SD","fullForm":"Shut Down"},{"code":"RO","fullForm":"Rostering"},{"code":"OP","fullForm":"CB Open"},{"code":"FR","fullForm":"Free"},{"code":"JB","fullForm":"Jack Bus Feeding"}],"side":[{"code":"D","fullForm":"Distribution End"},{"code":"T","fullForm":"Transmission End"}]},"columnRules":{"cbNo":{"key":"cbNo","label":"A · CB no.","required":true,"allowedMode":"dropdown_only","minLength":0,"maxLength":0,"customRegex":"","checkOutsideDropdown":true,"customErrorMsg":"ऐसा कोई cb no नही है।","disableManualEntry":true},"se":{"key":"se","label":"B · Se (hhmm)","required":true,"allowedMode":"hhmm","minLength":4,"maxLength":4,"customRegex":"","checkOutsideDropdown":false,"customErrorMsg":"केवल टाइम 4 digit में fill करे।"},"flag":{"key":"flag","label":"C · Flag","required":false,"allowedMode":"dropdown_only","minLength":0,"maxLength":0,"customRegex":"","checkOutsideDropdown":true,"customErrorMsg":"ऐसा कोई flag liist में नही है।","disableManualEntry":true},"tak":{"key":"tak","label":"D · Tak (hhmm)","required":true,"allowedMode":"hhmm","minLength":4,"maxLength":4,"customRegex":"","checkOutsideDropdown":false,"customErrorMsg":"केवल टाइम 4 digit में fill करे।"},"type":{"key":"type","label":"E · Type","required":true,"allowedMode":"dropdown_only","minLength":0,"maxLength":0,"customRegex":"","checkOutsideDropdown":true,"customErrorMsg":"ऐसा कोई events नही होता है।","disableManualEntry":true},"side":{"key":"side","label":"F · Side (D/T)","required":false,"allowedMode":"dropdown_only","minLength":0,"maxLength":1,"customRegex":"","checkOutsideDropdown":true,"customErrorMsg":"","disableManualEntry":true},"jackBusCb":{"key":"jackBusCb","label":"G · Jack Bus CB","required":false,"allowedMode":"digits_only","minLength":0,"maxLength":0,"customRegex":"","checkOutsideDropdown":false,"customErrorMsg":"यहां पर केवल जैक बस का cb no तब लिखना होता है जब एक से ज्यादा जैक बस हो और एक जैक बस किसी feeder को feed कर रहा हो।"}},"remarksTemplates":{"TR":"{range} trip","BD":"{range} b/d {sideEnd}","TRBD":"{range} trip and b/d {sideEnd}","SD":"{range} s/d {sideEnd}","RO":"{range} roster","OP":"{range} cb open","FR":"{range} free","trAndBdMerged":"{range} trip and b/d {sideEnd}","separator":", ","customPlaceholders":[],"hiddenPlaceholders":[],"customRules":[]},"textTemplate":{"id":"tpl-1797787087239-rd41","name":"Report","source":"report33","headerTemplate":"*Good morning sir,*\n*Supply report of 132 Kv s/s Medical College Meerut*\n*Date: {date}*","itemTemplate":"{feederDisplay}: {actualSupply} hrs\n{=REPLACE(remarks, \", \", \"\\n\")}","skipCondition":"","itemSeparator":"\\n\\n","footerTemplate":""},"report33Headers":[{"id":"substation","label":"Substation Name","visible":true},{"id":"feederDisplay","label":"Feeder Name","visible":true},{"id":"scheduledSupply","label":"Scheduled Supply","visible":true},{"id":"actualSupply","label":"Actual Supply","visible":true},{"id":"compensated","label":"Compensated","visible":true},{"id":"reason","label":"Reason","visible":true},{"id":"remarks","label":"Remarks","visible":true}],"eventsDefaultRows":12,"eventsMaxRows":150,"feedersMaxRows":30}
+```
+
+## PART C — Test examples (produced by running the original web app engine; your Kotlin results must match exactly)
+
+All use the default config above. An "OK" row is valid; other text is the exact Check message. Blank table cells are empty strings.
+
+## T1 basic trip + breakdown
+
+Input rows (cbNo|Se|Flag|Tak|Type|Side|JackBusCb):
+```
+1|0915|oc|1045|TR|D
+2|1000|ef|1130|BD|T
+3|2300|86|2400|TRBD|D
+4|0000||2400|SD|
+```
+Check column:
+```
+row 1: OK
+row 2: OK
+row 3: OK
+row 4: OK
+```
+Register (only blocks that have events; columns: CB | Trip se,tak,dur | BD se,tak,dur,flag | SD se,tak,dur,reason | RO se,tak,dur,type | totalWithRo | totalWithoutRo | usefulSupply):
+```
+► CB-1 Civil Line
+CB-1 | 0915,1045,0130 | ,,,oc |  |  | 0130 | 0130 | 2230
+► CB-2 Ladies Park
+CB-2 |  | 1000,1130,0130,ef, t end |  |  | 0130 | 0130 | 2230
+► CB-3 Shastrinagar
+CB-3 | 2300,-,- | 2300,2400,0100,86, d end |  |  | 0100 | 0100 | 2300
+► CB-4 Jagritivihar
+CB-4 |  |  | 0000,2400,2400, |  | 2400 | 2400 | NIL
+```
+33 kV report:
+```
+Substation | Civil Line, (CB-1) | 24 | 22.30 | distribution | 0915 to 1045 trip
+ | Ladies Park, (CB-2) | 24 | 22.30 | transmission | 1000 to 1130 b/d 't' end
+ | Shastrinagar, (CB-3) | 24 | 23.00 | distribution | 2300 to 2400 trip and b/d 'd' end
+ | Jagritivihar, (CB-4) | 24 | 0 | distribution | 0000 to 2400 s/d
+ | University, (CB-5) | 24 | 24 |  | 
+ | Rangoli, (CB-6) | 24 | 24 |  | 
+ | Nauchandi, (CB-7) | 24 | 24 |  | 
+ | Distric Hospital, (CB-9) | 24 | 24 |  | 
+ | Medical College, (CB-10) | 24 | 24 |  | 
+```
+Text report (date 12/22/2026):
+```
+*Good morning sir,*
+*Supply report of 132 Kv s/s Medical College Meerut*
+*Date: 12/22/2026*
+Civil Line, (CB-1): 22.30 hrs
+0915 to 1045 trip
+
+Ladies Park, (CB-2): 22.30 hrs
+1000 to 1130 b/d 't' end
+
+Shastrinagar, (CB-3): 23.00 hrs
+2300 to 2400 trip and b/d 'd' end
+
+Jagritivihar, (CB-4): 0 hrs
+0000 to 2400 s/d
+
+University, (CB-5): 24 hrs
+
+
+Rangoli, (CB-6): 24 hrs
+
+
+Nauchandi, (CB-7): 24 hrs
+
+
+Distric Hospital, (CB-9): 24 hrs
+
+
+Medical College, (CB-10): 24 hrs
+```
+
+## T2 same time TR+BD merge, RO/OP/FR, overlap
+
+Input rows (cbNo|Se|Flag|Tak|Type|Side|JackBusCb):
+```
+1|0500|oc|0630|TR|D
+1|0500|ef|0630|BD|D
+1|0600||0800|RO|
+1|0900||0930|OP|
+1|1000||1015|FR|
+1|1400|oc,ef|1500|TR|T
+1|1430||1600|SD|D
+```
+Check column:
+```
+row 1: OK
+row 2: OK
+row 3: OK
+row 4: OK
+row 5: OK
+row 6: OK
+row 7: OK
+```
+Register (only blocks that have events; columns: CB | Trip se,tak,dur | BD se,tak,dur,flag | SD se,tak,dur,reason | RO se,tak,dur,type | totalWithRo | totalWithoutRo | usefulSupply):
+```
+► CB-1 Civil Line
+CB-1 | 0500,0630,0130 | 0500,0630,0130,oc, ef, d end |  | 0600,0800,0200,RO | 0545 | 0330 | 1815
+ |  |  |  | 0900,0930,0030,OP |  |  | 
+ | 1400,1500,0100 | ,,,oc,ef | 1430,1600,0130,d end | 1000,1015,0015,FR |  |  | 
+```
+33 kV report:
+```
+Substation | Civil Line, (CB-1) | 24 | 18.15 | distribution/transmission | 0500 to 0630 trip and b/d 'd' end, 0600 to 0800 roster, 0900 to 0930 cb open, 1000 to 1015 free, 1400 to 1500 trip, 1430 to 1600 s/d 'd' end
+ | Ladies Park, (CB-2) | 24 | 24 |  | 
+ | Shastrinagar, (CB-3) | 24 | 24 |  | 
+ | Jagritivihar, (CB-4) | 24 | 24 |  | 
+ | University, (CB-5) | 24 | 24 |  | 
+ | Rangoli, (CB-6) | 24 | 24 |  | 
+ | Nauchandi, (CB-7) | 24 | 24 |  | 
+ | Distric Hospital, (CB-9) | 24 | 24 |  | 
+ | Medical College, (CB-10) | 24 | 24 |  | 
+```
+Text report (date 12/22/2026):
+```
+*Good morning sir,*
+*Supply report of 132 Kv s/s Medical College Meerut*
+*Date: 12/22/2026*
+Civil Line, (CB-1): 18.15 hrs
+0500 to 0630 trip and b/d 'd' end
+0600 to 0800 roster
+0900 to 0930 cb open
+1000 to 1015 free
+1400 to 1500 trip
+1430 to 1600 s/d 'd' end
+
+Ladies Park, (CB-2): 24 hrs
+
+
+Shastrinagar, (CB-3): 24 hrs
+
+
+Jagritivihar, (CB-4): 24 hrs
+
+
+University, (CB-5): 24 hrs
+
+
+Rangoli, (CB-6): 24 hrs
+
+
+Nauchandi, (CB-7): 24 hrs
+
+
+Distric Hospital, (CB-9): 24 hrs
+
+
+Medical College, (CB-10): 24 hrs
+```
+
+## T3 jack bus feeding
+
+Input rows (cbNo|Se|Flag|Tak|Type|Side|JackBusCb):
+```
+5|1000|86|1400|BD|D
+5|1030||1330|JB||8
+8|1200|oc|1230|TR|D
+6|1500||2400|JB||
+6|1600|ef|1700|TR|T
+```
+Check column:
+```
+row 1: OK
+row 2: OK
+row 3: OK
+row 4: OK
+row 5: OK
+```
+Register (only blocks that have events; columns: CB | Trip se,tak,dur | BD se,tak,dur,flag | SD se,tak,dur,reason | RO se,tak,dur,type | totalWithRo | totalWithoutRo | usefulSupply):
+```
+► CB-5 University
+NOTE: fed from jack bus 1030 to 1330
+CB-5 |  | 1000,1400,0400,86, d end |  |  | 0400 | 0400 | 2000
+► CB-6 Rangoli
+NOTE: at 1500hrs start feeding from jack bus
+CB-6 | 1600,1700,0100 | ,,,ef |  |  | 0100 | 0100 | 2300
+► CB-8 Jack Bus
+NOTE: Jack Bus ne feed kiya: University (CB-5) fed 1030 to 1330, Rangoli (CB-6) start feeding from 1500hrs
+CB-8 | 1200,1230,0030 | ,,,oc |  |  | 0030 | 0030 | 1130
+```
+33 kV report:
+```
+Substation | Civil Line, (CB-1) | 24 | 24 |  | 
+ | Ladies Park, (CB-2) | 24 | 24 |  | 
+ | Shastrinagar, (CB-3) | 24 | 24 |  | 
+ | Jagritivihar, (CB-4) | 24 | 24 |  | 
+ | University, (CB-5) | 24 | 22.30 | distribution | 1000 to 1400 b/d 'd' end, 1200 to 1230 trip (fed from jack bus 1030 to 1330)
+ | Rangoli, (CB-6) | 24 | 24 |  | (at 1500hrs start feeding from jack bus)
+ | Nauchandi, (CB-7) | 24 | 24 |  | 
+ | Distric Hospital, (CB-9) | 24 | 24 |  | 
+ | Medical College, (CB-10) | 24 | 24 |  | 
+```
+Text report (date 12/22/2026):
+```
+*Good morning sir,*
+*Supply report of 132 Kv s/s Medical College Meerut*
+*Date: 12/22/2026*
+Civil Line, (CB-1): 24 hrs
+
+
+Ladies Park, (CB-2): 24 hrs
+
+
+Shastrinagar, (CB-3): 24 hrs
+
+
+Jagritivihar, (CB-4): 24 hrs
+
+
+University, (CB-5): 22.30 hrs
+1000 to 1400 b/d 'd' end
+1200 to 1230 trip (fed from jack bus 1030 to 1330)
+
+Rangoli, (CB-6): 24 hrs
+(at 1500hrs start feeding from jack bus)
+
+Nauchandi, (CB-7): 24 hrs
+
+
+Distric Hospital, (CB-9): 24 hrs
+
+
+Medical College, (CB-10): 24 hrs
+```
+
+## T4 errors
+
+Input rows (cbNo|Se|Flag|Tak|Type|Side|JackBusCb):
+```
+99|0900||1000|TR
+1|0900||0900|TR
+1|2400||2400|TR
+1|9a||1000|TR
+1|0900||1000|XX
+1|0900|0930|1000|TR
+1|0900|zz|1000|TR
+1|0900||1000|TR|X
+|0900||1000|TR
+1|||1000|TR
+1|0900||1000|
+8|0900||1000|JB
+5|1100||1200|JB||3
+5|1100||1200|JB
+6|1130||1230|JB
+9|09:00||10:00|tr|d
+10|0900||1000|FREE
+```
+Check column:
+```
+row 1: ऐसा कोई cb no नही है।
+row 2: CHECK: Tak, Se se bada hona chahiye (raat 12 = 2400)
+row 3: CHECK: Se 2400 nahi ho sakta (0000 se 2359)
+row 4: केवल टाइम 4 digit में fill करे।
+row 5: ऐसा कोई events नही होता है।
+row 6: ऐसा कोई flag liist में नही है।
+row 7: ऐसा कोई flag liist में नही है।
+row 8: CHECK: F · Side (D/T) list (D/T) me se chuno
+row 9: ऐसा कोई cb no नही है।
+row 10: केवल टाइम 4 digit में fill करे।
+row 11: ऐसा कोई events नही होता है।
+row 12: CHECK: A me jis feeder ko feed kiya wo likho, Jack Bus nahi
+row 13: CHECK: G me Jack Bus ka CB no. likho
+row 14: CHECK: Jack Bus ek time par ek hi feeder ko feed kare
+row 15: CHECK: Jack Bus ek time par ek hi feeder ko feed kare
+row 16: केवल टाइम 4 digit में fill करे।
+row 17: OK
+```
+
+## T5 no events
+Register: no blocks (the PDF then prints the dash fallback of B12).
+33 kV rows (Feeder | Actual | Reason | Remarks):
+
+Civil Line, (CB-1) | 24 |  | 
+Ladies Park, (CB-2) | 24 |  | 
+Shastrinagar, (CB-3) | 24 |  | 
+Jagritivihar, (CB-4) | 24 |  | 
+University, (CB-5) | 24 |  | 
+Rangoli, (CB-6) | 24 |  | 
+Nauchandi, (CB-7) | 24 |  | 
+Distric Hospital, (CB-9) | 24 |  | 
+Medical College, (CB-10) | 24 |  | 

@@ -1,0 +1,3910 @@
+
+===================== src/engine/substationEngine.ts =====================
+import { createDefaultCustomization } from '../data/customDefaults';
+import {
+  AppCustomization,
+  ColumnRuleConfig,
+  CustomGlobalToken,
+  CustomRegisterColumn,
+  CustomRegisterOutputFormat,
+  CustomRemarkRule,
+  EventRow,
+  EventTypeCode,
+  FeederRow,
+  Interval,
+  ParsedValidEvent,
+  RegisterBlock,
+  RegisterRow,
+  RemarksTemplateConfig,
+  Report33Row,
+  SideCode,
+  SubstationWorkbookOutput,
+  ValidatedEvent,
+} from '../types/substation';
+import {
+  buildFormulaTablesSnapshot,
+  evaluateFormula,
+  formatFormulaValue,
+  FormulaContext,
+} from './formulaEngine';
+
+export function compareCb(a: string, b: string): number {
+  const ta = a.trim();
+  const tb = b.trim();
+  const na = Number(ta);
+  const nb = Number(tb);
+  if (ta !== '' && tb !== '' && !Number.isNaN(na) && !Number.isNaN(nb)) {
+    if (na !== nb) return na - nb;
+  }
+  return ta.localeCompare(tb, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function minutesToHHMM(mins: number): string {
+  const clamped = Math.max(0, Math.min(1440, Math.round(mins)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}${String(m).padStart(2, '0')}`;
+}
+
+export function formatSupplyHoursDotMinutes(mins: number): string {
+  const clamped = Math.max(0, Math.min(1440, Math.round(mins)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  if (h === 24 && m === 0) return '24';
+  if (h === 0 && m === 0) return '0';
+  return `${h}.${String(m).padStart(2, '0')}`;
+}
+
+interface ParsedTimeResult {
+  valid: boolean;
+  is2400: boolean;
+  minutes: number;
+  hhmm: string;
+}
+
+export function parseSeTime(raw: string): ParsedTimeResult {
+  const cleaned = raw.replace(/[:\s]/g, '');
+  if (!/^\d{4}$/.test(cleaned)) {
+    return { valid: false, is2400: false, minutes: 0, hhmm: '' };
+  }
+  const hh = parseInt(cleaned.slice(0, 2), 10);
+  const mm = parseInt(cleaned.slice(2, 4), 10);
+  if (mm > 59 || hh > 24 || (hh === 24 && mm > 0)) {
+    return { valid: false, is2400: false, minutes: 0, hhmm: '' };
+  }
+  if (cleaned === '2400') {
+    return { valid: true, is2400: true, minutes: 1440, hhmm: '2400' };
+  }
+  return { valid: true, is2400: false, minutes: hh * 60 + mm, hhmm: cleaned };
+}
+
+export function parseTakTime(raw: string): ParsedTimeResult {
+  const cleaned = raw.replace(/[:\s]/g, '');
+  if (!/^\d{4}$/.test(cleaned)) {
+    return { valid: false, is2400: false, minutes: 0, hhmm: '' };
+  }
+  const hh = parseInt(cleaned.slice(0, 2), 10);
+  const mm = parseInt(cleaned.slice(2, 4), 10);
+  if (mm > 59 || hh > 24 || (hh === 24 && mm > 0)) {
+    return { valid: false, is2400: false, minutes: 0, hhmm: '' };
+  }
+  if (cleaned === '0000' || cleaned === '2400') {
+    return { valid: true, is2400: true, minutes: 1440, hhmm: '2400' };
+  }
+  return { valid: true, is2400: false, minutes: hh * 60 + mm, hhmm: cleaned };
+}
+
+export function parseEventType(raw: string): EventTypeCode | null {
+  const upper = raw.trim().toUpperCase();
+  switch (upper) {
+    case 'TR':
+      return 'TR';
+    case 'BD':
+      return 'BD';
+    case 'TRBD':
+      return 'TRBD';
+    case 'SD':
+      return 'SD';
+    case 'RO':
+      return 'RO';
+    case 'OP':
+      return 'OP';
+    case 'FR':
+    case 'FREE':
+      return 'FR';
+    case 'JB':
+      return 'JB';
+    default:
+      return null;
+  }
+}
+
+export function mergeIntervals(intervals: Interval[]): Interval[] {
+  const filtered = intervals
+    .filter((iv) => iv.end > iv.start)
+    .map((iv) => ({ start: iv.start, end: iv.end }))
+    .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+
+  if (filtered.length === 0) return [];
+
+  const merged: Interval[] = [filtered[0]];
+  for (let i = 1; i < filtered.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = filtered[i];
+    if (curr.start <= prev.end) {
+      prev.end = Math.max(prev.end, curr.end);
+    } else {
+      merged.push(curr);
+    }
+  }
+  return merged;
+}
+
+export function totalMinutes(intervals: Interval[]): number {
+  return intervals.reduce((sum, iv) => sum + Math.max(0, iv.end - iv.start), 0);
+}
+
+export function subtractIntervals(base: Interval[], sub: Interval[]): Interval[] {
+  const mergedBase = mergeIntervals(base);
+  const mergedSub = mergeIntervals(sub);
+  if (mergedBase.length === 0) return [];
+  if (mergedSub.length === 0) return mergedBase;
+
+  const result: Interval[] = [];
+  for (const b of mergedBase) {
+    let cursor = b.start;
+    for (const s of mergedSub) {
+      if (s.end <= cursor) continue;
+      if (s.start >= b.end) break;
+      if (s.start > cursor) {
+        result.push({ start: cursor, end: Math.min(s.start, b.end) });
+      }
+      cursor = Math.max(cursor, s.end);
+      if (cursor >= b.end) break;
+    }
+    if (cursor < b.end) {
+      result.push({ start: cursor, end: b.end });
+    }
+  }
+  return result;
+}
+
+function intervalsOverlap(a: { seMin: number; takMin: number }, b: { seMin: number; takMin: number }): boolean {
+  return a.seMin < b.takMin && b.seMin < a.takMin;
+}
+
+function isFlagTimeLike(flag: string): boolean {
+  const trimmed = flag.trim();
+  if (!trimmed) return false;
+  const stripped = trimmed.replace(/[:\s]/g, '');
+  if (/^\d{3,}$/.test(stripped)) return true;
+  if (/(?:^|\s)\d{3,}(?:\s|$)/.test(trimmed)) return true;
+  return false;
+}
+
+function typePriority(t: EventTypeCode): number {
+  switch (t) {
+    case 'TR':
+    case 'TRBD':
+      return 0;
+    case 'BD':
+      return 1;
+    case 'SD':
+      return 2;
+    case 'RO':
+    case 'OP':
+    case 'FR':
+      return 3;
+    case 'JB':
+      return 4;
+  }
+}
+
+function isRosterType(t: EventTypeCode): boolean {
+  return t === 'RO' || t === 'OP' || t === 'FR';
+}
+
+function sortEventsTimeOrder(events: ParsedValidEvent[]): ParsedValidEvent[] {
+  return [...events].sort((a, b) => {
+    if (a.seMin !== b.seMin) return a.seMin - b.seMin;
+    const pa = typePriority(a.normalizedType);
+    const pb = typePriority(b.normalizedType);
+    if (pa !== pb) return pa - pb;
+    return a.entryIndex - b.entryIndex;
+  });
+}
+
+function buildFedFeederNote(feedEvents: ParsedValidEvent[]): string {
+  if (feedEvents.length === 0) return '';
+  const sorted = [...feedEvents].sort((a, b) =>
+    a.seMin !== b.seMin ? a.seMin - b.seMin : a.entryIndex - b.entryIndex
+  );
+  return sorted
+    .map((ev) => {
+      if (ev.seMin === 0 && ev.takMin === 1440) {
+        return 'feeding from jack bus';
+      }
+      if (ev.takMin === 1440) {
+        return `at ${ev.seHHMM}hrs start feeding from jack bus`;
+      }
+      return `fed from jack bus ${ev.seHHMM} to ${ev.takHHMM}`;
+    })
+    .join(', ');
+}
+
+function buildJackBusNote(
+  feedEvents: ParsedValidEvent[],
+  feederMap: Map<string, FeederRow>
+): string {
+  if (feedEvents.length === 0) return '';
+  const sorted = [...feedEvents].sort((a, b) => {
+    if (a.seMin !== b.seMin) return a.seMin - b.seMin;
+    if (a.takMin !== b.takMin) return a.takMin - b.takMin;
+    return a.entryIndex - b.entryIndex;
+  });
+  const parts = sorted.map((ev) => {
+    const f = feederMap.get(ev.cbNo);
+    const fName = f ? f.name.trim() : '';
+    const label = fName ? `${fName} (CB-${ev.cbNo})` : `(CB-${ev.cbNo})`;
+    if (ev.seMin === 0 && ev.takMin === 1440) {
+      return `${label} feeding (lagatar)`;
+    }
+    if (ev.takMin === 1440) {
+      return `${label} start feeding from ${ev.seHHMM}hrs`;
+    }
+    return `${label} fed ${ev.seHHMM} to ${ev.takHHMM}`;
+  });
+  return `Jack Bus ne feed kiya: ${parts.join(', ')}`;
+}
+
+function checkColumnRule(
+  rawValue: string,
+  rule: ColumnRuleConfig,
+  dropdownCodes: string[]
+): string | null {
+  const trimmed = rawValue.trim();
+  if (rule.required && trimmed === '') {
+    return rule.customErrorMsg || `CHECK: ${rule.label} bharna zaroori hai`;
+  }
+  if (trimmed === '') return null;
+
+  if (rule.minLength > 0 && trimmed.length < rule.minLength) {
+    return rule.customErrorMsg || `CHECK: ${rule.label} kam se kam ${rule.minLength} akshar ka ho`;
+  }
+  if (rule.maxLength > 0 && trimmed.length > rule.maxLength) {
+    return rule.customErrorMsg || `CHECK: ${rule.label} zyada se zyada ${rule.maxLength} akshar ka ho`;
+  }
+
+  if (rule.allowedMode === 'digits_only' && !/^\d+$/.test(trimmed)) {
+    return rule.customErrorMsg || `CHECK: ${rule.label} me sirf numbers likho`;
+  }
+  if (rule.allowedMode === 'letters_only' && !/^[A-Za-z\s]+$/.test(trimmed)) {
+    return rule.customErrorMsg || `CHECK: ${rule.label} me sirf letters likho`;
+  }
+  if (rule.allowedMode === 'regex' && rule.customRegex.trim() !== '') {
+    try {
+      const re = new RegExp(rule.customRegex.trim());
+      if (!re.test(trimmed)) {
+        return rule.customErrorMsg || `CHECK: ${rule.label} sahi format me nahi hai`;
+      }
+    } catch {
+      // Ignore invalid regex configured by user
+    }
+  }
+
+  if (rule.checkOutsideDropdown && dropdownCodes.length > 0) {
+    const upper = trimmed.toUpperCase();
+    const matched = dropdownCodes.some((c) => c.trim().toUpperCase() === upper);
+    if (!matched) {
+      return rule.customErrorMsg || `CHECK: ${rule.label} list (${dropdownCodes.slice(0, 6).join('/')}${dropdownCodes.length > 6 ? '...' : ''}) me se chuno`;
+    }
+  }
+
+  return null;
+}
+
+export function validateEvents(
+  events: EventRow[],
+  feeders: FeederRow[],
+  customization: AppCustomization = createDefaultCustomization(),
+  customTabData: Record<string, Record<string, string>[]> = {}
+): ValidatedEvent[] {
+  const feederMap = new Map<string, FeederRow>();
+  const jackBusFeeders: FeederRow[] = [];
+
+  for (const f of feeders) {
+    const cb = f.cbNo.trim();
+    if (!cb) continue;
+    if (!feederMap.has(cb)) {
+      feederMap.set(cb, f);
+    }
+    if (f.isJackBus.trim().toUpperCase() === 'Y') {
+      jackBusFeeders.push(f);
+    }
+  }
+
+  const feederCbList = Array.from(feederMap.keys());
+  const jackBusCbSet = new Set(jackBusFeeders.map((f) => f.cbNo.trim()));
+  const flagCodes = customization.dropdowns.flag.map((d) => d.code);
+  const typeCodes = customization.dropdowns.type.map((d) => d.code);
+  const sideCodes = customization.dropdowns.side.map((d) => d.code);
+  const rules = customization.columnRules;
+
+  // Pass 1: validate steps 1..10, custom rules, and 13..14
+  const pass1: ValidatedEvent[] = events.map((row, idx) => {
+    const isEmpty =
+      row.cbNo.trim() === '' &&
+      row.se.trim() === '' &&
+      row.flag.trim() === '' &&
+      row.tak.trim() === '' &&
+      row.type.trim() === '' &&
+      row.side.trim() === '' &&
+      row.jackBusCb.trim() === '';
+
+    if (isEmpty) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: true,
+        checkMessage: '',
+        isValid: false,
+        cbNo: '',
+        flag: '',
+        side: '',
+        rawSide: '',
+      };
+    }
+
+    const cbNo = row.cbNo.trim();
+    const rawSideInput = row.side.trim().toUpperCase();
+    const normalizedSide: SideCode =
+      rawSideInput === 'D' || rawSideInput === 'T' ? (rawSideInput as SideCode) : '';
+
+    const cbRuleErr = checkColumnRule(row.cbNo, rules.cbNo, feederCbList);
+    if (cbRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: cbRuleErr,
+        isValid: false,
+        cbNo,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const feeder = feederMap.get(cbNo);
+    if (!feeder && rules.cbNo.checkOutsideDropdown) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: rules.cbNo.customErrorMsg || 'CHECK: aisa koi feeder (CB no.) nahi hai',
+        isValid: false,
+        cbNo,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const typeCodesWithAlias = Array.from(new Set([...typeCodes, 'FREE']));
+    const typeRuleErr = checkColumnRule(
+      row.type,
+      rules.type,
+      rules.type.checkOutsideDropdown ? typeCodesWithAlias : []
+    );
+    if (typeRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: typeRuleErr,
+        isValid: false,
+        cbNo,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const parsedBuiltinType = parseEventType(row.type);
+    if (!parsedBuiltinType && rules.type.checkOutsideDropdown) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: rules.type.customErrorMsg || 'CHECK: type (TR/BD/TRBD/SD/RO/OP/FR/JB)',
+        isValid: false,
+        cbNo,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+    const normalizedType: EventTypeCode = parsedBuiltinType ?? 'TR';
+    const customTypeCode = parsedBuiltinType ? undefined : row.type.trim().toUpperCase();
+
+    const seRuleErr = checkColumnRule(row.se, rules.se, []);
+    if (seRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: seRuleErr,
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const seParsed = parseSeTime(row.se);
+    if (!seParsed.valid) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: rules.se.customErrorMsg || 'CHECK: Se time (jaise 0956)',
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    if (seParsed.is2400) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: 'CHECK: Se 2400 nahi ho sakta (0000 se 2359)',
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const takRuleErr = checkColumnRule(row.tak, rules.tak, []);
+    if (takRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: takRuleErr,
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const takParsed = parseTakTime(row.tak);
+    if (!takParsed.valid) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: rules.tak.customErrorMsg || 'CHECK: Tak time (jaise 1234)',
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    if (takParsed.minutes <= seParsed.minutes) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: 'CHECK: Tak, Se se bada hona chahiye (raat 12 = 2400)',
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        takMin: takParsed.minutes,
+        takHHMM: takParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const flagRuleErr = checkColumnRule(row.flag, rules.flag, flagCodes);
+    if (flagRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: flagRuleErr,
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        takMin: takParsed.minutes,
+        takHHMM: takParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    const jbRuleErr = checkColumnRule(row.jackBusCb, rules.jackBusCb, Array.from(jackBusCbSet));
+    if (jbRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: jbRuleErr,
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        takMin: takParsed.minutes,
+        takHHMM: takParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    if (!customTypeCode && normalizedType === 'JB') {
+      if (jackBusFeeders.length === 0) {
+        return {
+          id: row.id,
+          entryIndex: idx,
+          isEmpty: false,
+          checkMessage: 'CHECK: Feeders me koi Jack Bus (E=Y) nahi hai',
+          isValid: false,
+          cbNo,
+          normalizedType,
+          seMin: seParsed.minutes,
+          seHHMM: seParsed.hhmm,
+          takMin: takParsed.minutes,
+          takHHMM: takParsed.hhmm,
+          flag: row.flag.trim(),
+          side: '',
+          rawSide: row.side.trim(),
+        };
+      }
+
+      const rawJb = row.jackBusCb.trim();
+      let resolvedJbCb = '';
+      if (rawJb === '') {
+        if (jackBusFeeders.length === 1) {
+          resolvedJbCb = jackBusFeeders[0].cbNo.trim();
+        } else {
+          return {
+            id: row.id,
+            entryIndex: idx,
+            isEmpty: false,
+            checkMessage: 'CHECK: G me Jack Bus ka CB no. likho',
+            isValid: false,
+            cbNo,
+            normalizedType,
+            seMin: seParsed.minutes,
+            seHHMM: seParsed.hhmm,
+            takMin: takParsed.minutes,
+            takHHMM: takParsed.hhmm,
+            flag: row.flag.trim(),
+            side: '',
+            rawSide: row.side.trim(),
+          };
+        }
+      } else {
+        if (!jackBusCbSet.has(rawJb)) {
+          return {
+            id: row.id,
+            entryIndex: idx,
+            isEmpty: false,
+            checkMessage: 'CHECK: G me Jack Bus ka CB no. likho',
+            isValid: false,
+            cbNo,
+            normalizedType,
+            seMin: seParsed.minutes,
+            seHHMM: seParsed.hhmm,
+            takMin: takParsed.minutes,
+            takHHMM: takParsed.hhmm,
+            flag: row.flag.trim(),
+            side: '',
+            rawSide: row.side.trim(),
+          };
+        }
+        resolvedJbCb = rawJb;
+      }
+
+      if (feeder && feeder.isJackBus.trim().toUpperCase() === 'Y') {
+        return {
+          id: row.id,
+          entryIndex: idx,
+          isEmpty: false,
+          checkMessage: 'CHECK: A me jis feeder ko feed kiya wo likho, Jack Bus nahi',
+          isValid: false,
+          cbNo,
+          normalizedType,
+          seMin: seParsed.minutes,
+          seHHMM: seParsed.hhmm,
+          takMin: takParsed.minutes,
+          takHHMM: takParsed.hhmm,
+          flag: row.flag.trim(),
+          side: '',
+          rawSide: row.side.trim(),
+          resolvedJbCb,
+        };
+      }
+
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: '',
+        isValid: true, // provisional, subject to rules 11 & 12
+        cbNo,
+        normalizedType,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        takMin: takParsed.minutes,
+        takHHMM: takParsed.hhmm,
+        flag: row.flag.trim(),
+        side: '',
+        rawSide: row.side.trim(),
+        resolvedJbCb,
+      };
+    }
+
+    // Side rule check (uses user's dropdown + strict toggle)
+    const sideRuleErr = checkColumnRule(row.side, rules.side, sideCodes);
+    if (sideRuleErr) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: sideRuleErr,
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        takMin: takParsed.minutes,
+        takHHMM: takParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    if (rules.flag.allowedMode === 'any' && !rules.flag.checkOutsideDropdown && isFlagTimeLike(row.flag)) {
+      return {
+        id: row.id,
+        entryIndex: idx,
+        isEmpty: false,
+        checkMessage: 'CHECK: Flag me time nahi, oc/ef/86 jaisa likho',
+        isValid: false,
+        cbNo,
+        normalizedType,
+        customTypeCode,
+        seMin: seParsed.minutes,
+        seHHMM: seParsed.hhmm,
+        takMin: takParsed.minutes,
+        takHHMM: takParsed.hhmm,
+        flag: row.flag.trim(),
+        side: normalizedSide,
+        rawSide: row.side.trim(),
+      };
+    }
+
+    return {
+      id: row.id,
+      entryIndex: idx,
+      isEmpty: false,
+      checkMessage: '',
+      isValid: true,
+      cbNo,
+      normalizedType,
+      customTypeCode,
+      seMin: seParsed.minutes,
+      seHHMM: seParsed.hhmm,
+      takMin: takParsed.minutes,
+      takHHMM: takParsed.hhmm,
+      flag: row.flag.trim(),
+      side: normalizedSide,
+      rawSide: row.side.trim(),
+    };
+  });
+
+  // Pass 2: JB conflict checks (Rules 11 & 12) among JB rows that passed 1..10
+  const provisionalJbRows = pass1.filter(
+    (v) => v.isValid && !v.customTypeCode && v.normalizedType === 'JB'
+  );
+
+  for (const row of provisionalJbRows) {
+    const rInterval = { seMin: row.seMin!, takMin: row.takMin! };
+
+    // Rule 11: Same Jack Bus feeding two feeders at overlapping time
+    const conflictSameJb = provisionalJbRows.some(
+      (other) =>
+        other.entryIndex !== row.entryIndex &&
+        other.resolvedJbCb === row.resolvedJbCb &&
+        other.cbNo !== row.cbNo &&
+        intervalsOverlap(rInterval, { seMin: other.seMin!, takMin: other.takMin! })
+    );
+    if (conflictSameJb) {
+      row.checkMessage = 'CHECK: Jack Bus ek time par ek hi feeder ko feed kare';
+      row.isValid = false;
+      continue;
+    }
+
+    // Rule 12: Same feeder fed by two different Jack Buses at overlapping time
+    const conflictSameFeeder = provisionalJbRows.some(
+      (other) =>
+        other.entryIndex !== row.entryIndex &&
+        other.cbNo === row.cbNo &&
+        other.resolvedJbCb !== row.resolvedJbCb &&
+        intervalsOverlap(rInterval, { seMin: other.seMin!, takMin: other.takMin! })
+    );
+    if (conflictSameFeeder) {
+      row.checkMessage = 'CHECK: ye feeder ek time par ek hi Jack Bus se feed ho';
+      row.isValid = false;
+    }
+  }
+
+  // Pass 3: Custom Event Formula Rules (defined by user in App Studio)
+  const enabledFormulaRules = (customization.studio?.eventFormulaRules ?? []).filter(
+    (r) => r.enabled && r.conditionFormula.trim() !== ''
+  );
+  if (enabledFormulaRules.length > 0) {
+    const tables = buildFormulaTablesSnapshot({
+      events,
+      feeders,
+      report33Rows: [],
+      studio: customization.studio,
+      customTabData,
+    });
+    for (let idx = 0; idx < pass1.length; idx++) {
+      const v = pass1[idx];
+      if (v.isEmpty) continue;
+      const rawEv = events[idx];
+      const dur =
+        v.seMin !== undefined && v.takMin !== undefined
+          ? Math.max(0, v.takMin - v.seMin)
+          : 0;
+      const ctx: FormulaContext = {
+        row: {
+          rowIndex: idx + 1,
+          cbNo: rawEv.cbNo,
+          se: rawEv.se,
+          flag: rawEv.flag,
+          tak: rawEv.tak,
+          type: rawEv.type,
+          side: rawEv.side,
+          jackBusCb: rawEv.jackBusCb,
+          dur,
+          durHHMM: minutesToHHMM(dur),
+          ...(rawEv.customCells ?? {}),
+        },
+        rowIndex: idx + 1,
+        date: '',
+        mode: '',
+        tables,
+      };
+      const msgs: string[] = [];
+      for (const rule of enabledFormulaRules) {
+        const res = evaluateFormula(rule.conditionFormula, ctx);
+        const matched =
+          typeof res.value === 'boolean'
+            ? res.value
+            : typeof res.value === 'number'
+            ? res.value !== 0
+            : String(res.value ?? '').trim() !== '' &&
+              String(res.value ?? '').trim().toLowerCase() !== 'false' &&
+              String(res.value ?? '').trim() !== '0';
+        if (matched) {
+          if (!v.highlightTone) v.highlightTone = rule.color;
+          const ruleMsg = rule.message.trim() || rule.name;
+          if (ruleMsg) msgs.push(ruleMsg);
+          if (rule.markInvalid && v.isValid) {
+            v.isValid = false;
+            if (!v.checkMessage) v.checkMessage = ruleMsg;
+          }
+        }
+      }
+      if (msgs.length > 0) {
+        v.extraCheckMessages = msgs;
+        if (!v.checkMessage) {
+          v.checkMessage = msgs.join(' · ');
+        } else {
+          v.checkMessage = `${v.checkMessage} · ${msgs.join(' · ')}`;
+        }
+      }
+    }
+  }
+
+  return pass1;
+}
+
+interface InternalRowSlot {
+  trip: ParsedValidEvent | null;
+  bd: ParsedValidEvent | null;
+  trbd: ParsedValidEvent | null;
+  sd: ParsedValidEvent | null;
+  ro: ParsedValidEvent | null;
+}
+
+function formatFlagAndSide(
+  trip: ParsedValidEvent | null,
+  bd: ParsedValidEvent | null,
+  trbd: ParsedValidEvent | null
+): string {
+  const parts: string[] = [];
+  if (trbd) {
+    if (trbd.flag) parts.push(trbd.flag);
+    if (trbd.side) parts.push(trbd.side === 'D' ? 'd end' : 't end');
+    return parts.join(', ');
+  }
+
+  const trFlag = trip?.flag ?? '';
+  const bdFlag = bd?.flag ?? '';
+  if (trFlag) parts.push(trFlag);
+  if (bdFlag && bdFlag.toLowerCase() !== trFlag.toLowerCase()) {
+    parts.push(bdFlag);
+  }
+  if (bd?.side) {
+    parts.push(bd.side === 'D' ? 'd end' : 't end');
+  }
+  return parts.join(', ');
+}
+
+function matchesTargetTypes(ev: ParsedValidEvent, targetTypes: string[]): boolean {
+  if (targetTypes.length === 0) return false;
+  if (targetTypes.some((t) => t.toUpperCase() === 'ALL')) return true;
+  const evCode = (ev.customTypeCode || ev.normalizedType).toUpperCase();
+  return targetTypes.some((t) => t.toUpperCase() === evCode);
+}
+
+function formatCustomMinutes(mins: number, fmt: CustomRegisterOutputFormat): string {
+  const clamped = Math.max(0, Math.round(mins));
+  if (fmt === 'minutes') return `${clamped}m`;
+  if (fmt === 'hours_dot') return formatSupplyHoursDotMinutes(clamped);
+  return minutesToHHMM(clamped);
+}
+
+function evaluateCustomColumnValue(
+  col: CustomRegisterColumn,
+  slotEvents: ParsedValidEvent[],
+  allOwnEvents: ParsedValidEvent[],
+  rowIndex: number,
+  cbNo: string,
+  feederName: string,
+  formulaTables: Record<string, Record<string, unknown>[]>
+): string {
+  if (col.scope === 'per_feeder' && rowIndex > 0) {
+    return '';
+  }
+
+  if (col.operation === 'static_text') {
+    return col.staticValue;
+  }
+
+  if (col.operation === 'formula') {
+    const expr = (col.formulaExpr || col.staticValue || '').trim();
+    if (!expr) return '';
+    const refEv = slotEvents[0] || allOwnEvents[0];
+    const dur = refEv ? Math.max(0, refEv.takMin - refEv.seMin) : 0;
+    const mergedOwnMin = totalMinutes(
+      mergeIntervals(allOwnEvents.map((e) => ({ start: e.seMin, end: e.takMin })))
+    );
+    const res = evaluateFormula(expr, {
+      row: {
+        cbNo,
+        feederName,
+        rowIndex: rowIndex + 1,
+        dur,
+        durHHMM: minutesToHHMM(dur),
+        feederTotalMin: mergedOwnMin,
+        feederTotalHHMM: minutesToHHMM(mergedOwnMin),
+        type: refEv ? refEv.customTypeCode || refEv.normalizedType : '',
+        flag: refEv?.flag || '',
+        side: refEv?.rawSide || '',
+        se: refEv?.seHHMM || '',
+        tak: refEv?.takHHMM || '',
+      },
+      rowIndex: rowIndex + 1,
+      date: '',
+      mode: 'R',
+      tables: formulaTables,
+    });
+    if (res.error) return '';
+    if (col.outputFormat === 'minutes' && typeof res.value === 'number') {
+      return `${Math.round(res.value)}m`;
+    }
+    if (col.outputFormat === 'hours_dot' && typeof res.value === 'number') {
+      return formatSupplyHoursDotMinutes(res.value);
+    }
+    if (col.outputFormat === 'hhmm' && typeof res.value === 'number') {
+      return minutesToHHMM(res.value);
+    }
+    return formatFormulaValue(res.value);
+  }
+
+  const source = col.scope === 'per_feeder' ? allOwnEvents : slotEvents;
+  const matching = source.filter((ev) => matchesTargetTypes(ev, col.targetTypes));
+
+  if (col.operation === 'count_events') {
+    if (col.scope === 'per_row' && matching.length === 0) return '';
+    return String(matching.length);
+  }
+
+  if (col.operation === 'show_flags_reasons') {
+    const parts = matching
+      .map((ev) => [ev.flag, ev.rawSide].filter(Boolean).join(' '))
+      .filter(Boolean);
+    return Array.from(new Set(parts)).join(', ');
+  }
+
+  const computeMins = (list: ParsedValidEvent[]): number => {
+    if (col.scope === 'per_feeder') {
+      return totalMinutes(mergeIntervals(list.map((e) => ({ start: e.seMin, end: e.takMin }))));
+    }
+    return list.reduce((sum, e) => sum + Math.max(0, e.takMin - e.seMin), 0);
+  };
+
+  if (col.operation === 'add_durations') {
+    if (col.scope === 'per_row' && matching.length === 0) return '';
+    return formatCustomMinutes(computeMins(matching), col.outputFormat);
+  }
+
+  if (col.operation === 'subtract_from_24h') {
+    if (col.scope === 'per_row' && matching.length === 0) return '';
+    const rem = Math.max(0, 1440 - computeMins(matching));
+    return formatCustomMinutes(rem, col.outputFormat);
+  }
+
+  if (col.operation === 'subtract_types') {
+    const subMatching = source.filter((ev) => matchesTargetTypes(ev, col.subtractTypes));
+    if (col.scope === 'per_row' && matching.length === 0 && subMatching.length === 0) return '';
+    const diff = Math.max(0, computeMins(matching) - computeMins(subMatching));
+    return formatCustomMinutes(diff, col.outputFormat);
+  }
+
+  return '';
+}
+
+function buildRegisterBlocks(
+  validEvents: ParsedValidEvent[],
+  feeders: FeederRow[],
+  customColumns: CustomRegisterColumn[] = [],
+  formulaTables: Record<string, Record<string, unknown>[]> = {}
+): RegisterBlock[] {
+  const feederMap = new Map<string, FeederRow>();
+  for (const f of feeders) {
+    const cb = f.cbNo.trim();
+    if (cb && !feederMap.has(cb)) {
+      feederMap.set(cb, f);
+    }
+  }
+
+  const ownEventsByCb = new Map<string, ParsedValidEvent[]>();
+  const fedByJbEventsByCb = new Map<string, ParsedValidEvent[]>();
+  const jbOutEventsByJbCb = new Map<string, ParsedValidEvent[]>();
+  const activeCbSet = new Set<string>();
+
+  for (const ev of validEvents) {
+    if (!ev.customTypeCode && ev.normalizedType === 'JB') {
+      activeCbSet.add(ev.cbNo);
+      const fedList = fedByJbEventsByCb.get(ev.cbNo) ?? [];
+      fedList.push(ev);
+      fedByJbEventsByCb.set(ev.cbNo, fedList);
+
+      if (ev.resolvedJbCb) {
+        activeCbSet.add(ev.resolvedJbCb);
+        const jbList = jbOutEventsByJbCb.get(ev.resolvedJbCb) ?? [];
+        jbList.push(ev);
+        jbOutEventsByJbCb.set(ev.resolvedJbCb, jbList);
+      }
+    } else {
+      activeCbSet.add(ev.cbNo);
+      const ownList = ownEventsByCb.get(ev.cbNo) ?? [];
+      ownList.push(ev);
+      ownEventsByCb.set(ev.cbNo, ownList);
+    }
+  }
+
+  const sortedCbs = Array.from(activeCbSet).sort(compareCb);
+  const blocks: RegisterBlock[] = [];
+
+  for (const cbNo of sortedCbs) {
+    const feeder = feederMap.get(cbNo);
+    const feederName = feeder ? feeder.name.trim() : '';
+    const isJackBus = feeder?.isJackBus.trim().toUpperCase() === 'Y';
+    const heading = feederName ? `► CB-${cbNo} ${feederName}` : `► CB-${cbNo}`;
+
+    const ownEvents = sortEventsTimeOrder(ownEventsByCb.get(cbNo) ?? []);
+    const fedEvents = fedByJbEventsByCb.get(cbNo) ?? [];
+    const jbOutEvents = jbOutEventsByJbCb.get(cbNo) ?? [];
+
+    const noteParts: string[] = [];
+    if (fedEvents.length > 0) {
+      noteParts.push(buildFedFeederNote(fedEvents));
+    }
+    if (isJackBus && jbOutEvents.length > 0) {
+      noteParts.push(buildJackBusNote(jbOutEvents, feederMap));
+    }
+    const note = noteParts.join(' | ');
+
+    // Pack own events into rows
+    const packed: (InternalRowSlot & { extras: ParsedValidEvent[] })[] = [];
+    for (const ev of ownEvents) {
+      const last = packed.length > 0 ? packed[packed.length - 1] : null;
+
+      if (ev.customTypeCode) {
+        packed.push({ trip: null, bd: null, trbd: null, sd: null, ro: null, extras: [ev] });
+      } else if (ev.normalizedType === 'TR') {
+        if (last && !last.trip && !last.trbd) {
+          last.trip = ev;
+        } else {
+          packed.push({ trip: ev, bd: null, trbd: null, sd: null, ro: null, extras: [] });
+        }
+      } else if (ev.normalizedType === 'BD') {
+        if (last && !last.bd && !last.trbd) {
+          last.bd = ev;
+        } else {
+          packed.push({ trip: null, bd: ev, trbd: null, sd: null, ro: null, extras: [] });
+        }
+      } else if (ev.normalizedType === 'TRBD') {
+        if (last && !last.trip && !last.bd && !last.trbd) {
+          last.trbd = ev;
+        } else {
+          packed.push({ trip: null, bd: null, trbd: ev, sd: null, ro: null, extras: [] });
+        }
+      } else if (ev.normalizedType === 'SD') {
+        if (last && !last.sd) {
+          last.sd = ev;
+        } else {
+          packed.push({ trip: null, bd: null, trbd: null, sd: ev, ro: null, extras: [] });
+        }
+      } else if (isRosterType(ev.normalizedType)) {
+        if (last && !last.ro) {
+          last.ro = ev;
+        } else {
+          packed.push({ trip: null, bd: null, trbd: null, sd: null, ro: ev, extras: [] });
+        }
+      }
+    }
+
+    if (packed.length === 0) {
+      packed.push({ trip: null, bd: null, trbd: null, sd: null, ro: null, extras: [] });
+    }
+
+    // Calculate summary totals for CB
+    const allOwnIntervals: Interval[] = ownEvents.map((e) => ({
+      start: e.seMin,
+      end: e.takMin,
+    }));
+    const nonRoOwnIntervals: Interval[] = ownEvents
+      .filter((e) => e.customTypeCode || !isRosterType(e.normalizedType))
+      .map((e) => ({ start: e.seMin, end: e.takMin }));
+
+    const mergedAllOwn = mergeIntervals(allOwnIntervals);
+    const mergedNonRoOwn = mergeIntervals(nonRoOwnIntervals);
+    const totalOutageWithRoMins = totalMinutes(mergedAllOwn);
+    const totalOutageWithoutRoMins = totalMinutes(mergedNonRoOwn);
+
+    let usefulSupplyText = '';
+    if (isJackBus) {
+      if (jbOutEvents.length === 0) {
+        usefulSupplyText = 'NIL';
+      } else {
+        const feedMerged = mergeIntervals(
+          jbOutEvents.map((e) => ({ start: e.seMin, end: e.takMin }))
+        );
+        const remainingFeed = subtractIntervals(feedMerged, mergedAllOwn);
+        const remMins = totalMinutes(remainingFeed);
+        usefulSupplyText = remMins <= 0 ? 'NIL' : minutesToHHMM(remMins);
+      }
+    } else {
+      const remMins = 1440 - totalOutageWithRoMins;
+      usefulSupplyText = remMins <= 0 ? 'NIL' : minutesToHHMM(remMins);
+    }
+
+    const totalWithRoStr = minutesToHHMM(totalOutageWithRoMins);
+    const totalWithoutRoStr = minutesToHHMM(totalOutageWithoutRoMins);
+
+    const rows: RegisterRow[] = packed.map((slot, rowIndex) => {
+      let tripCell: RegisterRow['trip'] = null;
+      if (slot.trbd) {
+        tripCell = { se: slot.trbd.seHHMM, tak: '-', dur: '-' };
+      } else if (slot.trip) {
+        tripCell = {
+          se: slot.trip.seHHMM,
+          tak: slot.trip.takHHMM,
+          dur: minutesToHHMM(slot.trip.takMin - slot.trip.seMin),
+        };
+      }
+
+      let bdCell: RegisterRow['bd'] = null;
+      const bdSource = slot.trbd ?? slot.bd;
+      const flagText = formatFlagAndSide(slot.trip, slot.bd, slot.trbd);
+      if (bdSource) {
+        bdCell = {
+          se: bdSource.seHHMM,
+          tak: bdSource.takHHMM,
+          dur: minutesToHHMM(bdSource.takMin - bdSource.seMin),
+          flag: flagText,
+        };
+      } else if (flagText) {
+        bdCell = {
+          se: '',
+          tak: '',
+          dur: '',
+          flag: flagText,
+        };
+      }
+
+      let sdCell: RegisterRow['sd'] = null;
+      if (slot.sd) {
+        const sideText = slot.sd.side
+          ? slot.sd.side === 'D'
+            ? 'd end'
+            : 't end'
+          : slot.sd.rawSide;
+        const reasonParts = [slot.sd.flag, sideText].filter(Boolean);
+        sdCell = {
+          se: slot.sd.seHHMM,
+          tak: slot.sd.takHHMM,
+          dur: minutesToHHMM(slot.sd.takMin - slot.sd.seMin),
+          reason: reasonParts.join(' '),
+        };
+      }
+
+      let roCell: RegisterRow['ro'] = null;
+      if (slot.ro) {
+        roCell = {
+          se: slot.ro.seHHMM,
+          tak: slot.ro.takHHMM,
+          dur: minutesToHHMM(slot.ro.takMin - slot.ro.seMin),
+          type: slot.ro.normalizedType as 'RO' | 'OP' | 'FR',
+        };
+      }
+
+      const slotEvents = [slot.trip, slot.bd, slot.trbd, slot.sd, slot.ro, ...slot.extras].filter(
+        (x): x is ParsedValidEvent => Boolean(x)
+      );
+      const customValues: Record<string, string> = {};
+      for (const col of customColumns) {
+        customValues[col.id] = evaluateCustomColumnValue(
+          col,
+          slotEvents,
+          ownEvents,
+          rowIndex,
+          cbNo,
+          feederName,
+          formulaTables
+        );
+      }
+
+      return {
+        cbDisplay: rowIndex === 0 ? `CB-${cbNo}` : '',
+        trip: tripCell,
+        bd: bdCell,
+        sd: sdCell,
+        ro: roCell,
+        totalWithRo: rowIndex === 0 ? totalWithRoStr : '',
+        totalWithoutRo: rowIndex === 0 ? totalWithoutRoStr : '',
+        usefulSupply: rowIndex === 0 ? usefulSupplyText : '',
+        customValues,
+      };
+    });
+
+    blocks.push({
+      cbNo,
+      feederName,
+      heading,
+      note,
+      rows,
+    });
+  }
+
+  return blocks;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function formatRemarkTemplate(
+  template: string,
+  ev: {
+    seHHMM: string;
+    takHHMM: string;
+    seMin: number;
+    takMin: number;
+    flag: string;
+    side: SideCode;
+    rawSide: string;
+    typeCode: string;
+    cbNo?: string;
+    feederName?: string;
+    kv?: string;
+  },
+  remarksTemplates?: RemarksTemplateConfig,
+  dropdowns?: AppCustomization['dropdowns'],
+  globalTokens?: CustomGlobalToken[]
+): string {
+  let expanded = template;
+
+  // 1. Expand user-defined custom placeholders first (up to 2 passes for nested tokens)
+  const customPlaceholders = remarksTemplates?.customPlaceholders ?? [];
+  const plainGlobalTokens = (globalTokens ?? []).filter((t) => {
+    const v = (t.value ?? '').trim();
+    return v !== '' && !v.startsWith('=') && !/^\{=[\s\S]+\}$/.test(v);
+  });
+  const combinedPlaceholders = [
+    ...customPlaceholders.map((p) => ({ key: p.key, value: p.value })),
+    ...plainGlobalTokens.filter(
+      (g) =>
+        !customPlaceholders.some(
+          (p) =>
+            p.key.replace(/[{}]/g, '').trim().toLowerCase() ===
+            g.key.replace(/[{}]/g, '').trim().toLowerCase()
+        )
+    ),
+  ];
+  if (combinedPlaceholders.length > 0) {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const ph of combinedPlaceholders) {
+        const cleanKey = ph.key.replace(/[{}]/g, '').trim();
+        if (!cleanKey) continue;
+        const rx = new RegExp(`\\{${escapeRegExp(cleanKey)}\\}`, 'gi');
+        expanded = expanded.replace(rx, () => ph.value);
+      }
+    }
+  }
+
+  const range = `${ev.seHHMM} to ${ev.takHHMM}`;
+  const dur = minutesToHHMM(ev.takMin - ev.seMin);
+  const sideEnd = ev.side ? `'${ev.side.toLowerCase()}' end` : ev.rawSide;
+
+  const flagLookup = dropdowns?.flag.find(
+    (f) => f.code.trim().toUpperCase() === ev.flag.trim().toUpperCase()
+  );
+  const typeLookup = dropdowns?.type.find(
+    (t) => t.code.trim().toUpperCase() === ev.typeCode.trim().toUpperCase()
+  );
+
+  const result = expanded
+    .replace(/\{range\}/gi, range)
+    .replace(/\{se\}/gi, ev.seHHMM)
+    .replace(/\{tak\}/gi, ev.takHHMM)
+    .replace(/\{dur\}/gi, dur)
+    .replace(/\{flagFull\}/gi, flagLookup?.fullForm || ev.flag)
+    .replace(/\{flag\}/gi, ev.flag)
+    .replace(/\{sideEnd\}/gi, sideEnd)
+    .replace(/\{side\}/gi, ev.side || ev.rawSide)
+    .replace(/\{typeFull\}/gi, typeLookup?.fullForm || ev.typeCode)
+    .replace(/\{type\}/gi, ev.typeCode)
+    .replace(/\{cb\}/gi, ev.cbNo || '')
+    .replace(/\{feeder\}/gi, ev.feederName || '')
+    .replace(/\{kv\}/gi, ev.kv || '');
+
+  return result.replace(/\s+/g, ' ').trim();
+}
+
+export function findMatchingRemarkRule(
+  ev: {
+    cbNo: string;
+    typeCode: string;
+    flag: string;
+    side: SideCode;
+    rawSide: string;
+    seMin: number;
+    takMin: number;
+  },
+  rules: CustomRemarkRule[]
+): CustomRemarkRule | null {
+  for (const rule of rules) {
+    if (!rule.enabled) continue;
+
+    // 1. Type condition
+    const reqType = rule.matchType.trim().toUpperCase();
+    if (reqType && reqType !== 'ALL') {
+      const allowedTypes = reqType.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!allowedTypes.includes(ev.typeCode.trim().toUpperCase())) continue;
+    }
+
+    // 2. Flag condition
+    const reqFlag = rule.matchFlag.trim();
+    if (reqFlag) {
+      const flagUpper = ev.flag.trim().toUpperCase();
+      if (reqFlag.toUpperCase() === 'NONE') {
+        if (flagUpper !== '') continue;
+      } else {
+        const terms = reqFlag
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean);
+        const matched = terms.some((term) => flagUpper.includes(term));
+        if (!matched) continue;
+      }
+    }
+
+    // 3. Side condition
+    const reqSide = rule.matchSide.trim().toUpperCase();
+    if (reqSide) {
+      const actualSide = (ev.side || ev.rawSide).trim().toUpperCase();
+      if (reqSide === 'NONE') {
+        if (actualSide !== '') continue;
+      } else if (actualSide !== reqSide) {
+        continue;
+      }
+    }
+
+    // 4. CB condition
+    const reqCb = rule.matchCbNo.trim();
+    if (reqCb) {
+      const cbs = reqCb.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+      if (!cbs.includes(ev.cbNo.trim().toUpperCase())) continue;
+    }
+
+    // 5. Minimum duration condition
+    const minDur = Number(rule.minDurationMin) || 0;
+    if (minDur > 0 && ev.takMin - ev.seMin < minDur) {
+      continue;
+    }
+
+    return rule;
+  }
+  return null;
+}
+
+function buildRemarkPhrase(
+  ev: ParsedValidEvent,
+  remarksTemplates: RemarksTemplateConfig,
+  feederMeta: { cbNo: string; feederName: string; kv: string },
+  dropdowns?: AppCustomization['dropdowns'],
+  globalTokens?: CustomGlobalToken[]
+): string {
+  const typeCode = ev.customTypeCode || ev.normalizedType;
+
+  // Check conditional custom rules first
+  const matchedRule = findMatchingRemarkRule(
+    {
+      cbNo: ev.cbNo,
+      typeCode,
+      flag: ev.flag,
+      side: ev.side,
+      rawSide: ev.rawSide,
+      seMin: ev.seMin,
+      takMin: ev.takMin,
+    },
+    remarksTemplates.customRules ?? []
+  );
+
+  let tpl = '';
+  if (matchedRule) {
+    tpl = matchedRule.template;
+  } else if (ev.customTypeCode) {
+    tpl = `{range} ${ev.customTypeCode.toLowerCase()} {sideEnd}`;
+  } else {
+    switch (ev.normalizedType) {
+      case 'TR':
+        tpl = remarksTemplates.TR;
+        break;
+      case 'BD':
+        tpl = remarksTemplates.BD;
+        break;
+      case 'TRBD':
+        tpl = remarksTemplates.TRBD;
+        break;
+      case 'SD':
+        tpl = remarksTemplates.SD;
+        break;
+      case 'RO':
+        tpl = remarksTemplates.RO;
+        break;
+      case 'OP':
+        tpl = remarksTemplates.OP;
+        break;
+      case 'FR':
+        tpl = remarksTemplates.FR;
+        break;
+      default:
+        return '';
+    }
+  }
+  return formatRemarkTemplate(
+    tpl,
+    {
+      seHHMM: ev.seHHMM,
+      takHHMM: ev.takHHMM,
+      seMin: ev.seMin,
+      takMin: ev.takMin,
+      flag: ev.flag,
+      side: ev.side,
+      rawSide: ev.rawSide,
+      typeCode,
+      cbNo: feederMeta.cbNo,
+      feederName: feederMeta.feederName,
+      kv: feederMeta.kv,
+    },
+    remarksTemplates,
+    dropdowns,
+    globalTokens
+  );
+}
+
+function build33KvReport(
+  validEvents: ParsedValidEvent[],
+  feeders: FeederRow[],
+  remarksTemplates: RemarksTemplateConfig,
+  dropdowns?: AppCustomization['dropdowns'],
+  globalTokens?: CustomGlobalToken[]
+): Report33Row[] {
+  const eligibleFeeders = feeders
+    .filter(
+      (f) =>
+        f.cbNo.trim() !== '' &&
+        f.kv.trim() === '33' &&
+        f.hideIn33kV.trim().toUpperCase() !== 'N' &&
+        f.isJackBus.trim().toUpperCase() !== 'Y'
+    )
+    .sort((a, b) => compareCb(a.cbNo, b.cbNo))
+    .slice(0, 15);
+
+  const ownEventsByCb = new Map<string, ParsedValidEvent[]>();
+  const feedEventsByCb = new Map<string, ParsedValidEvent[]>();
+
+  for (const ev of validEvents) {
+    if (!ev.customTypeCode && ev.normalizedType === 'JB') {
+      const list = feedEventsByCb.get(ev.cbNo) ?? [];
+      list.push(ev);
+      feedEventsByCb.set(ev.cbNo, list);
+    } else {
+      const list = ownEventsByCb.get(ev.cbNo) ?? [];
+      list.push(ev);
+      ownEventsByCb.set(ev.cbNo, list);
+    }
+  }
+
+  return eligibleFeeders.map((feeder, idx) => {
+    const cbNo = feeder.cbNo.trim();
+    const ownEvents = ownEventsByCb.get(cbNo) ?? [];
+    const feedEvents = feedEventsByCb.get(cbNo) ?? [];
+
+    const ownIntervals: Interval[] = ownEvents.map((e) => ({
+      start: e.seMin,
+      end: e.takMin,
+    }));
+    const feedIntervals: Interval[] = mergeIntervals(
+      feedEvents.map((e) => ({ start: e.seMin, end: e.takMin }))
+    );
+
+    // Jack bus events that started during any feed of this feeder
+    const jackEventMap = new Map<number, ParsedValidEvent>();
+    for (const fEv of feedEvents) {
+      if (!fEv.resolvedJbCb) continue;
+      const jbOwnEvents = ownEventsByCb.get(fEv.resolvedJbCb) ?? [];
+      for (const jEv of jbOwnEvents) {
+        if (jEv.seMin >= fEv.seMin && jEv.seMin < fEv.takMin) {
+          jackEventMap.set(jEv.entryIndex, jEv);
+        }
+      }
+    }
+    const jackEventsDuringFeed = Array.from(jackEventMap.values());
+    const jackIntervals: Interval[] = jackEventsDuringFeed.map((e) => ({
+      start: e.seMin,
+      end: e.takMin,
+    }));
+
+    // Supply calculation
+    let supplyMinutes = 1440;
+    if (feedEvents.length === 0) {
+      const offMins = totalMinutes(mergeIntervals(ownIntervals));
+      supplyMinutes = 1440 - offMins;
+    } else {
+      const u1 = totalMinutes(
+        mergeIntervals([...ownIntervals, ...feedIntervals, ...jackIntervals])
+      );
+      const u2 = totalMinutes(mergeIntervals([...feedIntervals, ...jackIntervals]));
+      const u3 = totalMinutes(mergeIntervals(jackIntervals));
+      const totalOff = u1 - u2 + u3;
+      supplyMinutes = 1440 - totalOff;
+    }
+
+    // Own events outside JB feed (skip own events completely inside feed)
+    const effectiveOwnEvents = ownEvents.filter(
+      (ev) =>
+        subtractIntervals([{ start: ev.seMin, end: ev.takMin }], feedIntervals)
+          .length > 0
+    );
+
+    const combinedEvents = sortEventsTimeOrder([
+      ...effectiveOwnEvents,
+      ...jackEventsDuringFeed,
+    ]);
+
+    // Reason
+    let hasDist = false;
+    let hasTrans = false;
+    for (const ev of combinedEvents) {
+      if (!ev.customTypeCode && isRosterType(ev.normalizedType)) continue;
+      if (ev.side === 'T') {
+        hasTrans = true;
+      } else {
+        hasDist = true;
+      }
+    }
+
+    let reason = '';
+    if (hasDist && hasTrans) {
+      reason = 'distribution/transmission';
+    } else if (hasTrans) {
+      reason = 'transmission';
+    } else if (hasDist) {
+      reason = 'distribution';
+    }
+
+    // Remarks: merge exact same-time TR + BD pairs using customizable trAndBdMerged template
+    const consumedBdIndices = new Set<number>();
+    const remarkPhrases: string[] = [];
+
+    const feederMeta = {
+      cbNo,
+      feederName: feeder.name.trim(),
+      kv: feeder.kv.trim(),
+    };
+
+    for (let i = 0; i < combinedEvents.length; i++) {
+      const ev = combinedEvents[i];
+      if (consumedBdIndices.has(ev.entryIndex)) continue;
+
+      if (!ev.customTypeCode && ev.normalizedType === 'TR') {
+        const matchingBd = combinedEvents.find(
+          (other) =>
+            !consumedBdIndices.has(other.entryIndex) &&
+            !other.customTypeCode &&
+            other.normalizedType === 'BD' &&
+            other.cbNo === ev.cbNo &&
+            other.seMin === ev.seMin &&
+            other.takMin === ev.takMin
+        );
+        if (matchingBd) {
+          consumedBdIndices.add(matchingBd.entryIndex);
+          const mergedFlag = matchingBd.flag || ev.flag;
+          const matchedMergedRule = findMatchingRemarkRule(
+            {
+              cbNo: ev.cbNo,
+              typeCode: 'TRBD',
+              flag: mergedFlag,
+              side: matchingBd.side,
+              rawSide: matchingBd.rawSide,
+              seMin: ev.seMin,
+              takMin: ev.takMin,
+            },
+            remarksTemplates.customRules ?? []
+          );
+          const mergedPhrase = formatRemarkTemplate(
+            matchedMergedRule ? matchedMergedRule.template : remarksTemplates.trAndBdMerged,
+            {
+              seHHMM: ev.seHHMM,
+              takHHMM: ev.takHHMM,
+              seMin: ev.seMin,
+              takMin: ev.takMin,
+              flag: mergedFlag,
+              side: matchingBd.side,
+              rawSide: matchingBd.rawSide,
+              typeCode: 'TRBD',
+              ...feederMeta,
+            },
+            remarksTemplates,
+            dropdowns,
+            globalTokens
+          );
+          if (mergedPhrase) remarkPhrases.push(mergedPhrase);
+          continue;
+        }
+      }
+
+      const phrase = buildRemarkPhrase(
+        ev,
+        remarksTemplates,
+        feederMeta,
+        dropdowns,
+        globalTokens
+      );
+      if (phrase) remarkPhrases.push(phrase);
+    }
+
+    const sep = remarksTemplates.separator || ', ';
+    const eventsRemark = remarkPhrases.join(sep);
+    const feedNote = feedEvents.length > 0 ? `(${buildFedFeederNote(feedEvents)})` : '';
+    const remarks = [eventsRemark, feedNote].filter(Boolean).join(' ');
+
+    return {
+      cbNo,
+      substation: idx === 0 ? 'Substation' : '',
+      feederDisplay: `${feeder.name.trim()}, (CB-${cbNo})`,
+      scheduledSupply: '24',
+      actualSupply: formatSupplyHoursDotMinutes(supplyMinutes),
+      compensated: '',
+      reason,
+      remarks,
+    };
+  });
+}
+
+export function evaluateWorkbook(
+  mode: string,
+  events: EventRow[],
+  feeders: FeederRow[],
+  customization: AppCustomization = createDefaultCustomization(),
+  customTabData: Record<string, Record<string, string>[]> = {},
+  report33CustomCells: Record<string, Record<string, string>> = {}
+): SubstationWorkbookOutput {
+  const isReportMode = mode.trim().toUpperCase() === 'R';
+  const validatedEvents = validateEvents(events, feeders, customization, customTabData);
+  const validEvents: ParsedValidEvent[] = validatedEvents
+    .filter((v) => v.isValid)
+    .map((v) => ({
+      id: v.id,
+      entryIndex: v.entryIndex,
+      cbNo: v.cbNo,
+      normalizedType: v.normalizedType!,
+      customTypeCode: v.customTypeCode,
+      seMin: v.seMin!,
+      takMin: v.takMin!,
+      seHHMM: v.seHHMM!,
+      takHHMM: v.takHHMM!,
+      flag: v.flag,
+      side: v.side,
+      rawSide: v.rawSide,
+      resolvedJbCb: v.resolvedJbCb,
+    }));
+
+  const errorCount = validatedEvents.filter((v) => !v.isEmpty && !v.isValid).length;
+
+  if (!isReportMode) {
+    return {
+      isReportMode: false,
+      validatedEvents,
+      registerBlocks: [],
+      report33Rows: [],
+      validEventCount: validEvents.length,
+      errorCount,
+    };
+  }
+
+  const baseReport33Rows = build33KvReport(
+    validEvents,
+    feeders,
+    customization.remarksTemplates,
+    customization.dropdowns,
+    customization.studio?.customTokens
+  );
+
+  const extraR33Cols = customization.studio?.extraReport33Columns ?? [];
+  const prelimTables = buildFormulaTablesSnapshot({
+    events,
+    feeders,
+    report33Rows: baseReport33Rows,
+    studio: customization.studio,
+    customTabData,
+  });
+
+  const report33Rows: Report33Row[] = baseReport33Rows.map((row, idx) => {
+    const rowKey = row.cbNo || row.feederDisplay;
+    const savedRowCells = report33CustomCells[rowKey] ?? {};
+    if (extraR33Cols.length === 0) {
+      return row;
+    }
+    const extraValues: Record<string, string> = {};
+    const evalRowObj: Record<string, unknown> = {
+      rowIndex: idx + 1,
+      cbNo: row.cbNo ?? '',
+      substation: row.substation,
+      feederDisplay: row.feederDisplay,
+      scheduledSupply: row.scheduledSupply,
+      actualSupply: row.actualSupply,
+      compensated: row.compensated,
+      reason: row.reason,
+      remarks: row.remarks,
+      ...savedRowCells,
+    };
+    for (const col of extraR33Cols) {
+      if (col.kind === 'formula') {
+        const res = evaluateFormula(col.formula, {
+          row: evalRowObj,
+          rowIndex: idx + 1,
+          date: '',
+          mode,
+          tables: prelimTables,
+        });
+        const formatted = res.error ? `Err: ${res.error}` : formatFormulaValue(res.value);
+        extraValues[col.key] = formatted;
+        evalRowObj[col.key] = res.error ? '' : res.value;
+      } else {
+        const val = savedRowCells[col.key] ?? col.defaultValue ?? '';
+        extraValues[col.key] = val;
+        evalRowObj[col.key] = val;
+      }
+    }
+    return {
+      ...row,
+      extraValues,
+    };
+  });
+
+  const formulaTables = buildFormulaTablesSnapshot({
+    events,
+    feeders,
+    report33Rows,
+    studio: customization.studio,
+    customTabData,
+  });
+
+  return {
+    isReportMode: true,
+    validatedEvents,
+    registerBlocks: buildRegisterBlocks(
+      validEvents,
+      feeders,
+      customization.customRegisterColumns,
+      formulaTables
+    ),
+    report33Rows,
+    validEventCount: validEvents.length,
+    errorCount,
+  };
+}
+
+===================== src/engine/textReportEngine.ts =====================
+import {
+  AppCustomization,
+  CustomTextTemplate,
+  EventRow,
+  FeederRow,
+  RegisterBlock,
+  Report33Row,
+} from '../types/substation';
+import {
+  buildFormulaTablesSnapshot,
+  evaluateFormula,
+  expandGlobalTokensInTemplate,
+  FormulaContext,
+  interpolateTemplateWithFormulas,
+} from './formulaEngine';
+
+export function generateCustomTextReport(args: {
+  template: CustomTextTemplate;
+  date: string;
+  mode: string;
+  events: EventRow[];
+  feeders: FeederRow[];
+  report33Rows: Report33Row[];
+  registerBlocks?: RegisterBlock[];
+  customization: AppCustomization;
+  customTabData: Record<string, Record<string, string>[]>;
+}): string {
+  const {
+    template,
+    date,
+    mode,
+    events,
+    feeders,
+    report33Rows,
+    registerBlocks,
+    customization,
+    customTabData,
+  } = args;
+
+  const tables = buildFormulaTablesSnapshot({
+    events,
+    feeders,
+    report33Rows,
+    registerBlocks,
+    studio: customization.studio,
+    customTabData,
+  });
+
+  let sourceRows: Record<string, unknown>[] = [];
+  if (template.source === 'report33') {
+    sourceRows = tables.Report33;
+  } else if (template.source === 'register') {
+    sourceRows = tables.Register;
+  } else if (template.source === 'events') {
+    sourceRows = tables.Events;
+  } else if (template.source === 'feeders') {
+    sourceRows = tables.Feeders;
+  } else {
+    sourceRows = tables[template.source] ?? [];
+  }
+
+  const globalTokens = customization.studio?.customTokens ?? [];
+
+  const rootCtx: FormulaContext = {
+    row: {
+      totalRows: sourceRows.length,
+    },
+    rowIndex: 0,
+    date,
+    mode,
+    tables,
+    globalTokens,
+  };
+
+  const lines: string[] = [];
+  const header = interpolateTemplateWithFormulas(template.headerTemplate, rootCtx).trim();
+  if (header) lines.push(header);
+
+  const renderedItems: string[] = [];
+  for (let i = 0; i < sourceRows.length; i++) {
+    const rowCtx: FormulaContext = {
+      row: sourceRows[i],
+      rowIndex: i + 1,
+      date,
+      mode,
+      tables,
+      globalTokens,
+    };
+
+    if (template.skipCondition.trim()) {
+      const skipExpr = expandGlobalTokensInTemplate(template.skipCondition, globalTokens)
+        .replace(/^\{=([\s\S]+)\}$/, '$1');
+      const skipRes = evaluateFormula(skipExpr, rowCtx);
+      const val = skipRes.value;
+      const shouldSkip =
+        typeof val === 'boolean'
+          ? val
+          : typeof val === 'number'
+          ? val !== 0
+          : String(val ?? '').trim() !== '' &&
+            String(val ?? '').trim().toLowerCase() !== 'false' &&
+            String(val ?? '').trim() !== '0';
+      if (shouldSkip) continue;
+    }
+
+    const line = interpolateTemplateWithFormulas(template.itemTemplate, rowCtx);
+    if (line.trim()) {
+      renderedItems.push(line);
+    }
+  }
+
+  if (renderedItems.length > 0) {
+    const sep = template.itemSeparator === '' ? '\n' : template.itemSeparator.replace(/\\n/g, '\n');
+    lines.push(renderedItems.join(sep));
+  }
+
+  const footer = interpolateTemplateWithFormulas(template.footerTemplate, rootCtx).trim();
+  if (footer) lines.push(footer);
+
+  return lines.join('\n').trim();
+}
+
+===================== src/engine/excel33kVUpdater.ts =====================
+import JSZip from 'jszip';
+import { compareCb } from './substationEngine';
+import { FeederRow, Report33Row } from '../types/substation';
+
+export interface SheetInfo {
+  name: string;
+  path: string; // e.g. 'xl/worksheets/sheet1.xml'
+}
+
+export interface ColumnMapping {
+  feederCol: string;       // e.g. 'B'
+  scheduledCol: string;    // e.g. 'C' (read-only / informational)
+  actualSupplyCol: string; // e.g. 'D'
+  reasonCol: string;       // e.g. 'F'
+  remarksCol: string;      // e.g. 'G'
+  dateCell: string;        // e.g. 'F2'
+}
+
+export interface MergeRange {
+  top: number;    // 1-based
+  bottom: number; // 1-based
+  left: number;   // 1-based
+  right: number;  // 1-based
+}
+
+export interface SheetFeederRowInfo {
+  rowNum: number;
+  cbNo: string;
+  feederCellText: string;
+  feederCellRef: string;
+}
+
+export interface PreviewRowItem {
+  cbNo: string;
+  sheetRowNum: number;
+  templateFeederText: string;
+  actualSupply: string;
+  reason: string;
+  remarks: string;
+}
+
+export interface SheetAnalysis {
+  sheetName: string;
+  sheetPath: string;
+  detectedMapping: ColumnMapping;
+  missingFields: string[];
+  availableColumns: string[]; // e.g. ['A', 'B', ..., 'M']
+  headerBottomRow: number;
+  sheetFeederRows: SheetFeederRowInfo[];
+  matchedRows: PreviewRowItem[];
+  warnings: string[];
+}
+
+export interface App33KvEntry {
+  cbNo: string;
+  feederName: string;
+  actualSupply: string;
+  reason: string;
+  remarks: string;
+}
+
+export function colLetterToIndex(col: string): number {
+  const clean = col.trim().toUpperCase();
+  let num = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const code = clean.charCodeAt(i);
+    if (code < 65 || code > 90) return 0;
+    num = num * 26 + (code - 64);
+  }
+  return num;
+}
+
+export function indexToColLetter(index: number): string {
+  let n = index;
+  let s = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+export function parseCellRef(ref: string): { col: string; colIndex: number; row: number } | null {
+  const m = ref.trim().toUpperCase().match(/^([A-Z]+)(\d+)$/);
+  if (!m) return null;
+  const col = m[1];
+  const row = parseInt(m[2], 10);
+  const colIndex = colLetterToIndex(col);
+  if (!colIndex || row < 1) return null;
+  return { col, colIndex, row };
+}
+
+function parseXml(xmlText: string): Document {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(xmlText, 'application/xml');
+  const parserErr = doc.getElementsByTagName('parsererror');
+  if (parserErr.length > 0) {
+    throw new Error('XML parse error: file structure invalid hai.');
+  }
+  return doc;
+}
+
+function normalizeTargetPath(baseDir: string, target: string): string {
+  const trimmed = target.replace(/^\/+/, '');
+  if (trimmed.startsWith('xl/')) return trimmed;
+  if (baseDir) return `${baseDir}/${trimmed}`;
+  return trimmed;
+}
+
+export async function readWorkbookSheets(arrayBuffer: ArrayBuffer): Promise<SheetInfo[]> {
+  const zip = await JSZip.loadAsync(arrayBuffer);
+  const workbookFile = zip.file('xl/workbook.xml');
+  const relsFile = zip.file('xl/_rels/workbook.xml.rels');
+
+  if (!workbookFile || !relsFile) {
+    throw new Error('Ye valid .xlsx workbook nahi hai (workbook.xml ya rels nahi mila).');
+  }
+
+  const workbookXml = await workbookFile.async('text');
+  const relsXml = await relsFile.async('text');
+
+  const wbDoc = parseXml(workbookXml);
+  const relsDoc = parseXml(relsXml);
+
+  const relMap = new Map<string, string>();
+  const relElements = relsDoc.getElementsByTagNameNS('*', 'Relationship');
+  const fallbackRels = relElements.length > 0 ? relElements : relsDoc.getElementsByTagName('Relationship');
+  for (let i = 0; i < fallbackRels.length; i++) {
+    const el = fallbackRels[i];
+    const id = el.getAttribute('Id') ?? '';
+    const target = el.getAttribute('Target') ?? '';
+    if (id && target) {
+      relMap.set(id, normalizeTargetPath('xl', target));
+    }
+  }
+
+  const sheetElements = wbDoc.getElementsByTagNameNS('*', 'sheet');
+  const fallbackSheets = sheetElements.length > 0 ? sheetElements : wbDoc.getElementsByTagName('sheet');
+
+  const sheets: SheetInfo[] = [];
+  for (let i = 0; i < fallbackSheets.length; i++) {
+    const el = fallbackSheets[i];
+    const name = el.getAttribute('name') ?? `Sheet ${i + 1}`;
+    const rId =
+      el.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ||
+      el.getAttribute('r:id') ||
+      '';
+    const path = relMap.get(rId);
+    if (path && zip.file(path)) {
+      sheets.push({ name, path });
+    }
+  }
+
+  if (sheets.length === 0) {
+    throw new Error('Workbook me koi worksheet nahi mili.');
+  }
+
+  return sheets;
+}
+
+async function readSharedStrings(zip: JSZip): Promise<string[]> {
+  const ssFile = zip.file('xl/sharedStrings.xml');
+  if (!ssFile) return [];
+  const ssXml = await ssFile.async('text');
+  const doc = parseXml(ssXml);
+  const siList = doc.getElementsByTagNameNS('*', 'si');
+  const items = siList.length > 0 ? siList : doc.getElementsByTagName('si');
+  const strings: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const si = items[i];
+    const tNodes = si.getElementsByTagNameNS('*', 't');
+    const tFallback = tNodes.length > 0 ? tNodes : si.getElementsByTagName('t');
+    let text = '';
+    for (let j = 0; j < tFallback.length; j++) {
+      text += tFallback[j].textContent ?? '';
+    }
+    strings.push(text);
+  }
+  return strings;
+}
+
+function readCellText(cEl: Element, sharedStrings: string[]): string {
+  const tAttr = cEl.getAttribute('t') ?? '';
+  if (tAttr === 's') {
+    const vEl = cEl.getElementsByTagNameNS('*', 'v')[0] ?? cEl.getElementsByTagName('v')[0];
+    if (!vEl) return '';
+    const idx = parseInt(vEl.textContent ?? '', 10);
+    return Number.isNaN(idx) ? '' : (sharedStrings[idx] ?? '');
+  }
+  if (tAttr === 'inlineStr') {
+    const isEl = cEl.getElementsByTagNameNS('*', 'is')[0] ?? cEl.getElementsByTagName('is')[0];
+    if (!isEl) return '';
+    const tNodes = isEl.getElementsByTagNameNS('*', 't');
+    const tFallback = tNodes.length > 0 ? tNodes : isEl.getElementsByTagName('t');
+    let out = '';
+    for (let i = 0; i < tFallback.length; i++) {
+      out += tFallback[i].textContent ?? '';
+    }
+    return out;
+  }
+  const vEl = cEl.getElementsByTagNameNS('*', 'v')[0] ?? cEl.getElementsByTagName('v')[0];
+  return vEl?.textContent ?? '';
+}
+
+function parseMerges(wsDoc: Document): MergeRange[] {
+  const mergeEls = wsDoc.getElementsByTagNameNS('*', 'mergeCell');
+  const list = mergeEls.length > 0 ? mergeEls : wsDoc.getElementsByTagName('mergeCell');
+  const merges: MergeRange[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const ref = list[i].getAttribute('ref') ?? '';
+    const parts = ref.split(':');
+    if (parts.length !== 2) continue;
+    const start = parseCellRef(parts[0]);
+    const end = parseCellRef(parts[1]);
+    if (start && end) {
+      merges.push({
+        top: Math.min(start.row, end.row),
+        bottom: Math.max(start.row, end.row),
+        left: Math.min(start.colIndex, end.colIndex),
+        right: Math.max(start.colIndex, end.colIndex),
+      });
+    }
+  }
+  return merges;
+}
+
+function findMergeForCell(row: number, colIndex: number, merges: MergeRange[]): MergeRange | null {
+  for (const m of merges) {
+    if (row >= m.top && row <= m.bottom && colIndex >= m.left && colIndex <= m.right) {
+      return m;
+    }
+  }
+  return null;
+}
+
+export function buildApp33KvEntries(
+  report33Rows: Report33Row[],
+  feeders: FeederRow[]
+): App33KvEntry[] {
+  const eligibleFeeders = feeders
+    .filter(
+      (f) =>
+        f.cbNo.trim() !== '' &&
+        f.kv.trim() === '33' &&
+        f.hideIn33kV.trim().toUpperCase() !== 'N' &&
+        f.isJackBus.trim().toUpperCase() !== 'Y'
+    )
+    .sort((a, b) => compareCb(a.cbNo, b.cbNo))
+    .slice(0, 15);
+
+  return report33Rows.map((row, idx) => {
+    const feeder = eligibleFeeders[idx];
+    const cbFromDisplay = row.feederDisplay.match(/\(\s*CB\s*-\s*([A-Za-z0-9]+)\s*\)/i)?.[1] ?? '';
+    const cbNo = feeder ? feeder.cbNo.trim() : cbFromDisplay;
+    return {
+      cbNo,
+      feederName: feeder ? feeder.name.trim() : row.feederDisplay,
+      actualSupply: row.actualSupply,
+      reason: row.reason,
+      remarks: row.remarks,
+    };
+  });
+}
+
+function extractCbNumber(text: string): string | null {
+  const m = text.match(/\(\s*CB\s*-\s*([A-Za-z0-9]+)\s*\)/i);
+  return m ? m[1].trim() : null;
+}
+
+export async function analyzeSheetFor33Kv(
+  arrayBuffer: ArrayBuffer,
+  sheet: SheetInfo,
+  appEntries: App33KvEntry[],
+  overrideMapping?: Partial<ColumnMapping>
+): Promise<SheetAnalysis> {
+  const zip = await JSZip.loadAsync(arrayBuffer);
+  const wsFile = zip.file(sheet.path);
+  if (!wsFile) {
+    throw new Error(`Sheet file "${sheet.path}" zip me nahi mili.`);
+  }
+
+  const wsXml = await wsFile.async('text');
+  const wsDoc = parseXml(wsXml);
+  const sharedStrings = await readSharedStrings(zip);
+  const merges = parseMerges(wsDoc);
+
+  // Read all cell texts indexed by "row:colIndex"
+  const cellValues = new Map<string, string>();
+  let maxColIndex = 10; // at least A..J
+  let maxRow = 0;
+
+  const rowEls = wsDoc.getElementsByTagNameNS('*', 'row');
+  const rowsList = rowEls.length > 0 ? rowEls : wsDoc.getElementsByTagName('row');
+  for (let i = 0; i < rowsList.length; i++) {
+    const rowEl = rowsList[i];
+    const cEls = rowEl.getElementsByTagNameNS('*', 'c');
+    const cells = cEls.length > 0 ? cEls : rowEl.getElementsByTagName('c');
+    for (let j = 0; j < cells.length; j++) {
+      const cEl = cells[j];
+      const ref = cEl.getAttribute('r') ?? '';
+      const parsed = parseCellRef(ref);
+      if (!parsed) continue;
+      if (parsed.colIndex > maxColIndex) maxColIndex = parsed.colIndex;
+      if (parsed.row > maxRow) maxRow = parsed.row;
+      const text = readCellText(cEl, sharedStrings);
+      cellValues.set(`${parsed.row}:${parsed.colIndex}`, text);
+    }
+  }
+
+  const getEffectiveText = (r: number, cIdx: number): { text: string; topRow: number; leftCol: number; rightCol: number; bottomRow: number } => {
+    const merge = findMergeForCell(r, cIdx, merges);
+    if (merge) {
+      return {
+        text: cellValues.get(`${merge.top}:${merge.left}`) ?? '',
+        topRow: merge.top,
+        leftCol: merge.left,
+        rightCol: merge.right,
+        bottomRow: merge.bottom,
+      };
+    }
+    return {
+      text: cellValues.get(`${r}:${cIdx}`) ?? '',
+      topRow: r,
+      leftCol: cIdx,
+      rightCol: cIdx,
+      bottomRow: r,
+    };
+  };
+
+  // Auto-detect Date cell & Header columns
+  let detectedDateCell = '';
+  let feederCol = '';
+  let feederHeaderBottom = 0;
+  let scheduledCol = '';
+  let scheduledHeaderBottom = 0;
+  let actualSupplyCol = '';
+  let actualHeaderBottom = 0;
+  let reasonCol = '';
+  let reasonHeaderBottom = 0;
+  let remarksCol = '';
+  let remarksHeaderBottom = 0;
+
+  const scanMaxRow = Math.min(Math.max(maxRow, 25), 30);
+
+  for (let r = 1; r <= scanMaxRow; r++) {
+    for (let c = 1; c <= maxColIndex; c++) {
+      const eff = getEffectiveText(r, c);
+      // Only examine top-left of merged regions to avoid duplicates
+      if (eff.topRow !== r || eff.leftCol !== c) continue;
+      const norm = eff.text.replace(/\s+/g, ' ').trim().toUpperCase();
+      if (!norm) continue;
+
+      // Date detection: "Dated" label with empty or date adjacent right cell
+      if (!detectedDateCell && /\bDATED\b/i.test(norm)) {
+        if (/^DATED\s*[:.\-]?\s*$/i.test(norm)) {
+          const nextCol = eff.rightCol + 1;
+          const nextEff = getEffectiveText(r, nextCol);
+          detectedDateCell = `${indexToColLetter(nextEff.leftCol)}${nextEff.topRow}`;
+        }
+      }
+
+      // Column headers
+      if (!feederCol && (norm.includes('NAME OF 33 KV FEEDER') || norm.includes('NAME OF 33KV FEEDER'))) {
+        feederCol = indexToColLetter(eff.leftCol);
+        feederHeaderBottom = eff.bottomRow;
+      }
+      if (!scheduledCol && norm.includes('SCHEDULED')) {
+        scheduledCol = indexToColLetter(eff.leftCol);
+        scheduledHeaderBottom = eff.bottomRow;
+      }
+      if (!actualSupplyCol && norm.includes('ACTUAL SUPPLY')) {
+        actualSupplyCol = indexToColLetter(eff.leftCol);
+        actualHeaderBottom = eff.bottomRow;
+      }
+      if (!reasonCol && norm.includes('REASON')) {
+        reasonCol = indexToColLetter(eff.leftCol);
+        reasonHeaderBottom = eff.bottomRow;
+      }
+      if (!remarksCol && norm.includes('REMARKS')) {
+        remarksCol = indexToColLetter(eff.leftCol);
+        remarksHeaderBottom = eff.bottomRow;
+      }
+    }
+  }
+
+  const detectedMapping: ColumnMapping = {
+    feederCol: overrideMapping?.feederCol !== undefined ? overrideMapping.feederCol : feederCol,
+    scheduledCol: overrideMapping?.scheduledCol !== undefined ? overrideMapping.scheduledCol : scheduledCol,
+    actualSupplyCol: overrideMapping?.actualSupplyCol !== undefined ? overrideMapping.actualSupplyCol : actualSupplyCol,
+    reasonCol: overrideMapping?.reasonCol !== undefined ? overrideMapping.reasonCol : reasonCol,
+    remarksCol: overrideMapping?.remarksCol !== undefined ? overrideMapping.remarksCol : remarksCol,
+    dateCell: overrideMapping?.dateCell !== undefined ? overrideMapping.dateCell : detectedDateCell,
+  };
+
+  const missingFields: string[] = [];
+  if (!detectedMapping.feederCol) missingFields.push('Feeder Name column');
+  if (!detectedMapping.actualSupplyCol) missingFields.push('Actual Supply column');
+  if (!detectedMapping.reasonCol) missingFields.push('Reason column');
+  if (!detectedMapping.remarksCol) missingFields.push('Remarks column');
+  if (!detectedMapping.dateCell) missingFields.push('Date cell');
+
+  const headerBottomRow = Math.max(
+    feederHeaderBottom,
+    scheduledHeaderBottom,
+    actualHeaderBottom,
+    reasonHeaderBottom,
+    remarksHeaderBottom
+  );
+
+  // Scan feeder rows in detected feederCol
+  const sheetFeederRows: SheetFeederRowInfo[] = [];
+  const feederColIdx = colLetterToIndex(detectedMapping.feederCol);
+  if (feederColIdx > 0) {
+    const startRow = headerBottomRow > 0 ? headerBottomRow + 1 : 1;
+    for (let r = startRow; r <= maxRow; r++) {
+      const eff = getEffectiveText(r, feederColIdx);
+      if (eff.topRow !== r || eff.leftCol !== feederColIdx) continue;
+      const cbNo = extractCbNumber(eff.text);
+      if (cbNo) {
+        sheetFeederRows.push({
+          rowNum: r,
+          cbNo,
+          feederCellText: eff.text.trim(),
+          feederCellRef: `${detectedMapping.feederCol}${r}`,
+        });
+      }
+    }
+  }
+
+  // Match app entries against sheet feeder rows
+  const sheetByCb = new Map<string, SheetFeederRowInfo>();
+  for (const sRow of sheetFeederRows) {
+    if (!sheetByCb.has(sRow.cbNo)) {
+      sheetByCb.set(sRow.cbNo, sRow);
+    }
+  }
+
+  const appByCb = new Map<string, App33KvEntry>();
+  for (const aEntry of appEntries) {
+    if (aEntry.cbNo && !appByCb.has(aEntry.cbNo)) {
+      appByCb.set(aEntry.cbNo, aEntry);
+    }
+  }
+
+  const matchedRows: PreviewRowItem[] = [];
+  const missingInSheet: App33KvEntry[] = [];
+
+  for (const aEntry of appEntries) {
+    const sRow = sheetByCb.get(aEntry.cbNo);
+    if (sRow) {
+      matchedRows.push({
+        cbNo: aEntry.cbNo,
+        sheetRowNum: sRow.rowNum,
+        templateFeederText: sRow.feederCellText,
+        actualSupply: aEntry.actualSupply,
+        reason: aEntry.reason,
+        remarks: aEntry.remarks,
+      });
+    } else {
+      missingInSheet.push(aEntry);
+    }
+  }
+
+  const extraInSheet = sheetFeederRows.filter((sRow) => !appByCb.has(sRow.cbNo));
+
+  // Build warnings per Section 5
+  const warnings: string[] = [];
+
+  // (c) Missing column or date cell
+  if (missingFields.length > 0) {
+    warnings.push(
+      `Ye jagah sheet me auto-detect nahi hui: ${missingFields.join(', ')}. Neeche dropdown/box se khud chunein.`
+    );
+  }
+
+  // (d) No CB numbers found in chosen sheet
+  if (detectedMapping.feederCol && sheetFeederRows.length === 0) {
+    warnings.push(
+      `Chuni hui sheet "${sheet.name}" me "(CB-n)" wale feeder rows nahi mile — galat sheet ho sakti hai.`
+    );
+  } else if (!detectedMapping.feederCol) {
+    warnings.push(
+      `Feeder column nahi mila, isliye sheet me CB number rows dhoondi nahi ja sakin.`
+    );
+  }
+
+  // (a) App 33 kV feeders not found in sheet
+  if (missingInSheet.length > 0 && sheetFeederRows.length > 0) {
+    const list = missingInSheet.map((e) => `CB-${e.cbNo} (${e.feederName})`).join(', ');
+    warnings.push(`App ke ye 33 kV feeder is sheet me nahi mile: ${list}.`);
+  }
+
+  // (b) Sheet CBs not in app 33 kV report
+  if (extraInSheet.length > 0) {
+    const list = extraInSheet.map((s) => `CB-${s.cbNo} (Row ${s.rowNum})`).join(', ');
+    warnings.push(`Sheet me ye CB app ki 33 kV report me nahi hain (inhe nahi chheda jayega): ${list}.`);
+  }
+
+  const availableColumns = Array.from({ length: Math.max(maxColIndex + 2, 12) }, (_, idx) =>
+    indexToColLetter(idx + 1)
+  );
+
+  return {
+    sheetName: sheet.name,
+    sheetPath: sheet.path,
+    detectedMapping,
+    missingFields,
+    availableColumns,
+    headerBottomRow,
+    sheetFeederRows,
+    matchedRows,
+    warnings,
+  };
+}
+
+function getOrCreateRowElement(wsDoc: Document, sheetDataEl: Element, rowNum: number, ns: string): Element {
+  const rowEls = sheetDataEl.getElementsByTagNameNS('*', 'row');
+  const rows = rowEls.length > 0 ? rowEls : sheetDataEl.getElementsByTagName('row');
+  let insertBeforeEl: Element | null = null;
+
+  for (let i = 0; i < rows.length; i++) {
+    const rEl = rows[i];
+    const rAttr = parseInt(rEl.getAttribute('r') ?? '0', 10);
+    if (rAttr === rowNum) return rEl;
+    if (rAttr > rowNum && !insertBeforeEl) {
+      insertBeforeEl = rEl;
+    }
+  }
+
+  const newRow = wsDoc.createElementNS(ns, 'row');
+  newRow.setAttribute('r', String(rowNum));
+  if (insertBeforeEl) {
+    sheetDataEl.insertBefore(newRow, insertBeforeEl);
+  } else {
+    sheetDataEl.appendChild(newRow);
+  }
+  return newRow;
+}
+
+function getOrCreateCellElement(
+  wsDoc: Document,
+  rowEl: Element,
+  colLetter: string,
+  rowNum: number,
+  ns: string
+): { cellEl: Element; existed: boolean } {
+  const targetRef = `${colLetter.toUpperCase()}${rowNum}`;
+  const targetColIdx = colLetterToIndex(colLetter);
+
+  const cEls = rowEl.getElementsByTagNameNS('*', 'c');
+  const cells = cEls.length > 0 ? cEls : rowEl.getElementsByTagName('c');
+  let insertBeforeEl: Element | null = null;
+
+  for (let i = 0; i < cells.length; i++) {
+    const cEl = cells[i];
+    const ref = (cEl.getAttribute('r') ?? '').toUpperCase();
+    if (ref === targetRef) {
+      return { cellEl: cEl, existed: true };
+    }
+    const parsed = parseCellRef(ref);
+    if (parsed && parsed.colIndex > targetColIdx && !insertBeforeEl) {
+      insertBeforeEl = cEl;
+    }
+  }
+
+  const newCell = wsDoc.createElementNS(ns, 'c');
+  newCell.setAttribute('r', targetRef);
+  if (insertBeforeEl) {
+    rowEl.insertBefore(newCell, insertBeforeEl);
+  } else {
+    rowEl.appendChild(newCell);
+  }
+  return { cellEl: newCell, existed: false };
+}
+
+function clearCellChildrenAndFormula(cellEl: Element): boolean {
+  let hadFormula = false;
+  const children = Array.from(cellEl.childNodes);
+  for (const child of children) {
+    if (child.nodeType === 1) {
+      const localName = (child as Element).localName || child.nodeName.split(':').pop();
+      if (localName === 'f') {
+        hadFormula = true;
+        cellEl.removeChild(child);
+      } else if (localName === 'v' || localName === 'is') {
+        cellEl.removeChild(child);
+      }
+    }
+  }
+  return hadFormula;
+}
+
+function setCellNumericValue(wsDoc: Document, cellEl: Element, numericValue: number, ns: string): boolean {
+  const hadFormula = clearCellChildrenAndFormula(cellEl);
+  cellEl.removeAttribute('t');
+  const vEl = wsDoc.createElementNS(ns, 'v');
+  vEl.textContent = String(numericValue);
+  cellEl.appendChild(vEl);
+  return hadFormula;
+}
+
+function setCellInlineString(wsDoc: Document, cellEl: Element, text: string, ns: string): boolean {
+  const hadFormula = clearCellChildrenAndFormula(cellEl);
+  if (text === '') {
+    cellEl.removeAttribute('t');
+    return hadFormula;
+  }
+  cellEl.setAttribute('t', 'inlineStr');
+  const isEl = wsDoc.createElementNS(ns, 'is');
+  const tEl = wsDoc.createElementNS(ns, 't');
+  if (/^\s|\s$/.test(text)) {
+    tEl.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+  }
+  tEl.textContent = text;
+  isEl.appendChild(tEl);
+  cellEl.appendChild(isEl);
+  return hadFormula;
+}
+
+function serializeWithOriginalHeader(originalXml: string, doc: Document): string {
+  const serializer = new XMLSerializer();
+  let serialized = serializer.serializeToString(doc);
+  const originalDecl = originalXml.match(/^<\?xml[^?]*\?>\s*/)?.[0];
+  if (!serialized.startsWith('<?xml')) {
+    serialized = (originalDecl || '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n') + serialized;
+  }
+  return serialized;
+}
+
+function setWorkbookFullCalcOnLoad(wbXml: string): string {
+  const wbDoc = parseXml(wbXml);
+  const ns = wbDoc.documentElement.namespaceURI || 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  let calcPr = wbDoc.getElementsByTagNameNS('*', 'calcPr')[0] ?? wbDoc.getElementsByTagName('calcPr')[0];
+  if (!calcPr) {
+    calcPr = wbDoc.createElementNS(ns, 'calcPr');
+    const extLst = wbDoc.getElementsByTagNameNS('*', 'extLst')[0] ?? wbDoc.getElementsByTagName('extLst')[0];
+    if (extLst && extLst.parentNode === wbDoc.documentElement) {
+      wbDoc.documentElement.insertBefore(calcPr, extLst);
+    } else {
+      wbDoc.documentElement.appendChild(calcPr);
+    }
+  }
+  calcPr.setAttribute('fullCalcOnLoad', '1');
+  return serializeWithOriginalHeader(wbXml, wbDoc);
+}
+
+function removeCalcChainArtifacts(zip: JSZip): void {
+  // 1. Remove xl/calcChain.xml (or any calcChain.xml entry)
+  const calcPaths = Object.keys(zip.files).filter((p) =>
+    p.toLowerCase().endsWith('calcchain.xml')
+  );
+  for (const p of calcPaths) {
+    zip.remove(p);
+  }
+
+  // Note: content types and workbook rels updates happen asynchronously below
+}
+
+export interface FillExcelResult {
+  blob: Blob;
+  updatedCellCount: number;
+  removedFormulaCount: number;
+}
+
+export async function generateFilledWorkbook(
+  originalBuffer: ArrayBuffer,
+  analysis: SheetAnalysis,
+  mapping: ColumnMapping,
+  dateValue: string
+): Promise<FillExcelResult> {
+  const zip = await JSZip.loadAsync(originalBuffer);
+
+  const wsFile = zip.file(analysis.sheetPath);
+  if (!wsFile) {
+    throw new Error(`Chuni hui sheet "${analysis.sheetPath}" workbook me nahi mili.`);
+  }
+
+  const originalWsXml = await wsFile.async('text');
+  const wsDoc = parseXml(originalWsXml);
+  const ns = wsDoc.documentElement.namespaceURI || 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const sheetDataEl = wsDoc.getElementsByTagNameNS('*', 'sheetData')[0] ?? wsDoc.getElementsByTagName('sheetData')[0];
+  if (!sheetDataEl) {
+    throw new Error('Sheet XML me sheetData nahi mila.');
+  }
+
+  let updatedCellCount = 0;
+  let removedFormulaCount = 0;
+
+  // 1. Update Date cell if mapped
+  if (mapping.dateCell.trim()) {
+    const parsedDateRef = parseCellRef(mapping.dateCell);
+    if (!parsedDateRef) {
+      throw new Error(`Date cell reference "${mapping.dateCell}" valid nahi hai (jaise F2 likho).`);
+    }
+    const rowEl = getOrCreateRowElement(wsDoc, sheetDataEl, parsedDateRef.row, ns);
+    const { cellEl } = getOrCreateCellElement(wsDoc, rowEl, parsedDateRef.col, parsedDateRef.row, ns);
+    const hadFormula = setCellInlineString(wsDoc, cellEl, dateValue, ns);
+    if (hadFormula) removedFormulaCount++;
+    updatedCellCount++;
+  }
+
+  // 2. Update matched feeder rows (Actual Supply, Reason, Remarks ONLY)
+  const supplyCol = mapping.actualSupplyCol.trim().toUpperCase();
+  const reasonCol = mapping.reasonCol.trim().toUpperCase();
+  const remarksCol = mapping.remarksCol.trim().toUpperCase();
+
+  for (const item of analysis.matchedRows) {
+    const rowEl = getOrCreateRowElement(wsDoc, sheetDataEl, item.sheetRowNum, ns);
+
+    if (supplyCol) {
+      const numVal = Number(item.actualSupply);
+      if (Number.isNaN(numVal)) {
+        throw new Error(`CB-${item.cbNo} ki supply "${item.actualSupply}" valid number nahi hai.`);
+      }
+      const { cellEl } = getOrCreateCellElement(wsDoc, rowEl, supplyCol, item.sheetRowNum, ns);
+      const hadFormula = setCellNumericValue(wsDoc, cellEl, numVal, ns);
+      if (hadFormula) removedFormulaCount++;
+      updatedCellCount++;
+    }
+
+    if (reasonCol) {
+      const { cellEl, existed } = getOrCreateCellElement(wsDoc, rowEl, reasonCol, item.sheetRowNum, ns);
+      if (item.reason !== '' || existed) {
+        const hadFormula = setCellInlineString(wsDoc, cellEl, item.reason, ns);
+        if (hadFormula) removedFormulaCount++;
+        updatedCellCount++;
+      } else {
+        // Empty new value & cell didn't exist: remove empty newly created node so sheet stays clean
+        rowEl.removeChild(cellEl);
+      }
+    }
+
+    if (remarksCol) {
+      const { cellEl, existed } = getOrCreateCellElement(wsDoc, rowEl, remarksCol, item.sheetRowNum, ns);
+      if (item.remarks !== '' || existed) {
+        const hadFormula = setCellInlineString(wsDoc, cellEl, item.remarks, ns);
+        if (hadFormula) removedFormulaCount++;
+        updatedCellCount++;
+      } else {
+        rowEl.removeChild(cellEl);
+      }
+    }
+  }
+
+  // Write ONLY the modified sheet XML back
+  const updatedWsXml = serializeWithOriginalHeader(originalWsXml, wsDoc);
+  zip.file(analysis.sheetPath, updatedWsXml);
+
+  // Set fullCalcOnLoad="1" in xl/workbook.xml
+  const wbFile = zip.file('xl/workbook.xml');
+  if (wbFile) {
+    const originalWbXml = await wbFile.async('text');
+    zip.file('xl/workbook.xml', setWorkbookFullCalcOnLoad(originalWbXml));
+  }
+
+  // If any formula cell was overwritten with a value, remove calcChain.xml & its references
+  if (removedFormulaCount > 0) {
+    removeCalcChainArtifacts(zip);
+
+    const ctFile = zip.file('[Content_Types].xml');
+    if (ctFile) {
+      const originalCtXml = await ctFile.async('text');
+      const ctDoc = parseXml(originalCtXml);
+      const overrides = ctDoc.getElementsByTagNameNS('*', 'Override');
+      const list = Array.from(overrides.length > 0 ? overrides : ctDoc.getElementsByTagName('Override'));
+      for (const el of list) {
+        const partName = (el.getAttribute('PartName') ?? '').toLowerCase();
+        if (partName.endsWith('/calcchain.xml') || partName === '/xl/calcchain.xml') {
+          el.parentNode?.removeChild(el);
+        }
+      }
+      zip.file('[Content_Types].xml', serializeWithOriginalHeader(originalCtXml, ctDoc));
+    }
+
+    const relsFile = zip.file('xl/_rels/workbook.xml.rels');
+    if (relsFile) {
+      const originalRelsXml = await relsFile.async('text');
+      const relsDoc = parseXml(originalRelsXml);
+      const rels = relsDoc.getElementsByTagNameNS('*', 'Relationship');
+      const list = Array.from(rels.length > 0 ? rels : relsDoc.getElementsByTagName('Relationship'));
+      for (const el of list) {
+        const target = (el.getAttribute('Target') ?? '').toLowerCase();
+        const type = (el.getAttribute('Type') ?? '').toLowerCase();
+        if (target.endsWith('calcchain.xml') || type.endsWith('/calcchain')) {
+          el.parentNode?.removeChild(el);
+        }
+      }
+      zip.file('xl/_rels/workbook.xml.rels', serializeWithOriginalHeader(originalRelsXml, relsDoc));
+    }
+  }
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    compression: 'DEFLATE',
+  });
+
+  return {
+    blob,
+    updatedCellCount,
+    removedFormulaCount,
+  };
+}
+
+===================== src/utils/pdfExport.ts =====================
+import { jsPDF } from 'jspdf';
+import {
+  AppCustomization,
+  FeederRow,
+  RegisterBlock,
+  RegisterBuiltInSectionId,
+  Report33Row,
+} from '../types/substation';
+
+interface PdfColumnDef {
+  id: string;
+  groupTitle: string;
+  subTitle: string;
+  widthWeight: number;
+  align: 'left' | 'center' | 'right';
+}
+
+function buildRegisterPdfColumns(customization: AppCustomization): PdfColumnDef[] {
+  const cols: PdfColumnDef[] = [];
+  const headerMap = new Map(
+    customization.registerBuiltInHeaders.map((h) => [h.id, h])
+  );
+
+  const isVisible = (id: RegisterBuiltInSectionId) =>
+    headerMap.get(id)?.visible !== false;
+  const labelOf = (id: RegisterBuiltInSectionId, fallback: string) =>
+    headerMap.get(id)?.label || fallback;
+
+  if (isVisible('cb')) {
+    cols.push({ id: 'cb', groupTitle: '', subTitle: labelOf('cb', 'CB'), widthWeight: 1.3, align: 'left' });
+  }
+  if (isVisible('trip')) {
+    const g = labelOf('trip', 'ट्रिपिंग');
+    cols.push({ id: 'trip_se', groupTitle: g, subTitle: 'से', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'trip_tak', groupTitle: g, subTitle: 'तक', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'trip_dur', groupTitle: g, subTitle: 'अवधि', widthWeight: 0.95, align: 'center' });
+  }
+  if (isVisible('bd')) {
+    const g = labelOf('bd', 'ब्रेक डाउन');
+    cols.push({ id: 'bd_se', groupTitle: g, subTitle: 'से', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'bd_tak', groupTitle: g, subTitle: 'तक', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'bd_dur', groupTitle: g, subTitle: 'अवधि', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'bd_flag', groupTitle: g, subTitle: 'फ्लैग', widthWeight: 1.5, align: 'center' });
+  }
+  if (isVisible('sd')) {
+    const g = labelOf('sd', 'शट डाउन');
+    cols.push({ id: 'sd_se', groupTitle: g, subTitle: 'से', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'sd_tak', groupTitle: g, subTitle: 'तक', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'sd_dur', groupTitle: g, subTitle: 'अवधि', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'sd_reason', groupTitle: g, subTitle: 'कारण', widthWeight: 1.5, align: 'center' });
+  }
+  if (isVisible('ro')) {
+    const g = labelOf('ro', 'रोस्टिंग / CB open / Free');
+    cols.push({ id: 'ro_se', groupTitle: g, subTitle: 'से', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'ro_tak', groupTitle: g, subTitle: 'तक', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'ro_dur', groupTitle: g, subTitle: 'अवधि', widthWeight: 0.95, align: 'center' });
+    cols.push({ id: 'ro_type', groupTitle: g, subTitle: 'प्रकार', widthWeight: 0.9, align: 'center' });
+  }
+  if (isVisible('totalWithRo')) {
+    cols.push({
+      id: 'totalWithRo',
+      groupTitle: '',
+      subTitle: labelOf('totalWithRo', 'कुल व्यवधान RO सहित'),
+      widthWeight: 1.4,
+      align: 'center',
+    });
+  }
+  if (isVisible('totalWithoutRo')) {
+    cols.push({
+      id: 'totalWithoutRo',
+      groupTitle: '',
+      subTitle: labelOf('totalWithoutRo', 'कुल व्यवधान RO छोड़कर'),
+      widthWeight: 1.4,
+      align: 'center',
+    });
+  }
+  if (isVisible('usefulSupply')) {
+    cols.push({
+      id: 'usefulSupply',
+      groupTitle: '',
+      subTitle: labelOf('usefulSupply', 'उपयोगी आपूर्ति'),
+      widthWeight: 1.3,
+      align: 'center',
+    });
+  }
+
+  for (const custom of customization.customRegisterColumns) {
+    cols.push({
+      id: `custom:${custom.id}`,
+      groupTitle: custom.groupHeader,
+      subTitle: custom.header,
+      widthWeight: 1.35,
+      align: 'center',
+    });
+  }
+
+  return cols;
+}
+
+function drawWrappedCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  lineHeight: number,
+  align: 'left' | 'center' | 'right' = 'center'
+) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let curr = '';
+  const maxTextW = Math.max(20, w - 10);
+
+  for (const word of words) {
+    const test = curr ? `${curr} ${word}` : word;
+    if (ctx.measureText(test).width <= maxTextW) {
+      curr = test;
+    } else {
+      if (curr) lines.push(curr);
+      curr = word;
+    }
+  }
+  if (curr) lines.push(curr);
+  if (lines.length === 0) return;
+
+  const totalH = lines.length * lineHeight;
+  let startY = y + (h - totalH) / 2 + lineHeight * 0.78;
+  for (const line of lines) {
+    let drawX = x + w / 2;
+    if (align === 'left') {
+      ctx.textAlign = 'left';
+      drawX = x + 6;
+    } else if (align === 'right') {
+      ctx.textAlign = 'right';
+      drawX = x + w - 6;
+    } else {
+      ctx.textAlign = 'center';
+    }
+    ctx.fillText(line, drawX, startY, maxTextW);
+    startY += lineHeight;
+  }
+}
+
+function createCanvasPage(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2100;
+  canvas.height = 1485;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('PDF canvas initialize nahi ho saka.');
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  return { canvas, ctx };
+}
+
+export function generateRegisterPdfBlob(
+  date: string,
+  registerBlocks: RegisterBlock[],
+  customization: AppCustomization,
+  feeders: FeederRow[] = []
+): Blob {
+  const cols = buildRegisterPdfColumns(customization);
+  if (cols.length === 0) {
+    throw new Error('Register me kam se kam ek column visible hona chahiye.');
+  }
+
+  const pageW = 2100;
+  const pageH = 1485;
+  const marginX = 52;
+  const marginTop = 52;
+  const marginBottom = 52;
+  const usableW = pageW - marginX * 2;
+  const totalWeight = cols.reduce((s, c) => s + c.widthWeight, 0);
+  const colWidths = cols.map((c) => (c.widthWeight / totalWeight) * usableW);
+
+  const fontFamily = '"Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
+  const pages: HTMLCanvasElement[] = [];
+
+  let { canvas, ctx } = createCanvasPage();
+  let y = marginTop;
+
+  const drawPageTitle = () => {
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 30px ${fontFamily}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('Substation Daily Register', marginX, y + 28);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `600 22px ${fontFamily}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`Dated: ${date || '—'}`, pageW - marginX, y + 28);
+
+    y += 46;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(marginX, y);
+    ctx.lineTo(pageW - marginX, y);
+    ctx.stroke();
+    y += 16;
+  };
+
+  const drawTableHeader = () => {
+    const groupH = 38;
+    const subH = 54;
+    let x = marginX;
+    let i = 0;
+
+    while (i < cols.length) {
+      const c = cols[i];
+      if (!c.groupTitle) {
+        const w = colWidths[i];
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(x, y, w, groupH + subH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, w, groupH + subH);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `700 17px ${fontFamily}`;
+        drawWrappedCenteredText(ctx, c.subTitle, x, y, w, groupH + subH, 21, 'center');
+        x += w;
+        i++;
+      } else {
+        // Group consecutive columns with same groupTitle
+        let j = i;
+        let groupW = 0;
+        while (j < cols.length && cols[j].groupTitle === c.groupTitle) {
+          groupW += colWidths[j];
+          j++;
+        }
+
+        // Top group cell
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(x, y, groupW, groupH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, groupW, groupH);
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `700 17px ${fontFamily}`;
+        drawWrappedCenteredText(ctx, c.groupTitle, x, y, groupW, groupH, 20, 'center');
+
+        // Sub-header cells
+        let subX = x;
+        for (let k = i; k < j; k++) {
+          const sw = colWidths[k];
+          ctx.fillStyle = '#f1f5f9';
+          ctx.fillRect(subX, y + groupH, sw, subH);
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(subX, y + groupH, sw, subH);
+          ctx.fillStyle = '#1e293b';
+          ctx.font = `600 16px ${fontFamily}`;
+          drawWrappedCenteredText(ctx, cols[k].subTitle, subX, y + groupH, sw, subH, 19, 'center');
+          subX += sw;
+        }
+
+        x += groupW;
+        i = j;
+      }
+    }
+
+    y += groupH + subH;
+  };
+
+  const ensureSpace = (neededH: number) => {
+    if (y + neededH > pageH - marginBottom - 30) {
+      pages.push(canvas);
+      const next = createCanvasPage();
+      canvas = next.canvas;
+      ctx = next.ctx;
+      y = marginTop;
+      drawPageTitle();
+      drawTableHeader();
+    }
+  };
+
+  drawPageTitle();
+  drawTableHeader();
+
+  // If no valid events exist, print every feeder with '-' in outage columns and '2400' useful supply
+  type PrintableRow = {
+    cbDisplay: string;
+    trip: { se: string; tak: string; dur: string } | null;
+    bd: { se: string; tak: string; dur: string; flag: string } | null;
+    sd: { se: string; tak: string; dur: string; reason: string } | null;
+    ro: { se: string; tak: string; dur: string; type: string } | null;
+    totalWithRo: string;
+    totalWithoutRo: string;
+    usefulSupply: string;
+    customValues: Record<string, string>;
+  };
+  type PrintableBlock = {
+    heading: string;
+    note: string;
+    rows: PrintableRow[];
+  };
+
+  const effectiveBlocks: PrintableBlock[] =
+    registerBlocks.length > 0
+      ? registerBlocks
+      : feeders
+          .filter((f) => f.cbNo.trim() !== '' || f.name.trim() !== '')
+          .map((f) => {
+            const cbNo = f.cbNo.trim();
+            const name = f.name.trim();
+            const customValues: Record<string, string> = {};
+            for (const ccol of customization.customRegisterColumns) {
+              customValues[ccol.id] = '-';
+            }
+            return {
+              heading: name
+                ? cbNo
+                  ? `► CB-${cbNo} ${name}`
+                  : `► ${name}`
+                : `► CB-${cbNo}`,
+              note: '',
+              rows: [
+                {
+                  cbDisplay: cbNo ? `CB-${cbNo}` : name,
+                  trip: { se: '-', tak: '-', dur: '-' },
+                  bd: { se: '-', tak: '-', dur: '-', flag: '-' },
+                  sd: { se: '-', tak: '-', dur: '-', reason: '-' },
+                  ro: { se: '-', tak: '-', dur: '-', type: '-' },
+                  totalWithRo: '-',
+                  totalWithoutRo: '-',
+                  usefulSupply: '2400',
+                  customValues,
+                },
+              ],
+            };
+          });
+
+  if (effectiveBlocks.length === 0) {
+    ctx.fillStyle = '#475569';
+    ctx.font = `500 22px ${fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Koi feeder list me nahi mila.', pageW / 2, y + 60);
+  } else {
+    const feederPalette = [
+      { bg: '#dbeafe', text: '#1e3a8a', border: '#93c5fd', accent: '#2563eb' }, // Blue
+      { bg: '#d1fae5', text: '#065f46', border: '#6ee7b7', accent: '#059669' }, // Emerald
+      { bg: '#fef3c7', text: '#92400e', border: '#fcd34d', accent: '#d97706' }, // Amber
+      { bg: '#ffe4e6', text: '#9f1239', border: '#fda4af', accent: '#e11d48' }, // Rose
+      { bg: '#ede9fe', text: '#5b21b6', border: '#c4b5fd', accent: '#7c3aed' }, // Violet
+      { bg: '#cffafe', text: '#155e75', border: '#67e8f9', accent: '#0891b2' }, // Cyan
+    ];
+    for (let blockIdx = 0; blockIdx < effectiveBlocks.length; blockIdx++) {
+      const block = effectiveBlocks[blockIdx];
+      const pal = feederPalette[blockIdx % feederPalette.length];
+      const headingH = 38;
+      const noteH = block.note ? 34 : 0;
+      const rowH = 44;
+
+      ensureSpace(headingH + noteH + rowH);
+
+      // Colorful Block Heading Row
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(marginX, y, usableW, headingH);
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(marginX, y, 8, headingH);
+      ctx.strokeStyle = pal.border;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(marginX, y, usableW, headingH);
+      ctx.fillStyle = pal.text;
+      ctx.font = `700 18px ${fontFamily}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(block.heading, marginX + 18, y + 25, usableW - 30);
+      y += headingH;
+
+      // Optional Note Row
+      if (block.note) {
+        ctx.fillStyle = '#fffbeb';
+        ctx.fillRect(marginX, y, usableW, noteH);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(marginX, y, usableW, noteH);
+        ctx.fillStyle = '#78350f';
+        ctx.font = `600 16px ${fontFamily}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(block.note, marginX + 12, y + 22, usableW - 24);
+        y += noteH;
+      }
+
+      // Data Rows
+      for (const row of block.rows) {
+        ensureSpace(rowH);
+        let x = marginX;
+        for (let ci = 0; ci < cols.length; ci++) {
+          const col = cols[ci];
+          const w = colWidths[ci];
+          let val = '';
+          switch (col.id) {
+            case 'cb': val = row.cbDisplay; break;
+            case 'trip_se': val = row.trip?.se ?? ''; break;
+            case 'trip_tak': val = row.trip?.tak ?? ''; break;
+            case 'trip_dur': val = row.trip?.dur ?? ''; break;
+            case 'bd_se': val = row.bd?.se ?? ''; break;
+            case 'bd_tak': val = row.bd?.tak ?? ''; break;
+            case 'bd_dur': val = row.bd?.dur ?? ''; break;
+            case 'bd_flag': val = row.bd?.flag ?? ''; break;
+            case 'sd_se': val = row.sd?.se ?? ''; break;
+            case 'sd_tak': val = row.sd?.tak ?? ''; break;
+            case 'sd_dur': val = row.sd?.dur ?? ''; break;
+            case 'sd_reason': val = row.sd?.reason ?? ''; break;
+            case 'ro_se': val = row.ro?.se ?? ''; break;
+            case 'ro_tak': val = row.ro?.tak ?? ''; break;
+            case 'ro_dur': val = row.ro?.dur ?? ''; break;
+            case 'ro_type': val = row.ro?.type ?? ''; break;
+            case 'totalWithRo': val = row.totalWithRo; break;
+            case 'totalWithoutRo': val = row.totalWithoutRo; break;
+            case 'usefulSupply': val = row.usefulSupply; break;
+            default:
+              if (col.id.startsWith('custom:')) {
+                val = row.customValues[col.id.slice(7)] ?? '';
+              }
+          }
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x, y, w, rowH);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x, y, w, rowH);
+
+          if (val) {
+            ctx.fillStyle = col.id === 'usefulSupply' ? '#1e40af' : '#0f172a';
+            ctx.font =
+              col.id === 'cb' ||
+              col.id === 'totalWithRo' ||
+              col.id === 'totalWithoutRo' ||
+              col.id === 'usefulSupply'
+                ? `700 17px ${fontFamily}`
+                : `500 16px ${fontFamily}`;
+            drawWrappedCenteredText(ctx, val, x, y, w, rowH, 19, col.align);
+          }
+          x += w;
+        }
+        y += rowH;
+      }
+    }
+  }
+
+  pages.push(canvas);
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  pages.forEach((pg, idx) => {
+    if (idx > 0) doc.addPage();
+    const pgCtx = pg.getContext('2d');
+    if (pgCtx) {
+      pgCtx.fillStyle = '#64748b';
+      pgCtx.font = `500 16px ${fontFamily}`;
+      pgCtx.textAlign = 'right';
+      pgCtx.fillText(`Page ${idx + 1} of ${pages.length}`, pageW - marginX, pageH - 22);
+    }
+    const imgData = pg.toDataURL('image/jpeg', 0.92);
+    doc.addImage(imgData, 'JPEG', 0, 0, 297, 210);
+  });
+
+  return doc.output('blob');
+}
+
+export function generate33KvPdfBlob(
+  date: string,
+  rows: Report33Row[],
+  customization?: AppCustomization
+): Blob {
+  const pageW = 2100;
+  const pageH = 1485;
+  const marginX = 56;
+  const marginTop = 56;
+  const marginBottom = 56;
+  const usableW = pageW - marginX * 2;
+  const fontFamily = '"Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
+
+  const builtInDefaults: Array<{
+    id:
+      | 'substation'
+      | 'feederDisplay'
+      | 'scheduledSupply'
+      | 'actualSupply'
+      | 'compensated'
+      | 'reason'
+      | 'remarks';
+    title: string;
+    baseW: number;
+    align: 'left' | 'center';
+  }> = [
+    { id: 'substation', title: 'Substation Name', baseW: 220, align: 'left' },
+    { id: 'feederDisplay', title: 'Feeder Name', baseW: 280, align: 'left' },
+    { id: 'scheduledSupply', title: 'Scheduled (hrs)', baseW: 145, align: 'center' },
+    { id: 'actualSupply', title: 'Actual Supply', baseW: 145, align: 'center' },
+    { id: 'compensated', title: 'Compensated', baseW: 135, align: 'center' },
+    { id: 'reason', title: 'Reason', baseW: 220, align: 'left' },
+    { id: 'remarks', title: 'Remarks', baseW: 720, align: 'left' },
+  ];
+
+  const headerOverrides = new Map(
+    (customization?.studio?.report33BuiltInHeaders ?? []).map((h) => [h.id, h])
+  );
+  const extraCols = customization?.studio?.extraReport33Columns ?? [];
+
+  const rawDefs: Array<{
+    key: string;
+    title: string;
+    baseW: number;
+    align: 'left' | 'center';
+    isExtra: boolean;
+    isActual: boolean;
+  }> = [];
+
+  for (const def of builtInDefaults) {
+    const ov = headerOverrides.get(def.id);
+    if (ov && ov.visible === false) continue;
+    rawDefs.push({
+      key: def.id,
+      title: ov?.label?.trim() || def.title,
+      baseW: def.baseW,
+      align: def.align,
+      isExtra: false,
+      isActual: def.id === 'actualSupply',
+    });
+  }
+
+  for (const ex of extraCols) {
+    rawDefs.push({
+      key: ex.key,
+      title: ex.label,
+      baseW: ex.widthPx > 0 ? Math.max(120, Math.min(340, ex.widthPx * 1.4)) : 180,
+      align: ex.kind === 'number' || ex.kind === 'formula' ? 'center' : 'left',
+      isExtra: true,
+      isActual: false,
+    });
+  }
+
+  if (rawDefs.length === 0) {
+    rawDefs.push({
+      key: 'feederDisplay',
+      title: 'Feeder Name',
+      baseW: usableW,
+      align: 'left',
+      isExtra: false,
+      isActual: false,
+    });
+  }
+
+  const totalBaseW = rawDefs.reduce((s, c) => s + c.baseW, 0) || usableW;
+  const scale = usableW / totalBaseW;
+  const colDefs = rawDefs.map((c) => ({
+    ...c,
+    w: Math.floor(c.baseW * scale),
+  }));
+  const widthDiff = usableW - colDefs.reduce((s, c) => s + c.w, 0);
+  if (colDefs.length > 0 && widthDiff !== 0) {
+    colDefs[colDefs.length - 1].w += widthDiff;
+  }
+
+  const pages: HTMLCanvasElement[] = [];
+  let { canvas, ctx } = createCanvasPage();
+  let y = marginTop;
+
+  const drawHeader = () => {
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 28px ${fontFamily}`;
+    ctx.textAlign = 'left';
+    ctx.fillText('DETAILS OF 33 KV FEEDERS HAVING LESS THAN SCHEDULED SUPPLY', marginX, y + 26);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `600 21px ${fontFamily}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`Dated: ${date || '—'}`, pageW - marginX, y + 26);
+    y += 48;
+
+    let x = marginX;
+    const thH = 54;
+    for (const c of colDefs) {
+      ctx.fillStyle = c.isExtra ? '#e0e7ff' : '#e2e8f0';
+      ctx.fillRect(x, y, c.w, thH);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, c.w, thH);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 17px ${fontFamily}`;
+      drawWrappedCenteredText(ctx, c.title, x, y, c.w, thH, 20, 'center');
+      x += c.w;
+    }
+    y += thH;
+  };
+
+  drawHeader();
+
+  for (const r of rows) {
+    const vals = colDefs.map((c) => {
+      if (c.isExtra) return r.extraValues?.[c.key] ?? '';
+      return String((r as unknown as Record<string, string | undefined>)[c.key] ?? '');
+    });
+
+    // Estimate max lines across all columns so row height wraps cleanly
+    ctx.font = `500 17px ${fontFamily}`;
+    let maxLines = 1;
+    for (let i = 0; i < colDefs.length; i++) {
+      const colW = Math.max(40, colDefs[i].w - 16);
+      const words = (vals[i] || '').split(/\s+/).filter(Boolean);
+      let lines = 1;
+      let curr = '';
+      for (const word of words) {
+        const test = curr ? `${curr} ${word}` : word;
+        if (ctx.measureText(test).width <= colW) {
+          curr = test;
+        } else {
+          lines++;
+          curr = word;
+        }
+      }
+      if (lines > maxLines) maxLines = lines;
+    }
+    const rowH = Math.max(48, maxLines * 24 + 20);
+
+    if (y + rowH > pageH - marginBottom - 30) {
+      pages.push(canvas);
+      const next = createCanvasPage();
+      canvas = next.canvas;
+      ctx = next.ctx;
+      y = marginTop;
+      drawHeader();
+    }
+
+    let x = marginX;
+    for (let i = 0; i < colDefs.length; i++) {
+      const c = colDefs[i];
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x, y, c.w, rowH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, c.w, rowH);
+
+      if (vals[i]) {
+        ctx.fillStyle = c.isActual && vals[i] === '24' ? '#047857' : '#0f172a';
+        ctx.font =
+          c.key === 'substation' || c.key === 'feederDisplay' || c.isActual
+            ? `700 17px ${fontFamily}`
+            : `500 17px ${fontFamily}`;
+        drawWrappedCenteredText(ctx, vals[i], x, y, c.w, rowH, 23, c.align);
+      }
+      x += c.w;
+    }
+    y += rowH;
+  }
+
+  pages.push(canvas);
+
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  pages.forEach((pg, idx) => {
+    if (idx > 0) doc.addPage();
+    const pgCtx = pg.getContext('2d');
+    if (pgCtx) {
+      pgCtx.fillStyle = '#64748b';
+      pgCtx.font = `500 16px ${fontFamily}`;
+      pgCtx.textAlign = 'right';
+      pgCtx.fillText(`Page ${idx + 1} of ${pages.length}`, pageW - marginX, pageH - 22);
+    }
+    doc.addImage(pg.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 297, 210);
+  });
+
+  return doc.output('blob');
+}
+
+===================== src/types/substation.ts =====================
+export type EventTypeCode = 'TR' | 'BD' | 'TRBD' | 'SD' | 'RO' | 'OP' | 'FR' | 'JB';
+
+export type SideCode = '' | 'D' | 'T';
+
+export type EventColumnKey =
+  | 'cbNo'
+  | 'se'
+  | 'flag'
+  | 'tak'
+  | 'type'
+  | 'side'
+  | 'jackBusCb';
+
+export interface DropdownOptionItem {
+  code: string;
+  fullForm: string;
+}
+
+export type ColumnAllowedMode =
+  | 'any'
+  | 'digits_only'
+  | 'hhmm'
+  | 'letters_only'
+  | 'dropdown_only'
+  | 'regex';
+
+export interface ColumnRuleConfig {
+  key: EventColumnKey;
+  label: string;
+  required: boolean;
+  allowedMode: ColumnAllowedMode;
+  minLength: number; // 0 = no limit
+  maxLength: number; // 0 = no limit
+  customRegex: string;
+  checkOutsideDropdown: boolean;
+  disableManualEntry?: boolean;
+  customErrorMsg: string;
+}
+
+export type RegisterBuiltInSectionId =
+  | 'cb'
+  | 'trip'
+  | 'bd'
+  | 'sd'
+  | 'ro'
+  | 'totalWithRo'
+  | 'totalWithoutRo'
+  | 'usefulSupply';
+
+export interface RegisterBuiltInHeaderConfig {
+  id: RegisterBuiltInSectionId;
+  label: string;
+  visible: boolean;
+}
+
+export type CustomRegisterOperation =
+  | 'add_durations'
+  | 'subtract_from_24h'
+  | 'subtract_types'
+  | 'count_events'
+  | 'show_flags_reasons'
+  | 'static_text'
+  | 'formula';
+
+export type CustomRegisterOutputFormat = 'hhmm' | 'hours_dot' | 'minutes' | 'text';
+
+export interface CustomRegisterColumn {
+  id: string;
+  header: string;
+  groupHeader: string;
+  scope: 'per_row' | 'per_feeder';
+  operation: CustomRegisterOperation;
+  targetTypes: string[]; // event type codes e.g. ['TR', 'BD'] or ['ALL']
+  subtractTypes: string[]; // used when operation === 'subtract_types'
+  outputFormat: CustomRegisterOutputFormat;
+  staticValue: string;
+  formulaExpr?: string;
+}
+
+export interface CustomRemarkPlaceholder {
+  id: string;
+  key: string; // without braces e.g. "cb" or "myTag"
+  value: string; // replacement text or expression using built-in tokens
+}
+
+export interface CustomRemarkRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  matchType: string; // '' = Any, or 'TR','BD','TRBD','SD','RO','OP','FR', etc.
+  matchFlag: string; // '' = Any, 'NONE' = blank, or comma-separated match terms
+  matchSide: string; // '' = Any, 'D', 'T', 'NONE' = blank
+  matchCbNo: string; // '' = Any, or comma-separated CBs e.g. '1,2'
+  minDurationMin: number; // 0 = Any
+  template: string;
+}
+
+export interface RemarksTemplateConfig {
+  TR: string;
+  BD: string;
+  TRBD: string;
+  SD: string;
+  RO: string;
+  OP: string;
+  FR: string;
+  trAndBdMerged: string;
+  separator: string;
+  customPlaceholders: CustomRemarkPlaceholder[];
+  hiddenPlaceholders: string[];
+  customRules: CustomRemarkRule[];
+}
+
+export type FeederColumnKey = 'cbNo' | 'kv' | 'name' | 'hideIn33kV' | 'isJackBus';
+
+export type EventsLayoutKey = EventColumnKey | 'check';
+
+export interface CellStyleConfig {
+  /** 0 = Auto-fit to content, >0 = custom width in 16px-scale units (converted to rem) */
+  widthPx: number;
+  /** Minimum cell height in 16px-scale units (converted to rem) */
+  minHeightPx: number;
+  /** Cell font size in 16px-scale units (converted to rem so zoom scales cleanly) */
+  fontSizePx: number;
+  /** Wrap text across lines (supports multi-line wrapping) */
+  wrapText: boolean;
+  /** Auto-adjust cell height to fit all content */
+  autoHeight: boolean;
+}
+
+export interface TableLayoutConfig {
+  events: Record<EventsLayoutKey, CellStyleConfig>;
+  feeders: Record<FeederColumnKey, CellStyleConfig>;
+}
+
+export type HighlightColorTone = 'red' | 'amber' | 'emerald' | 'blue';
+
+export type CustomTabColumnKind =
+  | 'text'
+  | 'number'
+  | 'time'
+  | 'dropdown'
+  | 'checkbox'
+  | 'formula';
+
+export interface CustomTabColumn {
+  id: string;
+  key: string; // identifier used in formulas e.g. 'load', 'cb', 'status'
+  label: string;
+  kind: CustomTabColumnKind;
+  options: DropdownOptionItem[]; // for dropdown kind
+  disableManualEntry?: boolean;
+  defaultValue: string;
+  formula: string; // used when kind === 'formula'
+  widthPx: number; // 0 = auto
+  fontSizePx: number;
+  wrapText: boolean;
+}
+
+export interface CustomTabRowRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  conditionFormula: string; // e.g. "load > 100"
+  message: string;
+  color: HighlightColorTone;
+}
+
+export type CustomButtonActionType =
+  | 'add_rows'
+  | 'fill_column'
+  | 'clear_rows'
+  | 'copy_text_report'
+  | 'open_tab';
+
+export interface CustomTabActionButton {
+  id: string;
+  label: string;
+  color: 'blue' | 'emerald' | 'amber' | 'slate';
+  actionType: CustomButtonActionType;
+  targetColKey?: string;
+  valueOrFormula?: string;
+  textTemplateId?: string;
+  targetTabId?: string;
+}
+
+export interface CustomTabConfig {
+  id: string;
+  name: string;
+  description: string;
+  icon: 'table' | 'calculator' | 'file' | 'zap' | 'clipboard';
+  visible: boolean;
+  defaultRows: number;
+  maxRows: number;
+  allowAddDelete: boolean;
+  columns: CustomTabColumn[];
+  rowRules: CustomTabRowRule[];
+  actionButtons: CustomTabActionButton[];
+}
+
+export interface CustomEventColumn {
+  id: string;
+  key: string;
+  label: string;
+  kind: CustomTabColumnKind;
+  options: DropdownOptionItem[];
+  disableManualEntry?: boolean;
+  defaultValue: string;
+  formula: string;
+  widthPx: number;
+}
+
+export interface CustomEventFormulaRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  conditionFormula: string; // evaluated per Event row
+  message: string;
+  color: HighlightColorTone;
+  markInvalid: boolean; // if true, counts as Check error
+}
+
+export interface CustomTextTemplate {
+  id: string;
+  name: string;
+  source: string; // 'report33' | 'events' | 'feeders' | customTab.id
+  headerTemplate: string;
+  itemTemplate: string;
+  skipCondition: string; // formula; if truthy, row is skipped
+  itemSeparator: string;
+  footerTemplate: string;
+}
+
+export type Report33BuiltInColId =
+  | 'substation'
+  | 'feederDisplay'
+  | 'scheduledSupply'
+  | 'actualSupply'
+  | 'compensated'
+  | 'reason'
+  | 'remarks';
+
+export interface Report33BuiltInHeaderConfig {
+  id: Report33BuiltInColId;
+  label: string;
+  visible: boolean;
+}
+
+export interface CustomGlobalToken {
+  id: string;
+  key: string; // e.g. 'station', 'jeName', 'remLines'
+  value: string; // plain text, '=FORMULA', or '{=FORMULA}' / text with tokens
+  description?: string;
+}
+
+export interface AppStudioConfig {
+  eventsDefaultRows: number;
+  eventsMaxRows: number;
+  extraEventColumns: CustomEventColumn[];
+  eventFormulaRules: CustomEventFormulaRule[];
+  eventActionButtons: CustomTabActionButton[];
+  feedersMaxRows: number;
+  extraFeederColumns: CustomEventColumn[];
+  feederFormulaRules: CustomTabRowRule[];
+  report33BuiltInHeaders: Report33BuiltInHeaderConfig[];
+  extraReport33Columns: CustomEventColumn[];
+  report33RowRules: CustomTabRowRule[];
+  customTabs: CustomTabConfig[];
+  textTemplates: CustomTextTemplate[];
+  customTokens?: CustomGlobalToken[];
+}
+
+export interface AppCustomization {
+  dropdowns: {
+    flag: DropdownOptionItem[];
+    type: DropdownOptionItem[];
+    side: DropdownOptionItem[];
+  };
+  columnRules: Record<EventColumnKey, ColumnRuleConfig>;
+  registerBuiltInHeaders: RegisterBuiltInHeaderConfig[];
+  customRegisterColumns: CustomRegisterColumn[];
+  remarksTemplates: RemarksTemplateConfig;
+  tableLayout: TableLayoutConfig;
+  studio: AppStudioConfig;
+}
+
+export interface SavedExcelTemplate {
+  fileName: string;
+  base64Data: string;
+  selectedSheetPath: string;
+  selectedSheetName: string;
+  savedAt: string;
+}
+
+export interface FeederRow {
+  id: string;
+  cbNo: string;
+  kv: string;
+  name: string;
+  hideIn33kV: string; // 'N' hides from 33 kV report
+  isJackBus: string; // 'Y' marks this feeder as a Jack Bus
+  customCells?: Record<string, string>;
+}
+
+export interface EventRow {
+  id: string;
+  cbNo: string;
+  se: string;
+  flag: string;
+  tak: string;
+  type: string;
+  side: string;
+  jackBusCb: string;
+  customCells?: Record<string, string>;
+}
+
+export interface Interval {
+  start: number; // minutes from 00:00 (0..1439)
+  end: number;   // minutes from 00:00 (1..1440)
+}
+
+export interface ValidatedEvent {
+  id: string;
+  entryIndex: number;
+  isEmpty: boolean;
+  checkMessage: string;
+  isValid: boolean;
+  cbNo: string;
+  normalizedType?: EventTypeCode;
+  customTypeCode?: string;
+  seMin?: number;
+  takMin?: number;
+  seHHMM?: string;
+  takHHMM?: string;
+  flag: string;
+  side: SideCode;
+  rawSide: string;
+  resolvedJbCb?: string;
+  highlightTone?: HighlightColorTone;
+  extraCheckMessages?: string[];
+}
+
+export interface ParsedValidEvent {
+  id: string;
+  entryIndex: number;
+  cbNo: string;
+  normalizedType: EventTypeCode;
+  customTypeCode?: string;
+  seMin: number;
+  takMin: number;
+  seHHMM: string;
+  takHHMM: string;
+  flag: string;
+  side: SideCode;
+  rawSide: string;
+  resolvedJbCb?: string;
+}
+
+export interface RegisterRow {
+  cbDisplay: string;
+  trip: { se: string; tak: string; dur: string } | null;
+  bd: { se: string; tak: string; dur: string; flag: string } | null;
+  sd: { se: string; tak: string; dur: string; reason: string } | null;
+  ro: { se: string; tak: string; dur: string; type: 'RO' | 'OP' | 'FR' } | null;
+  totalWithRo: string;
+  totalWithoutRo: string;
+  usefulSupply: string;
+  customValues: Record<string, string>;
+}
+
+export interface RegisterBlock {
+  cbNo: string;
+  feederName: string;
+  heading: string;
+  note: string;
+  rows: RegisterRow[];
+}
+
+export interface Report33Row {
+  cbNo?: string;
+  substation: string;
+  feederDisplay: string;
+  scheduledSupply: string;
+  actualSupply: string;
+  compensated: string;
+  reason: string;
+  remarks: string;
+  extraValues?: Record<string, string>;
+}
+
+export interface SubstationWorkbookOutput {
+  isReportMode: boolean;
+  validatedEvents: ValidatedEvent[];
+  registerBlocks: RegisterBlock[];
+  report33Rows: Report33Row[];
+  validEventCount: number;
+  errorCount: number;
+}
+
+export interface HistoryEntry {
+  id: string;
+  date: string;
+  savedAt: string;
+  mode: string;
+  eventCount: number;
+  validEventCount: number;
+  events: EventRow[];
+  feeders: FeederRow[];
+  customTabData: Record<string, Record<string, string>[]>;
+  report33CustomCells: Record<string, Record<string, string>>;
+}
+
+export interface FullAppBackup {
+  app: 'substation-toolkit';
+  version: number;
+  exportedAt: string;
+  date: string;
+  mode: string;
+  theme?: 'light' | 'dark';
+  events: EventRow[];
+  feeders: FeederRow[];
+  customization: AppCustomization;
+  customTabData: Record<string, Record<string, string>[]>;
+  report33CustomCells: Record<string, Record<string, string>>;
+  savedTemplate: SavedExcelTemplate | null;
+  history: HistoryEntry[];
+  askSaveHistory: boolean;
+}
+
+
+===================== src/data/defaults.ts =====================
+import { EventRow, FeederRow } from '../types/substation';
+
+export function getTodayMmDdYyyy(): string {
+  const now = new Date();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  return `${mm}/${dd}/${yyyy}`;
+}
+
+export function createEmptyEventRow(index: number): EventRow {
+  return {
+    id: `ev-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+    cbNo: '',
+    se: '',
+    flag: '',
+    tak: '',
+    type: '',
+    side: '',
+    jackBusCb: '',
+  };
+}
+
+export function createEmptyFeederRow(index: number): FeederRow {
+  return {
+    id: `fd-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`,
+    cbNo: '',
+    kv: '',
+    name: '',
+    hideIn33kV: '',
+    isJackBus: '',
+  };
+}
+
+export const DEFAULT_FEEDERS: FeederRow[] = [
+  { id: 'f-1', cbNo: '72', kv: '132', name: 'Jagritivihar', hideIn33kV: 'N', isJackBus: '' },
+  { id: 'f-2', cbNo: '74', kv: '132', name: 'Shatabdinagar', hideIn33kV: 'N', isJackBus: '' },
+  { id: 'f-3', cbNo: '781', kv: '132', name: '40 mva t/f 1', hideIn33kV: 'N', isJackBus: '' },
+  { id: 'f-4', cbNo: '782', kv: '132', name: '40 mva t/f 2', hideIn33kV: 'N', isJackBus: '' },
+  { id: 'f-5', cbNo: '783', kv: '132', name: '63 mva t/f 3', hideIn33kV: 'N', isJackBus: '' },
+  { id: 'f-6', cbNo: '1', kv: '33', name: 'Civil Line', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-7', cbNo: '2', kv: '33', name: 'Ladies Park', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-8', cbNo: '3', kv: '33', name: 'Shastrinagar', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-9', cbNo: '4', kv: '33', name: 'Jagritivihar', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-10', cbNo: '5', kv: '33', name: 'University', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-11', cbNo: '6', kv: '33', name: 'Rangoli', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-12', cbNo: '7', kv: '33', name: 'Nauchandi', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-13', cbNo: '8', kv: '33', name: 'Jack Bus', hideIn33kV: 'N', isJackBus: 'Y' },
+  { id: 'f-14', cbNo: '9', kv: '33', name: 'Distric Hospital', hideIn33kV: 'Y', isJackBus: '' },
+  { id: 'f-15', cbNo: '10', kv: '33', name: 'Medical College', hideIn33kV: 'Y', isJackBus: '' },
+];
+
+export function createInitialEmptyEvents(count = 12): EventRow[] {
+  return Array.from({ length: count }, (_, i) => createEmptyEventRow(i));
+}
+
+export function createSampleEvents(): EventRow[] {
+  const sample: Omit<EventRow, 'id'>[] = [
+    { cbNo: '1', se: '0900', flag: 'PTW', tak: '1000', type: 'SD', side: 'D', jackBusCb: '' },
+    { cbNo: '1', se: '1500', flag: 'oc', tak: '1510', type: 'TR', side: '', jackBusCb: '' },
+    { cbNo: '2', se: '0615', flag: 'ef', tak: '0625', type: 'TR', side: '', jackBusCb: '' },
+    { cbNo: '2', se: '0625', flag: 'ef', tak: '0800', type: 'BD', side: 'D', jackBusCb: '' },
+    { cbNo: '2', se: '1100', flag: '', tak: '1230', type: 'RO', side: '', jackBusCb: '' },
+    { cbNo: '3', se: '0410', flag: '86', tak: '0540', type: 'TRBD', side: 'T', jackBusCb: '' },
+    { cbNo: '4', se: '1200', flag: 'oc', tak: '1300', type: 'BD', side: 'D', jackBusCb: '' },
+    { cbNo: '4', se: '1300', flag: '', tak: '0000', type: 'JB', side: '', jackBusCb: '8' },
+    { cbNo: '8', se: '1620', flag: 'oc', tak: '1635', type: 'TR', side: '', jackBusCb: '' },
+    { cbNo: '5', se: '0200', flag: '', tak: '0300', type: 'OP', side: '', jackBusCb: '' },
+    { cbNo: '5', se: '2000', flag: '', tak: '2100', type: 'free', side: '', jackBusCb: '' },
+    { cbNo: '781', se: '1400', flag: 'oc', tak: '1430', type: 'TR', side: '', jackBusCb: '' },
+  ];
+
+  const rows = sample.map((item, i) => ({
+    id: `sample-${i}-${Date.now()}`,
+    ...item,
+  }));
+
+  // Pad with a few blank rows for quick additions
+  for (let i = 0; i < 4; i++) {
+    rows.push(createEmptyEventRow(rows.length + i));
+  }
+  return rows;
+}
