@@ -16,7 +16,8 @@ object HistoryEngine {
         config: ToolkitConfig,
         savedAtIso: String,
         newId: String = "hist-${System.nanoTime()}",
-        report33CustomCells: Map<String, Map<String, String>> = emptyMap()
+        report33CustomCells: Map<String, Map<String, String>> = emptyMap(),
+        customTabData: Map<String, List<com.example.core.model.CustomTabRow>> = emptyMap()
     ): List<HistoryEntry> {
         val cleanDate = date.trim()
         val nonEmptyEvents = events.filter { !it.isCompletelyBlank() || it.hasCustomValues() }
@@ -34,7 +35,8 @@ object HistoryEngine {
             events = nonEmptyEvents,
             feeders = feeders,
             extraJson = existingForDate?.extraJson.orEmpty(),
-            report33CustomCells = report33CustomCells
+            report33CustomCells = report33CustomCells,
+            customTabData = customTabData
         )
 
         val withoutSameDate = existing.filterNot { it.date.trim() == cleanDate }

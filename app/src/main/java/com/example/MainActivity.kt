@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -78,6 +79,7 @@ import com.example.core.engine.TokenEvalContext
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.FeederRow
@@ -100,10 +102,13 @@ import com.example.ui.components.TokenCreateDialog
 import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.TokenPickBar
 import com.example.ui.components.TokenPickController
+import com.example.ui.components.customTabIconVector
 import com.example.ui.components.rememberHairlineDp
+import com.example.ui.screens.CustomTabScreen
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.TextReportDialog
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 import com.example.ui.theme.LocalToolkitScale
@@ -123,6 +128,7 @@ class MainActivity : ComponentActivity() {
                 ToolkitApp(
                     state = state,
                     onSelectTab = vm::selectTab,
+                    onSelectCustomTab = vm::selectCustomTab,
                     onSelectReportTab = vm::selectReportTab,
                     onGenerateText = { vm.buildTextReport() },
                     onGenerateTextForTemplate = { id -> vm.buildTextReport(id) },
@@ -170,6 +176,12 @@ class MainActivity : ComponentActivity() {
                     onReport33CustomCellChange = vm::updateReport33CustomCell,
                     onUpdateExtraColumns = vm::updateExtraColumns,
                     onUpdateHighlightRules = vm::updateHighlightRules,
+                    onUpdateCustomTabs = vm::updateCustomTabs,
+                    onCustomTabCellChange = vm::updateCustomTabCell,
+                    onAddCustomTabRow = vm::addCustomTabRow,
+                    onClearCustomTabRows = vm::clearCustomTabRows,
+                    onDeleteCustomTabRow = vm::deleteCustomTabRow,
+                    onFillCustomTabColumn = vm::fillCustomTabColumn,
                     onResetCustomization = vm::resetCustomizationToDefaults,
                     tokenContext = vm.buildTokenContext(state),
                     onSaveToken = vm::saveCustomToken,
@@ -190,6 +202,7 @@ class MainActivity : ComponentActivity() {
 private fun ToolkitApp(
     state: ToolkitUiState,
     onSelectTab: (MainTab) -> Unit,
+    onSelectCustomTab: (String) -> Unit,
     onSelectReportTab: (ReportSubTab) -> Unit,
     onGenerateText: () -> String,
     onGenerateTextForTemplate: (String) -> String,
@@ -237,6 +250,12 @@ private fun ToolkitApp(
     onReport33CustomCellChange: (String, String, String) -> Unit,
     onUpdateExtraColumns: (com.example.core.model.ExtraTarget, List<com.example.core.model.ExtraColumnConfig>) -> Unit,
     onUpdateHighlightRules: (com.example.core.model.ExtraTarget, List<com.example.core.model.HighlightRuleConfig>) -> Unit,
+    onUpdateCustomTabs: (List<CustomTabConfig>) -> Unit,
+    onCustomTabCellChange: (String, String, String, String) -> Unit,
+    onAddCustomTabRow: (String) -> Unit,
+    onClearCustomTabRows: (String) -> Unit,
+    onDeleteCustomTabRow: (String, String) -> Unit,
+    onFillCustomTabColumn: (String, String, String) -> Unit,
     onResetCustomization: () -> Unit,
     tokenContext: TokenEvalContext,
     onSaveToken: (CustomTokenConfig) -> String?,
@@ -253,13 +272,14 @@ private fun ToolkitApp(
     var showCustomizeDialog by remember { mutableStateOf(false) }
     var openCustomizeOnTokens by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var customTabTextReportPreview by remember { mutableStateOf<String?>(null) }
 
     if (pickController.isPicking) {
         BackHandler {
             pickController.cancel()
             reselectTargetToken = null
         }
-    } else if (state.activeTab != MainTab.EVENTS) {
+    } else if (state.activeCustomTabId != null || state.activeTab != MainTab.EVENTS) {
         BackHandler { onSelectTab(MainTab.EVENTS) }
     }
 
@@ -321,7 +341,10 @@ private fun ToolkitApp(
                         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                             ToolkitCompactBottomBar(
                                 activeTab = state.activeTab,
-                                onSelectTab = onSelectTab
+                                activeCustomTabId = state.activeCustomTabId,
+                                customTabs = state.config.customTabs,
+                                onSelectTab = onSelectTab,
+                                onSelectCustomTab = onSelectCustomTab
                             )
                         }
                     }
@@ -352,7 +375,7 @@ private fun ToolkitApp(
                                 modifier = Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 0))
                             ) {
                                 MainTab.entries.forEach { tab ->
-                                    val selected = state.activeTab == tab
+                                    val selected = state.activeCustomTabId == null && state.activeTab == tab
                                     NavigationRailItem(
                                         selected = selected,
                                         onClick = { onSelectTab(tab) },
@@ -361,12 +384,47 @@ private fun ToolkitApp(
                                         modifier = Modifier.testTag("rail_tab_${tab.name.lowercase()}")
                                     )
                                 }
+                                state.config.customTabs.forEach { cTab ->
+                                    val selected = state.activeCustomTabId == cTab.id
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { onSelectCustomTab(cTab.id) },
+                                        icon = { Icon(customTabIconVector(cTab.icon), contentDescription = cTab.name, modifier = Modifier.size(18.dp)) },
+                                        label = { Text(cTab.name, fontSize = 10.sp, maxLines = 1) },
+                                        modifier = Modifier.testTag("rail_ctab_${cTab.id}")
+                                    )
+                                }
                             }
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
                             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                                when (state.activeTab) {
+                                val activeCustomTab = state.activeCustomTabId?.let { cid ->
+                                    state.config.customTabs.firstOrNull { it.id == cid }
+                                }
+                                if (activeCustomTab != null) {
+                                    CustomTabScreen(
+                                        tab = activeCustomTab,
+                                        rows = state.customTabData[activeCustomTab.id].orEmpty(),
+                                        customTokens = state.config.customTokens,
+                                        tokenContext = tokenContext,
+                                        onCellChange = { rId, cId, v -> onCustomTabCellChange(activeCustomTab.id, rId, cId, v) },
+                                        onAddRow = { onAddCustomTabRow(activeCustomTab.id) },
+                                        onClearRows = { onClearCustomTabRows(activeCustomTab.id) },
+                                        onDeleteRow = { rId -> onDeleteCustomTabRow(activeCustomTab.id, rId) },
+                                        onFillColumn = { cId, v -> onFillCustomTabColumn(activeCustomTab.id, cId, v) },
+                                        onOpenTextReport = { customTabTextReportPreview = onGenerateText() },
+                                        onOpenTabTarget = { targetId ->
+                                            when (targetId.uppercase()) {
+                                                "EVENTS" -> onSelectTab(MainTab.EVENTS)
+                                                "REPORTS" -> onSelectTab(MainTab.REPORTS)
+                                                "FEEDERS" -> onSelectTab(MainTab.FEEDERS)
+                                                else -> onSelectCustomTab(targetId)
+                                            }
+                                        },
+                                        onZoomChange = onSheetZoomChange
+                                    )
+                                } else when (state.activeTab) {
                                     MainTab.EVENTS -> EventsScreen(
                                         state = state,
                                         onDateChange = onDateChange,
@@ -465,8 +523,27 @@ private fun ToolkitApp(
             onUpdateFeedersLayout = onUpdateFeedersLayout,
             onUpdateExtraColumns = onUpdateExtraColumns,
             onUpdateHighlightRules = onUpdateHighlightRules,
+            onUpdateCustomTabs = onUpdateCustomTabs,
             onResetToDefaults = onResetCustomization,
             onDismiss = { showCustomizeDialog = false }
+        )
+    }
+
+    customTabTextReportPreview?.let { text ->
+        TextReportDialog(
+            date = state.date,
+            initialText = text,
+            templates = state.config.effectiveTextTemplates(),
+            activeTemplateId = state.config.activeTextTemplate().id,
+            onGenerateTextForTemplate = onGenerateTextForTemplate,
+            onCheckIssuesForTemplate = onCheckTextExportIssuesForTemplate,
+            onOpenTokensFix = {
+                customTabTextReportPreview = null
+                openCustomizeOnTokens = true
+                showCustomizeDialog = true
+            },
+            onReportActionCompleted = {},
+            onDismiss = { customTabTextReportPreview = null }
         )
     }
 
@@ -733,12 +810,16 @@ private fun ToolkitTopHeader(
 @Composable
 private fun ToolkitCompactBottomBar(
     activeTab: MainTab,
-    onSelectTab: (MainTab) -> Unit
+    activeCustomTabId: String?,
+    customTabs: List<CustomTabConfig>,
+    onSelectTab: (MainTab) -> Unit,
+    onSelectCustomTab: (String) -> Unit
 ) {
     val extra = LocalToolkitColors.current
     val s = LocalToolkitScale.current.app
     val hairline = rememberHairlineDp()
     val barH = (36f * s).dp
+    var moreOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -754,7 +835,7 @@ private fun ToolkitCompactBottomBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             MainTab.entries.forEach { tab ->
-                val selected = activeTab == tab
+                val selected = activeCustomTabId == null && activeTab == tab
                 val tint = if (selected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
                 Box(
                     modifier = Modifier
@@ -788,6 +869,79 @@ private fun ToolkitCompactBottomBar(
                             color = tint,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+            if (customTabs.isNotEmpty()) {
+                val moreSelected = activeCustomTabId != null
+                val moreTint = if (moreSelected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                val activeLabel = customTabs.firstOrNull { it.id == activeCustomTabId }?.name ?: "More"
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { moreOpen = true }
+                        .testTag("tab_more"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (moreSelected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .width((26f * s).dp)
+                                .height((2f * s).dp)
+                                .background(
+                                    color = extra.activeNavAccent,
+                                    shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
+                                )
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy((1.5f * s).dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = "More tabs",
+                            tint = moreTint,
+                            modifier = Modifier.size((11f * s).dp)
+                        )
+                        Text(
+                            text = activeLabel,
+                            fontSize = (8f * s).sp,
+                            fontWeight = if (moreSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = moreTint,
+                            maxLines = 1
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = moreOpen,
+                        onDismissRequest = { moreOpen = false }
+                    ) {
+                        customTabs.forEach { cTab ->
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = customTabIconVector(cTab.icon),
+                                        contentDescription = null,
+                                        tint = if (activeCustomTabId == cTab.id) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = cTab.name,
+                                        fontWeight = if (activeCustomTabId == cTab.id) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 12.sp
+                                    )
+                                },
+                                onClick = {
+                                    moreOpen = false
+                                    onSelectCustomTab(cTab.id)
+                                },
+                                modifier = Modifier.testTag("more_ctab_${cTab.id}")
+                            )
+                        }
                     }
                 }
             }

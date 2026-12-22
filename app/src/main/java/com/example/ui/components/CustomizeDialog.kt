@@ -35,6 +35,7 @@ import com.example.R
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.ExtraColumnConfig
@@ -59,7 +60,8 @@ private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val ta
     EXTRA_COLS(null, "Extra Cols", "cust_tab_extra_cols"),
     HIGHLIGHTS(null, "Highlights", "cust_tab_highlights"),
     LAYOUT(null, "Layout", "cust_tab_layout"),
-    TOKENS(null, "Tokens", "cust_tab_tokens")
+    TOKENS(null, "Tokens", "cust_tab_tokens"),
+    CUSTOM_TABS(null, "My Tabs", "cust_tab_custom_tabs")
 }
 
 @Composable
@@ -84,6 +86,7 @@ fun CustomizeDialog(
     onUpdateFeedersLayout: (TableLayoutConfig) -> Unit = {},
     onUpdateExtraColumns: (ExtraTarget, List<ExtraColumnConfig>) -> Unit = { _, _ -> },
     onUpdateHighlightRules: (ExtraTarget, List<HighlightRuleConfig>) -> Unit = { _, _ -> },
+    onUpdateCustomTabs: (List<CustomTabConfig>) -> Unit = {},
     onResetToDefaults: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -215,6 +218,12 @@ fun CustomizeDialog(
                         onSaveToken = onSaveToken,
                         onDeleteToken = onDeleteToken,
                         onFindTokenUsages = onFindTokenUsages
+                    )
+                    CustomizeTab.CUSTOM_TABS -> CustomTabsEditor(
+                        tabs = config.customTabs,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext,
+                        onUpdateTabs = onUpdateCustomTabs
                     )
                 }
             }

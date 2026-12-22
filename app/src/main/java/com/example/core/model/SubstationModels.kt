@@ -329,6 +329,78 @@ data class HighlightResult(
     val countAsError: Boolean = false
 )
 
+enum class CustomTabIcon(val raw: String, val label: String) {
+    TABLE("table", "Table"),
+    LIST("list", "List"),
+    BOLT("bolt", "Power"),
+    NOTES("notes", "Notes"),
+    CHECKLIST("checklist", "Checklist"),
+    BUILD("build", "Tools"),
+    CALENDAR("calendar", "Date"),
+    STAR("star", "Star");
+
+    companion object {
+        fun fromRaw(raw: String?): CustomTabIcon =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: TABLE
+    }
+}
+
+enum class CustomTabButtonColor(val raw: String, val label: String) {
+    PRIMARY("primary", "Primary"),
+    BLUE("blue", "Blue"),
+    GREEN("green", "Green"),
+    AMBER("amber", "Amber"),
+    RED("red", "Red");
+
+    companion object {
+        fun fromRaw(raw: String?): CustomTabButtonColor =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: PRIMARY
+    }
+}
+
+enum class CustomTabActionType(val raw: String, val label: String) {
+    ADD_ROW("add_row", "Add row"),
+    CLEAR_ROWS("clear_rows", "Clear rows"),
+    FILL_COLUMN("fill_column", "Fill column"),
+    OPEN_TEXT_REPORT("open_text_report", "Open text report"),
+    OPEN_TAB("open_tab", "Open another tab");
+
+    companion object {
+        fun fromRaw(raw: String?): CustomTabActionType =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: ADD_ROW
+    }
+}
+
+data class CustomTabButtonConfig(
+    val id: String,
+    val label: String,
+    val color: CustomTabButtonColor = CustomTabButtonColor.PRIMARY,
+    val action: CustomTabActionType = CustomTabActionType.ADD_ROW,
+    val targetColumnId: String = "",
+    val fillValue: String = "",
+    val targetTabId: String = ""
+)
+
+data class CustomTabConfig(
+    val id: String,
+    val name: String,
+    val icon: CustomTabIcon = CustomTabIcon.TABLE,
+    val defaultRows: Int = 5,
+    val maxRows: Int = 100,
+    val allowAddDelete: Boolean = true,
+    val columns: List<ExtraColumnConfig> = emptyList(),
+    val highlightRules: List<HighlightRuleConfig> = emptyList(),
+    val buttons: List<CustomTabButtonConfig> = emptyList(),
+    val extraJson: Map<String, String> = emptyMap()
+)
+
+data class CustomTabRow(
+    val id: String,
+    val cells: Map<String, String> = emptyMap()
+) {
+    fun isBlank(): Boolean = cells.values.all { it.isBlank() }
+}
+
 enum class TokenScope(val raw: String) {
     SINGLE("single"),
     ROW("row"),
@@ -459,7 +531,8 @@ data class ToolkitConfig(
     val report33ExtraColumns: List<ExtraColumnConfig> = emptyList(),
     val eventsHighlightRules: List<HighlightRuleConfig> = emptyList(),
     val feedersHighlightRules: List<HighlightRuleConfig> = emptyList(),
-    val report33HighlightRules: List<HighlightRuleConfig> = emptyList()
+    val report33HighlightRules: List<HighlightRuleConfig> = emptyList(),
+    val customTabs: List<CustomTabConfig> = emptyList()
 ) {
     fun effectiveTextTemplates(): List<TextTemplateConfig> =
         if (textTemplates.isNotEmpty()) textTemplates else listOf(textTemplate)
@@ -643,7 +716,8 @@ data class HistoryEntry(
     val events: List<EventRow>,
     val feeders: List<FeederRow>,
     val extraJson: Map<String, String> = emptyMap(),
-    val report33CustomCells: Map<String, Map<String, String>> = emptyMap()
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap(),
+    val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
 )
 
 data class BackupPayload(
@@ -657,7 +731,8 @@ data class BackupPayload(
     val history: List<HistoryEntry>,
     val askSaveHistory: Boolean,
     val preservedRawJson: String = "{}",
-    val report33CustomCells: Map<String, Map<String, String>> = emptyMap()
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap(),
+    val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
 )
 
 data class BackupPreview(

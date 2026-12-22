@@ -508,10 +508,20 @@ fun TokenCreateDialog(
             ?: feeders.firstOrNull()
     }
 
-    var source by remember { mutableStateOf(initialSource.uppercase()) }
+    val isCustomTabPicked = initialSource.startsWith(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)
+    var source by remember {
+        mutableStateOf(if (isCustomTabPicked) initialSource else initialSource.uppercase())
+    }
     var column by remember { mutableStateOf(initialCol) }
-    var selectedFeederId by remember { mutableStateOf(defaultFeeder?.id.orEmpty()) }
-    var selectedFeederCb by remember { mutableStateOf(defaultFeeder?.cbNo.orEmpty()) }
+    var selectedFeederId by remember {
+        mutableStateOf(
+            if (isCustomTabPicked) pickedAddress?.rowIdentity ?: initialToken?.spec?.rowIdentity.orEmpty()
+            else defaultFeeder?.id.orEmpty()
+        )
+    }
+    var selectedFeederCb by remember {
+        mutableStateOf(if (isCustomTabPicked) "" else defaultFeeder?.cbNo.orEmpty())
+    }
     var scope by remember {
         mutableStateOf(
             when {
@@ -582,7 +592,7 @@ fun TokenCreateDialog(
         id = initialToken?.id ?: "tok-${System.currentTimeMillis()}-${keyText.hashCode()}",
         key = keyText.trim(),
         value = if (source == TokenSources.STATIC) staticValue else "",
-        description = TokenEngine.buildPlainSourceLabel(previewSpec, feeders),
+        description = TokenEngine.buildPlainSourceLabel(previewSpec, feeders, tokenContext.customTabs),
         spec = previewSpec
     )
     val previewResult = remember(candidate, tokenContext, existingTokens) {
@@ -765,22 +775,24 @@ fun TokenCreateDialog(
                         FilterChip(
                             selected = scope == TokenScope.SINGLE,
                             onClick = { scope = TokenScope.SINGLE },
-                            label = { Text("Sirf yahi feeder", fontSize = 11.sp) }
+                            label = { Text(if (isCustomTabPicked) "Sirf yahi cell" else "Sirf yahi feeder", fontSize = 11.sp) }
                         )
-                        FilterChip(
-                            selected = scope == TokenScope.ROW,
-                            onClick = { scope = TokenScope.ROW },
-                            label = { Text("Har line ka apna feeder", fontSize = 11.sp) }
-                        )
+                        if (!isCustomTabPicked) {
+                            FilterChip(
+                                selected = scope == TokenScope.ROW,
+                                onClick = { scope = TokenScope.ROW },
+                                label = { Text("Har line ka apna feeder", fontSize = 11.sp) }
+                            )
+                        }
                         FilterChip(
                             selected = scope == TokenScope.ALL,
                             onClick = { scope = TokenScope.ALL },
-                            label = { Text("Sabhi", fontSize = 11.sp) }
+                            label = { Text(if (isCustomTabPicked) "Sabhi rows" else "Sabhi", fontSize = 11.sp) }
                         )
                     }
 
                     // Feeder picker when SINGLE and creating from list
-                    if (scope == TokenScope.SINGLE && pickedAddress == null) {
+                    if (scope == TokenScope.SINGLE && pickedAddress == null && !isCustomTabPicked) {
                         SectionLabel("Kis feeder ka")
                         Row(
                             modifier = Modifier

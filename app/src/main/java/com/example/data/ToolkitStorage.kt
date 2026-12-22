@@ -6,6 +6,7 @@ import com.example.core.engine.BackupCodec
 import com.example.core.engine.JsonVal
 import com.example.core.engine.PureJson
 import com.example.core.model.BackupPayload
+import com.example.core.model.CustomTabRow
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
@@ -31,7 +32,8 @@ data class PersistedToolkitState(
     val history: List<HistoryEntry> = emptyList(),
     val askSaveHistory: Boolean = true,
     val preservedBackupRawJson: String = "{}",
-    val report33CustomCells: Map<String, Map<String, String>> = emptyMap()
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap(),
+    val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
 )
 
 fun currentIsoTimestamp(): String {
@@ -104,7 +106,8 @@ class ToolkitStorage(context: Context) {
                 history = payload.history,
                 askSaveHistory = payload.askSaveHistory,
                 preservedBackupRawJson = cleanedPreserved,
-                report33CustomCells = payload.report33CustomCells
+                report33CustomCells = payload.report33CustomCells,
+                customTabData = payload.customTabData
             )
         } catch (_: Exception) {
             PersistedToolkitState()
@@ -124,7 +127,8 @@ class ToolkitStorage(context: Context) {
                 history = state.history,
                 askSaveHistory = state.askSaveHistory,
                 preservedRawJson = state.preservedBackupRawJson,
-                report33CustomCells = state.report33CustomCells
+                report33CustomCells = state.report33CustomCells,
+                customTabData = state.customTabData
             )
             val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
             val obj = PureJson.parse(baseJson).asObj() ?: return@withContext

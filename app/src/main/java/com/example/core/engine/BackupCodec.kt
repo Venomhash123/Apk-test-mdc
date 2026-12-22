@@ -11,6 +11,12 @@ import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegOp
 import com.example.core.model.CustomRegScope
 import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTabActionType
+import com.example.core.model.CustomTabButtonColor
+import com.example.core.model.CustomTabButtonConfig
+import com.example.core.model.CustomTabConfig
+import com.example.core.model.CustomTabIcon
+import com.example.core.model.CustomTabRow
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
@@ -87,6 +93,8 @@ object BackupCodec {
             ?.let { HistoryEngine.sortNewestFirst(it) }
             ?: emptyList()
 
+        val customTabs = parseCustomTabs(root.entries["customTabs"]?.asArr())
+        val customTabData = parseCustomTabData(root.entries["customTabData"]?.asObj())
         val report33CustomCells = parseReport33CustomCells(root.entries["report33CustomCells"]?.asObj())
 
         // Preserve ENTIRE root object (including unknown keys, tableLayout, customTabs,
@@ -100,11 +108,12 @@ object BackupCodec {
             isDarkTheme = isDark,
             events = events,
             feeders = feeders,
-            config = parsedConfig.copy(feeders = feeders),
+            config = parsedConfig.copy(feeders = feeders, customTabs = customTabs),
             history = history,
             askSaveHistory = askSaveHistory,
             preservedRawJson = preservedRaw,
-            report33CustomCells = report33CustomCells
+            report33CustomCells = report33CustomCells,
+            customTabData = customTabData
         )
 
         BackupPreview(
@@ -138,9 +147,8 @@ object BackupCodec {
         val existingCust = root["customization"]?.asObj() ?: JsonVal.Obj(LinkedHashMap())
         root["customization"] = mergeCustomization(existingCust, payload.config)
 
-        if (!root.containsKey("customTabData")) {
-            root["customTabData"] = JsonVal.Obj(LinkedHashMap())
-        }
+        root["customTabs"] = serializeCustomTabs(payload.config.customTabs)
+        root["customTabData"] = mergeCustomTabData(root["customTabData"]?.asObj(), payload.customTabData)
         val existingR33 = root["report33CustomCells"]?.asObj()
         if (payload.report33CustomCells.isNotEmpty() || existingR33 == null) {
             root["report33CustomCells"] = mergeReport33CustomCells(existingR33, payload.report33CustomCells)
@@ -225,6 +233,7 @@ object BackupCodec {
             val events = obj.entries["events"]?.asArr()?.let { parseEvents(it) } ?: emptyList()
             val feeders = obj.entries["feeders"]?.asArr()?.let { parseFeeders(it) } ?: emptyList()
             val r33Cells = parseReport33CustomCells(obj.entries["report33CustomCells"]?.asObj())
+            val histCustomTabData = parseCustomTabData(obj.entries["customTabData"]?.asObj())
             val knownKeys = setOf(
                 "id", "date", "savedAt", "mode", "eventCount", "validEventCount",
                 "events", "feeders"
@@ -245,7 +254,8 @@ object BackupCodec {
                 events = events,
                 feeders = feeders,
                 extraJson = extras,
-                report33CustomCells = r33Cells
+                report33CustomCells = r33Cells,
+                customTabData = histCustomTabData
             )
         }
 
@@ -267,9 +277,7 @@ object BackupCodec {
                     // ignore corrupt extra fragment
                 }
             }
-            if (!map.containsKey("customTabData")) {
-                map["customTabData"] = JsonVal.Obj(LinkedHashMap())
-            }
+            map["customTabData"] = mergeCustomTabData(map["customTabData"]?.asObj(), h.customTabData)
             val existingHistR33 = map["report33CustomCells"]?.asObj()
             if (h.report33CustomCells.isNotEmpty() || existingHistR33 == null) {
                 map["report33CustomCells"] = mergeReport33CustomCells(existingHistR33, h.report33CustomCells)
@@ -934,4 +942,128 @@ object BackupCodec {
                 "countAsError" to JsonVal.Bool(r.countAsError)
             ))
         }))
+
+    private fun parseCustomTabs(arr: JsonVal.Arr?): List<CustomTabConfig> {
+        if (arr == null) return emptyList()
+        val knownKeys = setOf(
+            "id", "name", "icon", "defaultRows", "maxRows", "allowAddDelete",
+            "columns", "highlightRules", "buttons"
+        )
+        return arr.items.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val id = obj.entries["id"]?.asStr()?.trim()?.takeIf { it.isNotEmpty() } ?: "tab-$idx"
+            val name = obj.entries["name"]?.asStr()?.trim().orEmpty().ifBlank { id }
+            val extras = LinkedHashMap<String, String>()
+            for ((k, v) in obj.entries) {
+                if (k !in knownKeys) extras[k] = PureJson.stringify(v)
+            }
+            val maxR = obj.entries["maxRows"]?.asInt()?.coerceIn(1, 300) ?: 50
+            val defR = obj.entries["defaultRows"]?.asInt()?.coerceIn(1, maxR) ?: minOf(8, maxR)
+            CustomTabConfig(
+                id = id,
+                name = name,
+                icon = CustomTabIcon.fromRaw(obj.entries["icon"]?.asStr()),
+                defaultRows = defR,
+                maxRows = maxR,
+                allowAddDelete = obj.entries["allowAddDelete"]?.asBool() ?: true,
+                columns = parseExtraColumns(obj.entries["columns"]?.asArr()),
+                highlightRules = parseHighlightRules(obj.entries["highlightRules"]?.asArr()),
+                buttons = parseCustomTabButtons(obj.entries["buttons"]?.asArr()),
+                extraJson = extras
+            )
+        }
+    }
+
+    private fun serializeCustomTabs(tabs: List<CustomTabConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(tabs.map { t ->
+            val map = LinkedHashMap<String, JsonVal>()
+            map["id"] = JsonVal.Str(t.id)
+            map["name"] = JsonVal.Str(t.name)
+            map["icon"] = JsonVal.Str(t.icon.raw)
+            map["defaultRows"] = JsonVal.Num(t.defaultRows.toString())
+            map["maxRows"] = JsonVal.Num(t.maxRows.toString())
+            map["allowAddDelete"] = JsonVal.Bool(t.allowAddDelete)
+            map["columns"] = serializeExtraColumns(t.columns)
+            map["highlightRules"] = serializeHighlightRules(t.highlightRules)
+            map["buttons"] = serializeCustomTabButtons(t.buttons)
+            for ((k, rawVal) in t.extraJson) {
+                try {
+                    map[k] = PureJson.parse(rawVal)
+                } catch (_: Exception) {
+                    // ignore corrupt extra fragment
+                }
+            }
+            JsonVal.Obj(map)
+        }))
+
+    private fun parseCustomTabButtons(arr: JsonVal.Arr?): List<CustomTabButtonConfig> =
+        arr?.items?.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "btn-$idx"
+            val label = obj.entries["label"]?.asStr()?.trim().orEmpty().ifBlank { "Button ${idx + 1}" }
+            CustomTabButtonConfig(
+                id = id,
+                label = label,
+                color = CustomTabButtonColor.fromRaw(obj.entries["color"]?.asStr()),
+                action = CustomTabActionType.fromRaw(obj.entries["action"]?.asStr()),
+                targetColumnId = obj.entries["targetColumnId"]?.asStr().orEmpty(),
+                fillValue = obj.entries["fillValue"]?.asStr().orEmpty(),
+                targetTabId = obj.entries["targetTabId"]?.asStr().orEmpty()
+            )
+        } ?: emptyList()
+
+    private fun serializeCustomTabButtons(buttons: List<CustomTabButtonConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(buttons.map { b ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(b.id),
+                "label" to JsonVal.Str(b.label),
+                "color" to JsonVal.Str(b.color.raw),
+                "action" to JsonVal.Str(b.action.raw),
+                "targetColumnId" to JsonVal.Str(b.targetColumnId),
+                "fillValue" to JsonVal.Str(b.fillValue),
+                "targetTabId" to JsonVal.Str(b.targetTabId)
+            ))
+        }))
+
+    private fun parseCustomTabData(obj: JsonVal.Obj?): Map<String, List<CustomTabRow>> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, List<CustomTabRow>>()
+        for ((tabId, v) in obj.entries) {
+            val tabObj = v.asObj() ?: continue
+            val rowsArr = tabObj.entries["rows"]?.asArr() ?: continue
+            val rows = rowsArr.items.mapIndexedNotNull { idx, rItem ->
+                val rObj = rItem.asObj() ?: return@mapIndexedNotNull null
+                val rId = rObj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "${tabId}_row_${idx + 1}"
+                CustomTabRow(
+                    id = rId,
+                    cells = parseStringMap(rObj.entries["cells"]?.asObj())
+                )
+            }
+            if (rows.isNotEmpty()) out[tabId] = rows
+        }
+        return out
+    }
+
+    private fun mergeCustomTabData(
+        existing: JsonVal.Obj?,
+        data: Map<String, List<CustomTabRow>>
+    ): JsonVal.Obj {
+        val out = LinkedHashMap<String, JsonVal>(existing?.entries ?: emptyMap())
+        for ((tabId, rows) in data) {
+            val inner = LinkedHashMap<String, JsonVal>(out[tabId]?.asObj()?.entries ?: emptyMap())
+            if (rows.isEmpty()) {
+                inner.remove("rows")
+                if (inner.isEmpty()) out.remove(tabId) else out[tabId] = JsonVal.Obj(inner)
+            } else {
+                inner["rows"] = JsonVal.Arr(ArrayList(rows.map { r ->
+                    JsonVal.Obj(linkedMapOf(
+                        "id" to JsonVal.Str(r.id),
+                        "cells" to serializeStringMap(r.cells)
+                    ))
+                }))
+                out[tabId] = JsonVal.Obj(inner)
+            }
+        }
+        return JsonVal.Obj(out)
+    }
 }

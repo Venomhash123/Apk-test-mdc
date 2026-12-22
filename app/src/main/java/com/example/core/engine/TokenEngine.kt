@@ -1,5 +1,7 @@
 package com.example.core.engine
 
+import com.example.core.model.CustomTabConfig
+import com.example.core.model.CustomTabRow
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.EventTypeCode
 import com.example.core.model.FeederRow
@@ -26,7 +28,9 @@ data class TokenEvalContext(
     val registerBlocks: List<RegisterBlock>,
     val report33Rows: List<Report33Row>,
     val historyCount: Int = 0,
-    val errorCount: Int = validatedEvents.count { !it.isEmpty && !it.isValid }
+    val errorCount: Int = validatedEvents.count { !it.isEmpty && !it.isValid },
+    val customTabs: List<CustomTabConfig> = emptyList(),
+    val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
 ) {
     val validCount: Int get() = validatedEvents.count { !it.isEmpty && it.isValid }
     val isReportMode: Boolean get() = mode.trim().equals("R", ignoreCase = true)
@@ -141,8 +145,25 @@ object TokenEngine {
         return dfs(candidate.key.lowercase())
     }
 
-    fun buildPlainSourceLabel(spec: TokenSpec?, feeders: List<FeederRow>): String {
+    fun buildPlainSourceLabel(
+        spec: TokenSpec?,
+        feeders: List<FeederRow>,
+        customTabs: List<CustomTabConfig> = emptyList()
+    ): String {
         if (spec == null) return "Static text"
+        if (spec.source.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)) {
+            val tabId = spec.source.substring(CustomTabEngine.SOURCE_PREFIX.length)
+            val tab = customTabs.firstOrNull { it.id.equals(tabId, ignoreCase = true) }
+            val tabName = tab?.name ?: "Deleted tab"
+            val colName = tab?.columns?.firstOrNull { it.id.equals(spec.column, ignoreCase = true) }?.label
+                ?: spec.column.ifBlank { "Value" }
+            val scopePart = when (spec.scope) {
+                TokenScope.ALL -> "Sabhi rows"
+                TokenScope.ROW -> "Row"
+                TokenScope.SINGLE -> spec.rowIdentity.ifBlank { "Row" }
+            }
+            return listOf(tabName, scopePart, colName).filter { it.isNotBlank() }.joinToString(" > ")
+        }
         val sourceName = when (spec.source.uppercase()) {
             TokenSources.REGISTER -> "Register"
             TokenSources.REPORT33 -> "33 kV Report"
@@ -271,7 +292,7 @@ object TokenEngine {
         visiting: MutableSet<String>
     ): TokenEvalResult {
         val keyLower = token.key.lowercase()
-        val label = token.description.ifBlank { buildPlainSourceLabel(token.spec, context.feeders) }
+        val label = token.description.ifBlank { buildPlainSourceLabel(token.spec, context.feeders, context.customTabs) }
         val spec = token.spec
 
         if (keyLower in visiting) {
@@ -319,6 +340,11 @@ object TokenEngine {
                     reason = invalidNote,
                     sourceLabel = label
                 )
+            }
+
+            // Custom tab tokens work in both E and R mode
+            if (spec.source.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)) {
+                return evaluateCustomTabToken(token, spec, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
             }
 
             // Report-derived sources require R mode
@@ -373,6 +399,74 @@ object TokenEngine {
             }
         } finally {
             visiting.remove(keyLower)
+        }
+    }
+
+    private fun evaluateCustomTabToken(
+        token: CustomTokenConfig,
+        spec: TokenSpec,
+        context: TokenEvalContext,
+        label: String,
+        invalidNote: String,
+        allTokensByKey: Map<String, CustomTokenConfig>,
+        rowFeederId: String?,
+        rowCbNo: String?,
+        visiting: MutableSet<String>
+    ): TokenEvalResult {
+        val tabId = spec.source.substring(CustomTabEngine.SOURCE_PREFIX.length)
+        val tab = context.customTabs.firstOrNull { it.id.equals(tabId, ignoreCase = true) }
+            ?: return broken(token, spec, label, "Custom tab delete ho gaya hai")
+        val col = tab.columns.firstOrNull { it.id.equals(spec.column, ignoreCase = true) }
+            ?: return broken(token, spec, label, "Column delete ho gaya hai")
+        val rows = context.customTabData.entries
+            .firstOrNull { it.key.equals(tab.id, ignoreCase = true) }
+            ?.value
+            ?: emptyList()
+        val evaluated = CustomTabEngine.evaluateTabRows(
+            tab = tab,
+            rows = rows,
+            customTokens = allTokensByKey.values.toList(),
+            tokenContext = null // avoid recursive token loops during tab cell read
+        )
+
+        return if (spec.scope == TokenScope.ALL) {
+            val nonBlank = evaluated.mapIndexedNotNull { idx, ev ->
+                val v = ev.displayCells[col.id].orEmpty().trim()
+                if (v.isEmpty()) null else idx to v
+            }
+            val output = when (spec.combine) {
+                TokenCombine.COUNT -> nonBlank.size.toString()
+                TokenCombine.TOTAL -> {
+                    var sum = 0.0
+                    var anyNum = false
+                    for ((_, v) in nonBlank) {
+                        v.toDoubleOrNull()?.let {
+                            sum += it
+                            anyNum = true
+                        }
+                    }
+                    if (!anyNum) {
+                        return missing(token, spec, label, "Total ke liye number value nahi mili", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                    }
+                    if (sum % 1.0 == 0.0) sum.toInt().toString() else sum.toString()
+                }
+                TokenCombine.PER_LINE -> {
+                    if (nonBlank.isEmpty()) {
+                        return missing(token, spec, label, "Koi value nahi mili", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                    }
+                    nonBlank.joinToString("\n") { (idx, v) -> "Row ${idx + 1}: $v" }
+                }
+            }
+            TokenEvalResult(token, TokenStatus.OK, output, output, invalidNote, false, label)
+        } else {
+            val targetRow = evaluated.firstOrNull { it.row.id == spec.rowIdentity }
+                ?: return missing(token, spec, label, "Row nahi mili", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+            val v = targetRow.displayCells[col.id].orEmpty().trim()
+            if (v.isEmpty()) {
+                missing(token, spec, label, "Value khali hai", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+            } else {
+                TokenEvalResult(token, TokenStatus.OK, v, v, invalidNote, false, label)
+            }
         }
     }
 

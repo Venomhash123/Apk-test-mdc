@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.config.DefaultConfig
 import com.example.core.engine.BackupCodec
+import com.example.core.engine.CustomTabEngine
 import com.example.core.engine.HistoryEngine
 import com.example.core.engine.JsonVal
 import com.example.core.engine.PureJson
@@ -18,6 +19,8 @@ import com.example.core.model.BackupPayload
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTabConfig
+import com.example.core.model.CustomTabRow
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.EventColumnKey
@@ -111,7 +114,9 @@ data class ToolkitUiState(
     val feederHighlights: Map<String, HighlightResult> = emptyMap(),
     val report33Highlights: Map<String, HighlightResult> = emptyMap(),
     val eventExtraValues: Map<String, Map<String, String>> = emptyMap(),
-    val feederExtraValues: Map<String, Map<String, String>> = emptyMap()
+    val feederExtraValues: Map<String, Map<String, String>> = emptyMap(),
+    val activeCustomTabId: String? = null,
+    val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
 )
 
 fun getTodayMmDdYyyy(): String {
@@ -161,7 +166,9 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 feederHighlights = output.feederHighlights,
                 report33Highlights = output.report33Highlights,
                 eventExtraValues = output.eventExtraValues,
-                feederExtraValues = output.feederExtraValues
+                feederExtraValues = output.feederExtraValues,
+                activeCustomTabId = null,
+                customTabData = saved.customTabData
             )
             observeForEvaluation()
             observeForPersistence()
@@ -219,7 +226,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                         history = state.history,
                         askSaveHistory = state.askSaveHistory,
                         preservedBackupRawJson = state.preservedBackupRawJson,
-                        report33CustomCells = state.report33CustomCells
+                        report33CustomCells = state.report33CustomCells,
+                        customTabData = state.customTabData
                     )
                 }
                 .distinctUntilChanged()
@@ -232,7 +240,17 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(activeTab = tab) }
+        _uiState.update { it.copy(activeTab = tab, activeCustomTabId = null) }
+    }
+
+    fun selectCustomTab(tabId: String) {
+        _uiState.update { state ->
+            if (state.config.customTabs.any { it.id == tabId }) {
+                state.copy(activeCustomTabId = tabId)
+            } else {
+                state.copy(activeCustomTabId = null, activeTab = MainTab.EVENTS)
+            }
+        }
     }
 
     fun selectReportTab(tab: ReportSubTab) {
@@ -306,7 +324,9 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         registerBlocks = state.registerBlocks,
         report33Rows = state.report33Rows,
         historyCount = state.history.size,
-        errorCount = state.errorCount
+        errorCount = state.errorCount,
+        customTabs = state.config.customTabs,
+        customTabData = state.customTabData
     )
 
     fun buildTextReport(templateId: String? = null): String {
@@ -490,7 +510,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 feeders = state.feeders,
                 config = state.config,
                 savedAtIso = savedAt,
-                report33CustomCells = state.report33CustomCells
+                report33CustomCells = state.report33CustomCells,
+                customTabData = state.customTabData
             )
             state.copy(history = nextHistory)
         }
@@ -505,7 +526,9 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 events = padded,
                 feeders = entry.feeders.ifEmpty { state.feeders },
                 report33CustomCells = entry.report33CustomCells,
-                activeTab = MainTab.EVENTS
+                customTabData = entry.customTabData,
+                activeTab = MainTab.EVENTS,
+                activeCustomTabId = null
             )
         }
     }
@@ -536,7 +559,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             history = state.history,
             askSaveHistory = state.askSaveHistory,
             preservedRawJson = state.preservedBackupRawJson,
-            report33CustomCells = state.report33CustomCells
+            report33CustomCells = state.report33CustomCells,
+            customTabData = state.customTabData
         )
         val baseJson = BackupCodec.exportBackup(payload, now)
         val rootObj = PureJson.parse(baseJson).asObj() ?: return@withContext baseJson
@@ -579,7 +603,9 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 history = p.history,
                 askSaveHistory = p.askSaveHistory,
                 preservedBackupRawJson = p.preservedRawJson,
-                report33CustomCells = p.report33CustomCells
+                report33CustomCells = p.report33CustomCells,
+                customTabData = p.customTabData,
+                activeCustomTabId = state.activeCustomTabId?.takeIf { id -> p.config.customTabs.any { it.id == id } }
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -746,6 +772,110 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- Custom Tabs (Phase 10) ----
+
+    fun updateCustomTabs(tabs: List<CustomTabConfig>) {
+        _uiState.update { state ->
+            val nextData = LinkedHashMap<String, List<CustomTabRow>>(state.customTabData)
+            val validIds = tabs.map { it.id }.toSet()
+            nextData.keys.retainAll(validIds)
+            for (tab in tabs) {
+                val existing = nextData[tab.id].orEmpty()
+                nextData[tab.id] = CustomTabEngine.padRows(existing, tab)
+            }
+            val nextActiveId = state.activeCustomTabId?.takeIf { it in validIds }
+            state.copy(
+                config = state.config.copy(customTabs = tabs),
+                customTabData = nextData,
+                activeCustomTabId = nextActiveId
+            )
+        }
+    }
+
+    fun deleteCustomTab(tabId: String) {
+        _uiState.update { state ->
+            val nextTabs = state.config.customTabs.filterNot { it.id == tabId }
+            val nextData = LinkedHashMap(state.customTabData)
+            nextData.remove(tabId)
+            val nextActive = if (state.activeCustomTabId == tabId) null else state.activeCustomTabId
+            state.copy(
+                config = state.config.copy(customTabs = nextTabs),
+                customTabData = nextData,
+                activeCustomTabId = nextActive
+            )
+        }
+    }
+
+    fun updateCustomTabCell(tabId: String, rowId: String, colId: String, value: String) {
+        _uiState.update { state ->
+            val tab = state.config.customTabs.firstOrNull { it.id == tabId } ?: return@update state
+            val rows = CustomTabEngine.padRows(state.customTabData[tabId].orEmpty(), tab)
+            val updated = rows.map { r ->
+                if (r.id != rowId) return@map r
+                val nextCells = LinkedHashMap(r.cells)
+                if (value.isEmpty()) nextCells.remove(colId) else nextCells[colId] = value
+                r.copy(cells = nextCells)
+            }
+            val nextData = LinkedHashMap(state.customTabData)
+            nextData[tabId] = updated
+            state.copy(customTabData = nextData)
+        }
+    }
+
+    fun addCustomTabRow(tabId: String) {
+        _uiState.update { state ->
+            val tab = state.config.customTabs.firstOrNull { it.id == tabId } ?: return@update state
+            val rows = CustomTabEngine.padRows(state.customTabData[tabId].orEmpty(), tab)
+            val nextData = LinkedHashMap(state.customTabData)
+            nextData[tabId] = CustomTabEngine.addRow(rows, tab)
+            state.copy(customTabData = nextData)
+        }
+    }
+
+    fun clearCustomTabRows(tabId: String) {
+        _uiState.update { state ->
+            val tab = state.config.customTabs.firstOrNull { it.id == tabId } ?: return@update state
+            val nextData = LinkedHashMap(state.customTabData)
+            nextData[tabId] = CustomTabEngine.clearRows(tab)
+            state.copy(customTabData = nextData)
+        }
+    }
+
+    fun deleteCustomTabRow(tabId: String, rowId: String) {
+        _uiState.update { state ->
+            val tab = state.config.customTabs.firstOrNull { it.id == tabId } ?: return@update state
+            val rows = CustomTabEngine.padRows(state.customTabData[tabId].orEmpty(), tab)
+            val filtered = CustomTabEngine.deleteRow(rows, rowId)
+            val nextData = LinkedHashMap(state.customTabData)
+            nextData[tabId] = if (filtered.isEmpty()) CustomTabEngine.clearRows(tab).take(1) else filtered
+            state.copy(customTabData = nextData)
+        }
+    }
+
+    fun fillCustomTabColumn(tabId: String, colId: String, valueOrTemplate: String) {
+        _uiState.update { state ->
+            val tab = state.config.customTabs.firstOrNull { it.id == tabId } ?: return@update state
+            val rows = CustomTabEngine.padRows(state.customTabData[tabId].orEmpty(), tab)
+            val filled = CustomTabEngine.fillColumn(
+                rows = rows,
+                tab = tab,
+                colId = colId,
+                valueOrTemplate = valueOrTemplate,
+                customTokens = state.config.customTokens,
+                tokenContext = buildTokenContext(state)
+            )
+            val nextData = LinkedHashMap(state.customTabData)
+            nextData[tabId] = filled
+            state.copy(customTabData = nextData)
+        }
+    }
+
+    fun findTokensUsingCustomTab(tabId: String): List<CustomTokenConfig> =
+        CustomTabEngine.findTokensUsingTab(tabId, _uiState.value.config.customTokens)
+
+    fun findTokensUsingCustomTabColumn(tabId: String, colId: String): List<CustomTokenConfig> =
+        CustomTabEngine.findTokensUsingColumn(tabId, colId, _uiState.value.config.customTokens)
+
     // ---- Custom Tokens (Phase 7) ----
 
     fun saveCustomToken(token: CustomTokenConfig): String? {
@@ -836,6 +966,25 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 ) {
                     places.add("$prefix: ${c.label.ifBlank { c.id }}")
                 }
+            }
+        }
+        for (tab in state.config.customTabs) {
+            for (c in tab.columns) {
+                val calc = c.calc ?: continue
+                if (calc.operandBMode == com.example.core.model.CalcOperandMode.TOKEN &&
+                    calc.tokenKeyB.trim().removePrefix("{").removeSuffix("}").equals(cleanKey, ignoreCase = true)
+                ) {
+                    places.add("Tab ${tab.name} col: ${c.label.ifBlank { c.id }}")
+                }
+            }
+            for (btn in tab.buttons) {
+                if (btn.fillValue.contains(ref, ignoreCase = true)) {
+                    places.add("Tab ${tab.name} button: ${btn.label}")
+                }
+            }
+            val rows = state.customTabData[tab.id].orEmpty()
+            if (rows.any { r -> r.cells.values.any { it.contains(ref, ignoreCase = true) } }) {
+                places.add("Tab ${tab.name} cells")
             }
         }
         return places

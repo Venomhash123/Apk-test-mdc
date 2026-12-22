@@ -1775,7 +1775,7 @@ private fun EmptyReportState(
 }
 
 @Composable
-private fun TextReportDialog(
+internal fun TextReportDialog(
     date: String,
     initialText: String,
     templates: List<TextTemplateConfig>,
