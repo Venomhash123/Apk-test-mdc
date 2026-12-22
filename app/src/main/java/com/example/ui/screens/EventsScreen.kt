@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitScreen
@@ -110,6 +111,7 @@ fun EventsScreen(
     onCellChange: (String, EventColumnKey, String) -> Unit,
     onAddRow: () -> Unit,
     onClearEvents: () -> Unit,
+    onLoadSampleDay: () -> Unit = {},
     onMoveUp: (String) -> Unit,
     onMoveDown: (String) -> Unit,
     onDeleteRow: (String) -> Unit,
@@ -121,6 +123,7 @@ fun EventsScreen(
     val sheetS = scale.sheet
     val hairline = rememberHairlineDp()
     val rules = state.config.columnRules
+    val evLayout = state.config.eventsLayout
     val hScroll = rememberScrollState()
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
@@ -128,24 +131,38 @@ fun EventsScreen(
 
     var showFullForms by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showSampleConfirm by remember { mutableStateOf(false) }
     var activePicker by remember { mutableStateOf<ActivePickerRequest?>(null) }
 
-    // Exact Phase 6 column widths at 360dp width, scaled by screenWidth/360 and sheetZoom
-    val cbW = (56f * sheetS).dp
-    val seW = (73f * sheetS).dp
-    val flagW = (61f * sheetS).dp
-    val takW = (77f * sheetS).dp
-    val typeW = (61f * sheetS).dp
-    val sideW = (55f * sheetS).dp
-    val jbW = (63f * sheetS).dp
-    val checkW = (140f * sheetS).dp
-    val actionsW = (64f * sheetS).dp
+    fun colBaseW(key: String, fallback: Float): Float =
+        evLayout.columnWidths[key]?.takeIf { it > 0 }?.toFloat() ?: fallback
+
+    val cbBase = colBaseW("cbNo", 56f)
+    val seBase = colBaseW("se", 73f)
+    val flagBase = colBaseW("flag", 61f)
+    val takBase = colBaseW("tak", 77f)
+    val typeBase = colBaseW("type", 61f)
+    val sideBase = colBaseW("side", 55f)
+    val jbBase = colBaseW("jackBusCb", 63f)
+    val checkBase = colBaseW("check", 140f)
+    val actionsBase = colBaseW("actions", 64f)
+
+    val cbW = (cbBase * sheetS).dp
+    val seW = (seBase * sheetS).dp
+    val flagW = (flagBase * sheetS).dp
+    val takW = (takBase * sheetS).dp
+    val typeW = (typeBase * sheetS).dp
+    val sideW = (sideBase * sheetS).dp
+    val jbW = (jbBase * sheetS).dp
+    val checkW = (checkBase * sheetS).dp
+    val actionsW = (actionsBase * sheetS).dp
     val headerH = (26f * sheetS).dp
-    val rowH = (34f * sheetS).dp
+    val rowH = (evLayout.rowHeightDp.coerceIn(22, 96).toFloat() * sheetS).dp
     val headerFontSp = (8f * sheetS).sp
-    val cellFontSp = (9.5f * sheetS).sp
+    val cellFontSp = (evLayout.fontSizeSp.coerceIn(7f, 18f) * sheetS).sp
+    val cellMaxLines = if (evLayout.wrapText) 2 else 1
     val cellPad = (6f * sheetS).dp
-    val totalBaseWidthDp = 56f + 73f + 61f + 77f + 61f + 55f + 63f + 140f + 64f
+    val totalBaseWidthDp = cbBase + seBase + flagBase + takBase + typeBase + sideBase + jbBase + checkBase + actionsBase
 
     // Memoize card/button tokens
     val cardPad = (8f * appS).dp
@@ -373,6 +390,35 @@ fun EventsScreen(
                             fontSize = btnFont,
                             fontWeight = FontWeight.Medium,
                             color = if (extra.isDark) Color(0xFFE0E7FF) else Color(0xFF3730A3)
+                        )
+                    }
+
+                    CompactActionButton(
+                        onClick = {
+                            if (state.events.any { !it.isCompletelyBlank() }) {
+                                showSampleConfirm = true
+                            } else {
+                                onLoadSampleDay()
+                            }
+                        },
+                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = extra.gridBorder,
+                        height = btnH,
+                        cornerRadius = btnCorner,
+                        horizontalPadding = (7f * appS).dp,
+                        modifier = Modifier.testTag("sample_day_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = extra.jackBusBadgeText,
+                            modifier = Modifier.size(btnIcon)
+                        )
+                        Text(
+                            text = "Sample Day",
+                            fontSize = btnFont,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -616,6 +662,7 @@ fun EventsScreen(
                                             focusEditKey(null)
                                             activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.CB_NO, row.cbNo)
                                         },
+                                        maxLines = cellMaxLines,
                                         onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.CB_NO)) },
                                         tag = "cell_cb_$index"
                                     )
@@ -655,6 +702,7 @@ fun EventsScreen(
                                             onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SE.key}") focusEditKey(null) },
                                             onValueChange = { onCellChange(row.id, EventColumnKey.SE, it) },
                                             onOpenPicker = null,
+                                            maxLines = cellMaxLines,
                                             onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SE)) },
                                             tag = "cell_se_$index"
                                         )
@@ -681,6 +729,7 @@ fun EventsScreen(
                                                 focusEditKey(null)
                                                 activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.FLAG, row.flag)
                                             },
+                                            maxLines = cellMaxLines,
                                             onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.FLAG)) },
                                             tag = "cell_flag_$index"
                                         )
@@ -705,6 +754,7 @@ fun EventsScreen(
                                             onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TAK.key}") focusEditKey(null) },
                                             onValueChange = { onCellChange(row.id, EventColumnKey.TAK, it) },
                                             onOpenPicker = null,
+                                            maxLines = cellMaxLines,
                                             onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TAK)) },
                                             tag = "cell_tak_$index"
                                         )
@@ -731,6 +781,7 @@ fun EventsScreen(
                                                 focusEditKey(null)
                                                 activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.TYPE, row.type)
                                             },
+                                            maxLines = cellMaxLines,
                                             onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TYPE)) },
                                             tag = "cell_type_$index"
                                         )
@@ -757,6 +808,7 @@ fun EventsScreen(
                                                 focusEditKey(null)
                                                 activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.SIDE, row.side)
                                             },
+                                            maxLines = cellMaxLines,
                                             onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SIDE)) },
                                             tag = "cell_side_$index"
                                         )
@@ -783,6 +835,7 @@ fun EventsScreen(
                                                 focusEditKey(null)
                                                 activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.JACK_BUS_CB, row.jackBusCb)
                                             },
+                                            maxLines = cellMaxLines,
                                             onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.JACK_BUS_CB)) },
                                             tag = "cell_jb_$index"
                                         )
@@ -912,6 +965,20 @@ fun EventsScreen(
                 onClearEvents()
             },
             onDismiss = { showClearConfirm = false }
+        )
+    }
+
+    if (showSampleConfirm) {
+        ConfirmActionDialog(
+            title = "Load Sample Day?",
+            message = "Abhi ke events ki jagah example substation events bhar diye jayenge.",
+            confirmLabel = "Load Sample",
+            isDestructive = false,
+            onConfirm = {
+                showSampleConfirm = false
+                onLoadSampleDay()
+            },
+            onDismiss = { showSampleConfirm = false }
         )
     }
 
@@ -1105,6 +1172,7 @@ private fun EventPickerOrTextCell(
     borderColor: Color,
     numeric: Boolean,
     maxChars: Int = 0,
+    maxLines: Int = 1,
     isEditing: Boolean,
     onStartEdit: () -> Unit,
     onStopEdit: () -> Unit,
@@ -1134,7 +1202,7 @@ private fun EventPickerOrTextCell(
                 fontWeight = FontWeight.Medium,
                 fontSize = fontSp,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
@@ -1162,7 +1230,7 @@ private fun EventPickerOrTextCell(
                 fontWeight = FontWeight.Normal,
                 fontSize = fontSp,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )

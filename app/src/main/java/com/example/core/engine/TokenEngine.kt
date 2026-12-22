@@ -585,25 +585,32 @@ object TokenEngine {
         if (col == "note") return block?.note?.takeIf { it.isNotBlank() }
         if (block == null) return null
 
-        val values = block.rows.mapNotNull { row ->
-            when (col) {
-                "tripse" -> row.trip?.se
-                "triptak" -> row.trip?.tak
-                "tripdur" -> row.trip?.dur
-                "bdse" -> row.bd?.se
-                "bdtak" -> row.bd?.tak
-                "bddur" -> row.bd?.dur
-                "bdflag" -> row.bd?.flag
-                "sdse" -> row.sd?.se
-                "sdtak" -> row.sd?.tak
-                "sddur" -> row.sd?.dur
-                "sdreason" -> row.sd?.reason
-                "rose" -> row.ro?.se
-                "rotak" -> row.ro?.tak
-                "rodur" -> row.ro?.dur
-                "rotype" -> row.ro?.type
-                else -> null
-            }?.trim()?.takeIf { it.isNotEmpty() }
+        val values = if (col.startsWith("custom:")) {
+            val colId = col.removePrefix("custom:")
+            block.rows.mapNotNull { row ->
+                row.customValues.entries.firstOrNull { it.key.equals(colId, ignoreCase = true) }?.value?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        } else {
+            block.rows.mapNotNull { row ->
+                when (col) {
+                    "tripse" -> row.trip?.se
+                    "triptak" -> row.trip?.tak
+                    "tripdur" -> row.trip?.dur
+                    "bdse" -> row.bd?.se
+                    "bdtak" -> row.bd?.tak
+                    "bddur" -> row.bd?.dur
+                    "bdflag" -> row.bd?.flag
+                    "sdse" -> row.sd?.se
+                    "sdtak" -> row.sd?.tak
+                    "sddur" -> row.sd?.dur
+                    "sdreason" -> row.sd?.reason
+                    "rose" -> row.ro?.se
+                    "rotak" -> row.ro?.tak
+                    "rodur" -> row.ro?.dur
+                    "rotype" -> row.ro?.type
+                    else -> null
+                }?.trim()?.takeIf { it.isNotEmpty() }
+            }
         }
         if (values.isEmpty()) return null
         return when (pick) {

@@ -1,7 +1,10 @@
 package com.example.core.engine
 
+import com.example.core.config.DefaultConfig
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.RegisterBlock
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RegisterRow
 import com.example.core.model.Report33HeaderConfig
 
@@ -141,4 +144,91 @@ object PdfLayoutModel {
         34f, 34f, 34f, 40f, // RO (142)
         49f, 49f, 48f // Totals & Useful (146) -> 50+102+178+176+142+146 = 794f
     )
+
+    data class RegisterPdfColumnSpec(
+        val key: String,
+        val groupKey: String,
+        val groupLabel: String,
+        val label: String,
+        val widthPt: Float,
+        val isBold: Boolean = false
+    )
+
+    fun computeRegisterPdfColumns(
+        registerHeaders: List<RegisterHeaderConfig> = emptyList(),
+        customColumns: List<CustomRegisterColumnConfig> = emptyList(),
+        availableWidth: Float = PRINTABLE_WIDTH_PT
+    ): List<RegisterPdfColumnSpec> {
+        val defaults = DefaultConfig.defaultRegisterHeaders()
+        val byId = registerHeaders.associateBy { it.id }
+        fun hdr(id: String): RegisterHeaderConfig = byId[id] ?: defaults.first { it.id == id }
+
+        val raw = ArrayList<RegisterPdfColumnSpec>()
+        val cbH = hdr("cb")
+        if (cbH.visible) {
+            raw.add(RegisterPdfColumnSpec("cb", "", "", cbH.label.ifBlank { "CB" }, 50f, isBold = true))
+        }
+        val tripH = hdr("trip")
+        if (tripH.visible) {
+            val g = tripH.label.ifBlank { "ट्रिपिंग" }
+            raw.add(RegisterPdfColumnSpec("tripSe", "trip", g, "से", 34f))
+            raw.add(RegisterPdfColumnSpec("tripTak", "trip", g, "तक", 34f))
+            raw.add(RegisterPdfColumnSpec("tripDur", "trip", g, "अवधि", 34f))
+        }
+        val bdH = hdr("bd")
+        if (bdH.visible) {
+            val g = bdH.label.ifBlank { "ब्रेक डाउन" }
+            raw.add(RegisterPdfColumnSpec("bdSe", "bd", g, "से", 34f))
+            raw.add(RegisterPdfColumnSpec("bdTak", "bd", g, "तक", 34f))
+            raw.add(RegisterPdfColumnSpec("bdDur", "bd", g, "अवधि", 34f))
+            raw.add(RegisterPdfColumnSpec("bdFlag", "bd", g, "फ्लैग", 76f))
+        }
+        val sdH = hdr("sd")
+        if (sdH.visible) {
+            val g = sdH.label.ifBlank { "शट डाउन" }
+            raw.add(RegisterPdfColumnSpec("sdSe", "sd", g, "से", 34f))
+            raw.add(RegisterPdfColumnSpec("sdTak", "sd", g, "तक", 34f))
+            raw.add(RegisterPdfColumnSpec("sdDur", "sd", g, "अवधि", 34f))
+            raw.add(RegisterPdfColumnSpec("sdReason", "sd", g, "कारण", 74f))
+        }
+        val roH = hdr("ro")
+        if (roH.visible) {
+            val g = roH.label.ifBlank { "रोस्टिंग / CB open / Free" }
+            raw.add(RegisterPdfColumnSpec("roSe", "ro", g, "से", 34f))
+            raw.add(RegisterPdfColumnSpec("roTak", "ro", g, "तक", 34f))
+            raw.add(RegisterPdfColumnSpec("roDur", "ro", g, "अवधि", 34f))
+            raw.add(RegisterPdfColumnSpec("roType", "ro", g, "प्रकार", 40f))
+        }
+        val twrH = hdr("totalWithRo")
+        if (twrH.visible) {
+            raw.add(RegisterPdfColumnSpec("totalWithRo", "", "", twrH.label.ifBlank { "कुल व्यवधान\nRO सहित" }, 49f, isBold = true))
+        }
+        val tworH = hdr("totalWithoutRo")
+        if (tworH.visible) {
+            raw.add(RegisterPdfColumnSpec("totalWithoutRo", "", "", tworH.label.ifBlank { "कुल व्यवधान\nRO छोड़कर" }, 49f, isBold = true))
+        }
+        val useH = hdr("usefulSupply")
+        if (useH.visible) {
+            raw.add(RegisterPdfColumnSpec("usefulSupply", "", "", useH.label.ifBlank { "उपयोगी\nआपूर्ति" }, 48f, isBold = true))
+        }
+        for (c in customColumns) {
+            if (!c.visible) continue
+            val gk = if (c.groupHeader.isNotBlank()) "custom_grp_${c.groupHeader.trim().lowercase()}" else ""
+            raw.add(RegisterPdfColumnSpec("custom:${c.id}", gk, c.groupHeader.trim(), c.header.ifBlank { "Custom" }, 48f))
+        }
+        if (raw.isEmpty()) {
+            return computeRegisterPdfColumns(defaults, emptyList(), availableWidth)
+        }
+        val sumW = raw.sumOf { it.widthPt.toDouble() }.toFloat()
+        if (sumW <= 0f) return raw
+        return raw.mapIndexed { idx, spec ->
+            val scaled = if (idx == raw.lastIndex) {
+                val prev = raw.dropLast(1).sumOf { (it.widthPt / sumW * availableWidth).toDouble() }.toFloat()
+                availableWidth - prev
+            } else {
+                spec.widthPt / sumW * availableWidth
+            }
+            spec.copy(widthPt = scaled)
+        }
+    }
 }

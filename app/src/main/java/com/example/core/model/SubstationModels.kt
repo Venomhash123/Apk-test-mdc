@@ -84,6 +84,23 @@ data class ColumnRulesConfig(
     fun orderedList(): List<ColumnRuleConfig> = listOf(cbNo, se, flag, tak, type, side, jackBusCb)
 }
 
+data class RemarkCustomRule(
+    val id: String,
+    val name: String,
+    val enabled: Boolean = true,
+    val types: List<String> = emptyList(),
+    val flags: List<String> = emptyList(),
+    val sides: List<String> = emptyList(),
+    val cbList: List<String> = emptyList(),
+    val minMinutes: Int = 0,
+    val template: String = "{range} {type}"
+)
+
+data class RemarkCustomPlaceholder(
+    val key: String,
+    val value: String
+)
+
 data class RemarksTemplateConfig(
     val tr: String,
     val bd: String,
@@ -93,7 +110,9 @@ data class RemarksTemplateConfig(
     val op: String,
     val fr: String,
     val trAndBdMerged: String,
-    val separator: String
+    val separator: String,
+    val customRules: List<RemarkCustomRule> = emptyList(),
+    val customPlaceholders: List<RemarkCustomPlaceholder> = emptyList()
 )
 
 data class TextTemplateConfig(
@@ -104,13 +123,66 @@ data class TextTemplateConfig(
     val itemTemplate: String,
     val skipCondition: String,
     val itemSeparator: String,
-    val footerTemplate: String
+    val footerTemplate: String,
+    val skipField: String = "",
+    val skipOp: String = "",
+    val skipValue: String = ""
 )
 
 data class Report33HeaderConfig(
     val id: String,
     val label: String,
     val visible: Boolean
+)
+
+data class RegisterHeaderConfig(
+    val id: String,
+    val label: String,
+    val visible: Boolean = true
+)
+
+enum class CustomRegScope(val raw: String) {
+    PER_ROW("per_row"),
+    PER_FEEDER("per_feeder");
+
+    companion object {
+        fun fromRaw(raw: String?): CustomRegScope =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: PER_FEEDER
+    }
+}
+
+enum class CustomRegOp(val raw: String, val label: String) {
+    STATIC("static", "Static text / Token"),
+    COUNT("count", "Count events"),
+    FLAGS_REASONS("flags_reasons", "Show flags / reasons"),
+    SUM_DURATION("sum_duration", "Add durations"),
+    SUBTRACT_FROM_24H("subtract_from_24h", "Subtract from 24h"),
+    SUBTRACT_TYPES("subtract_types", "Subtract types");
+
+    companion object {
+        fun fromRaw(raw: String?): CustomRegOp =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: STATIC
+    }
+}
+
+data class CustomRegisterColumnConfig(
+    val id: String,
+    val header: String,
+    val groupHeader: String = "",
+    val scope: CustomRegScope = CustomRegScope.PER_FEEDER,
+    val types: List<String> = listOf("ALL"),
+    val subtractTypes: List<String> = emptyList(),
+    val operation: CustomRegOp = CustomRegOp.SUM_DURATION,
+    val format: TokenFormat = TokenFormat.HHMM,
+    val staticText: String = "",
+    val visible: Boolean = true
+)
+
+data class TableLayoutConfig(
+    val columnWidths: Map<String, Int> = emptyMap(),
+    val rowHeightDp: Int = 34,
+    val fontSizeSp: Float = 9.5f,
+    val wrapText: Boolean = false
 )
 
 enum class TokenScope(val raw: String) {
@@ -231,8 +303,26 @@ data class ToolkitConfig(
     val eventsDefaultRows: Int = 12,
     val eventsMaxRows: Int = 150,
     val feedersMaxRows: Int = 30,
-    val customTokens: List<CustomTokenConfig> = emptyList()
-)
+    val customTokens: List<CustomTokenConfig> = emptyList(),
+    val registerHeaders: List<RegisterHeaderConfig> = emptyList(),
+    val customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList(),
+    val textTemplates: List<TextTemplateConfig> = emptyList(),
+    val activeTextTemplateId: String = "",
+    val eventsLayout: TableLayoutConfig = TableLayoutConfig(),
+    val feedersLayout: TableLayoutConfig = TableLayoutConfig()
+) {
+    fun effectiveTextTemplates(): List<TextTemplateConfig> =
+        if (textTemplates.isNotEmpty()) textTemplates else listOf(textTemplate)
+
+    fun activeTextTemplate(): TextTemplateConfig {
+        val list = effectiveTextTemplates()
+        return if (activeTextTemplateId.isNotBlank()) {
+            list.firstOrNull { it.id == activeTextTemplateId } ?: list.first()
+        } else {
+            list.first()
+        }
+    }
+}
 
 data class FeederRow(
     val id: String,
@@ -351,7 +441,8 @@ data class RegisterRow(
     val ro: RegisterRoCell? = null,
     val totalWithRo: String = "",
     val totalWithoutRo: String = "",
-    val usefulSupply: String = ""
+    val usefulSupply: String = "",
+    val customValues: Map<String, String> = emptyMap()
 )
 
 data class RegisterBlock(

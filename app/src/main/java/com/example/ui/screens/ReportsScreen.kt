@@ -84,10 +84,13 @@ import com.example.R
 import com.example.core.engine.TokenEvalContext
 import com.example.core.engine.TokenSources
 import com.example.core.engine.compareCb
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.RegisterBlock
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
+import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenIssue
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
@@ -115,7 +118,9 @@ fun ReportsScreen(
     onSelectReportTab: (ReportSubTab) -> Unit,
     onSwitchToReportMode: () -> Unit,
     onGenerateText: () -> String,
+    onGenerateTextForTemplate: (String) -> String = { onGenerateText() },
     onCheckTextExportIssues: () -> List<TokenIssue>,
+    onCheckTextExportIssuesForTemplate: (String) -> List<TokenIssue> = { onCheckTextExportIssues() },
     onCheckExportIssues: (List<String>) -> List<TokenIssue>,
     onOpenTokensFix: () -> Unit,
     onSaveHistory: () -> Unit,
@@ -141,10 +146,26 @@ fun ReportsScreen(
         return
     }
 
-    val activeBaseWidthDp = remember(state.activeReportTab, state.config.report33Headers) {
+    val activeBaseWidthDp = remember(
+        state.activeReportTab,
+        state.config.report33Headers,
+        state.config.registerHeaders,
+        state.config.customRegisterColumns
+    ) {
         if (state.activeReportTab == ReportSubTab.REGISTER) {
-            // 45 + 3*40 + (3*40+62) + (3*40+68) + (3*40+38) + 50 + 50 + 52
-            845f
+            val map = state.config.registerHeaders.associateBy { it.id }
+            var sum = 0f
+            if (map["cb"]?.visible ?: true) sum += 45f
+            if (map["trip"]?.visible ?: true) sum += 120f
+            if (map["bd"]?.visible ?: true) sum += 182f
+            if (map["sd"]?.visible ?: true) sum += 188f
+            if (map["ro"]?.visible ?: true) sum += 158f
+            if (map["totalWithRo"]?.visible ?: true) sum += 50f
+            if (map["totalWithoutRo"]?.visible ?: true) sum += 50f
+            if (map["usefulSupply"]?.visible ?: true) sum += 52f
+            val customCount = state.config.customRegisterColumns.count { it.visible }
+            sum += customCount * 62f
+            sum.coerceAtLeast(100f)
         } else {
             val map = state.config.report33Headers.associateBy { it.id }
             var sum = 0f
@@ -397,6 +418,8 @@ fun ReportsScreen(
                         date = state.date,
                         blocks = state.registerBlocks,
                         feeders = state.feeders,
+                        registerHeaders = state.config.registerHeaders,
+                        customColumns = state.config.customRegisterColumns,
                         appS = appS,
                         sheetS = sheetS,
                         rawSheetZoom = state.sheetZoomScale,
@@ -421,7 +444,10 @@ fun ReportsScreen(
         TextReportDialog(
             date = state.date,
             initialText = initialText,
-            onCheckIssues = onCheckTextExportIssues,
+            templates = state.config.effectiveTextTemplates(),
+            activeTemplateId = state.config.activeTextTemplate().id,
+            onGenerateTextForTemplate = onGenerateTextForTemplate,
+            onCheckIssuesForTemplate = onCheckTextExportIssuesForTemplate,
             onOpenTokensFix = {
                 textDialogValue = null
                 onOpenTokensFix()
@@ -673,6 +699,8 @@ private fun RegisterTableView(
     date: String,
     blocks: List<RegisterBlock>,
     feeders: List<FeederRow>,
+    registerHeaders: List<RegisterHeaderConfig>,
+    customColumns: List<CustomRegisterColumnConfig>,
     appS: Float,
     sheetS: Float,
     rawSheetZoom: Float,
@@ -749,6 +777,27 @@ private fun RegisterTableView(
         val roTone = extra.colSide
         val sumTone = extra.colTak
 
+        val regHdrMap = remember(registerHeaders) { registerHeaders.associateBy { it.id } }
+        val showCb = regHdrMap["cb"]?.visible ?: true
+        val showTrip = regHdrMap["trip"]?.visible ?: true
+        val showBd = regHdrMap["bd"]?.visible ?: true
+        val showSd = regHdrMap["sd"]?.visible ?: true
+        val showRo = regHdrMap["ro"]?.visible ?: true
+        val showTwr = regHdrMap["totalWithRo"]?.visible ?: true
+        val showTwor = regHdrMap["totalWithoutRo"]?.visible ?: true
+        val showUseful = regHdrMap["usefulSupply"]?.visible ?: true
+        val visibleCustomCols = remember(customColumns) { customColumns.filter { it.visible } }
+        val customColW = (62f * sheetS).dp
+
+        val cbLabel = regHdrMap["cb"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_cb)
+        val tripLabel = regHdrMap["trip"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_trip)
+        val bdLabel = regHdrMap["bd"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_bd)
+        val sdLabel = regHdrMap["sd"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_sd)
+        val roLabel = regHdrMap["ro"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_ro)
+        val twrLabel = regHdrMap["totalWithRo"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_total_with_ro)
+        val tworLabel = regHdrMap["totalWithoutRo"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_total_without_ro)
+        val usefulLabel = regHdrMap["usefulSupply"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_useful_supply)
+
         val seLabel = stringResource(R.string.reg_sub_se)
         val takLabel = stringResource(R.string.reg_sub_tak)
         val durLabel = stringResource(R.string.reg_sub_dur)
@@ -759,20 +808,22 @@ private fun RegisterTableView(
                 .fillMaxWidth()
                 .background(extra.colCb.bg)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(cbW)
-                    .height(groupH + subH)
-                    .background(extra.colCb.bg)
-                    .border(hairline, extra.gridBorder),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.reg_cb),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = hdrFont,
-                    color = extra.colCb.text
-                )
+            if (showCb) {
+                Box(
+                    modifier = Modifier
+                        .width(cbW)
+                        .height(groupH + subH)
+                        .background(extra.colCb.bg)
+                        .border(hairline, extra.gridBorder),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = cbLabel,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = hdrFont,
+                        color = extra.colCb.text
+                    )
+                }
             }
 
             Row(
@@ -780,97 +831,147 @@ private fun RegisterTableView(
                     .weight(1f)
                     .horizontalScroll(hScroll)
             ) {
-                RegGroupHeader(
-                    title = stringResource(R.string.reg_group_trip),
-                    groupH = groupH,
-                    subH = subH,
-                    fontSp = hdrFont,
-                    tone = tripTone,
-                    hairline = hairline,
-                    subs = listOf(
-                        Triple(seLabel, timeW, "tripSe"),
-                        Triple(takLabel, timeW, "tripTak"),
-                        Triple(durLabel, timeW, "tripDur")
-                    ),
-                    groupHint = "Tripping"
-                )
-                RegGroupHeader(
-                    title = stringResource(R.string.reg_group_bd),
-                    groupH = groupH,
-                    subH = subH,
-                    fontSp = hdrFont,
-                    tone = bdTone,
-                    hairline = hairline,
-                    subs = listOf(
-                        Triple(seLabel, timeW, "bdSe"),
-                        Triple(takLabel, timeW, "bdTak"),
-                        Triple(durLabel, timeW, "bdDur"),
-                        Triple(stringResource(R.string.reg_sub_flag), flagW, "bdFlag")
-                    ),
-                    groupHint = "Break Down"
-                )
-                RegGroupHeader(
-                    title = stringResource(R.string.reg_group_sd),
-                    groupH = groupH,
-                    subH = subH,
-                    fontSp = hdrFont,
-                    tone = sdTone,
-                    hairline = hairline,
-                    subs = listOf(
-                        Triple(seLabel, timeW, "sdSe"),
-                        Triple(takLabel, timeW, "sdTak"),
-                        Triple(durLabel, timeW, "sdDur"),
-                        Triple(stringResource(R.string.reg_sub_reason), reasonW, "sdReason")
-                    ),
-                    groupHint = "Shut Down"
-                )
-                RegGroupHeader(
-                    title = stringResource(R.string.reg_group_ro),
-                    groupH = groupH,
-                    subH = subH,
-                    fontSp = hdrFont,
-                    tone = roTone,
-                    hairline = hairline,
-                    subs = listOf(
-                        Triple(seLabel, timeW, "roSe"),
-                        Triple(takLabel, timeW, "roTak"),
-                        Triple(durLabel, timeW, "roDur"),
-                        Triple(stringResource(R.string.reg_sub_type), roTypeW, "roType")
-                    ),
-                    groupHint = "Rostering"
-                )
-                PickableValue(
-                    address = TokenDataAddress(
-                        source = TokenSources.REGISTER,
-                        column = "totalWithRo",
-                        displayLabel = "Register > Kul (R/O sahit)",
-                        isTimeValue = true,
-                        isColumnHeader = true
+                if (showTrip) {
+                    RegGroupHeader(
+                        title = tripLabel,
+                        groupH = groupH,
+                        subH = subH,
+                        fontSp = hdrFont,
+                        tone = tripTone,
+                        hairline = hairline,
+                        subs = listOf(
+                            Triple(seLabel, timeW, "tripSe"),
+                            Triple(takLabel, timeW, "tripTak"),
+                            Triple(durLabel, timeW, "tripDur")
+                        ),
+                        groupHint = "Tripping"
                     )
-                ) {
-                    RegSingleTallHeader(stringResource(R.string.reg_total_with_ro), totalW, groupH + subH, hdrFont, sumTone, hairline)
                 }
-                PickableValue(
-                    address = TokenDataAddress(
-                        source = TokenSources.REGISTER,
-                        column = "totalWithoutRo",
-                        displayLabel = "Register > Kul (bina R/O)",
-                        isTimeValue = true,
-                        isColumnHeader = true
+                if (showBd) {
+                    RegGroupHeader(
+                        title = bdLabel,
+                        groupH = groupH,
+                        subH = subH,
+                        fontSp = hdrFont,
+                        tone = bdTone,
+                        hairline = hairline,
+                        subs = listOf(
+                            Triple(seLabel, timeW, "bdSe"),
+                            Triple(takLabel, timeW, "bdTak"),
+                            Triple(durLabel, timeW, "bdDur"),
+                            Triple(stringResource(R.string.reg_sub_flag), flagW, "bdFlag")
+                        ),
+                        groupHint = "Break Down"
                     )
-                ) {
-                    RegSingleTallHeader(stringResource(R.string.reg_total_without_ro), totalW, groupH + subH, hdrFont, sumTone, hairline)
                 }
-                PickableValue(
-                    address = TokenDataAddress(
-                        source = TokenSources.REGISTER,
-                        column = "usefulSupply",
-                        displayLabel = "Register > Upyogi supply",
-                        isTimeValue = true,
-                        isColumnHeader = true
+                if (showSd) {
+                    RegGroupHeader(
+                        title = sdLabel,
+                        groupH = groupH,
+                        subH = subH,
+                        fontSp = hdrFont,
+                        tone = sdTone,
+                        hairline = hairline,
+                        subs = listOf(
+                            Triple(seLabel, timeW, "sdSe"),
+                            Triple(takLabel, timeW, "sdTak"),
+                            Triple(durLabel, timeW, "sdDur"),
+                            Triple(stringResource(R.string.reg_sub_reason), reasonW, "sdReason")
+                        ),
+                        groupHint = "Shut Down"
                     )
-                ) {
-                    RegSingleTallHeader(stringResource(R.string.reg_useful_supply), usefulW, groupH + subH, hdrFont, sumTone, hairline)
+                }
+                if (showRo) {
+                    RegGroupHeader(
+                        title = roLabel,
+                        groupH = groupH,
+                        subH = subH,
+                        fontSp = hdrFont,
+                        tone = roTone,
+                        hairline = hairline,
+                        subs = listOf(
+                            Triple(seLabel, timeW, "roSe"),
+                            Triple(takLabel, timeW, "roTak"),
+                            Triple(durLabel, timeW, "roDur"),
+                            Triple(stringResource(R.string.reg_sub_type), roTypeW, "roType")
+                        ),
+                        groupHint = "Rostering"
+                    )
+                }
+                if (showTwr) {
+                    PickableValue(
+                        address = TokenDataAddress(
+                            source = TokenSources.REGISTER,
+                            column = "totalWithRo",
+                            displayLabel = "Register > Kul (R/O sahit)",
+                            isTimeValue = true,
+                            isColumnHeader = true
+                        )
+                    ) {
+                        RegSingleTallHeader(twrLabel, totalW, groupH + subH, hdrFont, sumTone, hairline)
+                    }
+                }
+                if (showTwor) {
+                    PickableValue(
+                        address = TokenDataAddress(
+                            source = TokenSources.REGISTER,
+                            column = "totalWithoutRo",
+                            displayLabel = "Register > Kul (bina R/O)",
+                            isTimeValue = true,
+                            isColumnHeader = true
+                        )
+                    ) {
+                        RegSingleTallHeader(tworLabel, totalW, groupH + subH, hdrFont, sumTone, hairline)
+                    }
+                }
+                if (showUseful) {
+                    PickableValue(
+                        address = TokenDataAddress(
+                            source = TokenSources.REGISTER,
+                            column = "usefulSupply",
+                            displayLabel = "Register > Upyogi supply",
+                            isTimeValue = true,
+                            isColumnHeader = true
+                        )
+                    ) {
+                        RegSingleTallHeader(usefulLabel, usefulW, groupH + subH, hdrFont, sumTone, hairline)
+                    }
+                }
+                // Custom Register columns (grouping adjacent columns sharing groupHeader)
+                var ci = 0
+                while (ci < visibleCustomCols.size) {
+                    val col = visibleCustomCols[ci]
+                    val grp = col.groupHeader.trim()
+                    if (grp.isEmpty()) {
+                        PickableValue(
+                            address = TokenDataAddress(
+                                source = TokenSources.REGISTER,
+                                column = "custom:${col.id}",
+                                displayLabel = "Register > ${col.header}",
+                                isColumnHeader = true
+                            )
+                        ) {
+                            RegSingleTallHeader(col.header.ifBlank { "Custom" }, customColW, groupH + subH, hdrFont, extra.colCheck, hairline)
+                        }
+                        ci++
+                    } else {
+                        val grpSubs = mutableListOf<Triple<String, Dp, String>>()
+                        while (ci < visibleCustomCols.size && visibleCustomCols[ci].groupHeader.trim().equals(grp, ignoreCase = true)) {
+                            val gc = visibleCustomCols[ci]
+                            grpSubs.add(Triple(gc.header.ifBlank { "Custom" }, customColW, "custom:${gc.id}"))
+                            ci++
+                        }
+                        RegGroupHeader(
+                            title = grp,
+                            groupH = groupH,
+                            subH = subH,
+                            fontSp = hdrFont,
+                            tone = extra.colCheck,
+                            hairline = hairline,
+                            subs = grpSubs,
+                            groupHint = grp
+                        )
+                    }
                 }
             }
         }
@@ -988,23 +1089,25 @@ private fun RegisterTableView(
                                 .background(MaterialTheme.colorScheme.surface),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(cbW)
-                                    .height(dataRowH)
-                                    .background(extra.frozenColBg)
-                                    .border(hairline, borderColor)
-                                    .padding(horizontal = 3.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = r.cbDisplay,
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = cellFont,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
+                            if (showCb) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(cbW)
+                                        .height(dataRowH)
+                                        .background(extra.frozenColBg)
+                                        .border(hairline, borderColor)
+                                        .padding(horizontal = 3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = r.cbDisplay,
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = cellFont,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
                             }
 
                             Box(
@@ -1013,44 +1116,77 @@ private fun RegisterTableView(
                                     .clipToBounds()
                             ) {
                                 Row(modifier = Modifier.syncedHorizontalOffset(hScroll)) {
-                                    PickableRegCell(r.trip?.se.orEmpty(), "tripSe", "Trip Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.trip?.tak.orEmpty(), "tripTak", "Trip Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.trip?.dur.orEmpty(), "tripDur", "Trip Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    if (showTrip) {
+                                        PickableRegCell(r.trip?.se.orEmpty(), "tripSe", "Trip Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.trip?.tak.orEmpty(), "tripTak", "Trip Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.trip?.dur.orEmpty(), "tripDur", "Trip Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                    }
 
-                                    PickableRegCell(r.bd?.se.orEmpty(), "bdSe", "BD Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.bd?.tak.orEmpty(), "bdTak", "BD Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.bd?.dur.orEmpty(), "bdDur", "BD Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.bd?.flag.orEmpty(), "bdFlag", "BD Flag", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, flagW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
+                                    if (showBd) {
+                                        PickableRegCell(r.bd?.se.orEmpty(), "bdSe", "BD Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.bd?.tak.orEmpty(), "bdTak", "BD Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.bd?.dur.orEmpty(), "bdDur", "BD Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.bd?.flag.orEmpty(), "bdFlag", "BD Flag", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, flagW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
+                                    }
 
-                                    PickableRegCell(r.sd?.se.orEmpty(), "sdSe", "SD Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.sd?.tak.orEmpty(), "sdTak", "SD Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.sd?.dur.orEmpty(), "sdDur", "SD Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.sd?.reason.orEmpty(), "sdReason", "SD Reason", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, reasonW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
+                                    if (showSd) {
+                                        PickableRegCell(r.sd?.se.orEmpty(), "sdSe", "SD Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.sd?.tak.orEmpty(), "sdTak", "SD Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.sd?.dur.orEmpty(), "sdDur", "SD Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.sd?.reason.orEmpty(), "sdReason", "SD Reason", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, reasonW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
+                                    }
 
-                                    PickableRegCell(r.ro?.se.orEmpty(), "roSe", "R/O Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.ro?.tak.orEmpty(), "roTak", "R/O Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.ro?.dur.orEmpty(), "roDur", "R/O Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.ro?.type.orEmpty(), "roType", "R/O Type", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, roTypeW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                    if (showRo) {
+                                        PickableRegCell(r.ro?.se.orEmpty(), "roSe", "R/O Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.ro?.tak.orEmpty(), "roTak", "R/O Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.ro?.dur.orEmpty(), "roDur", "R/O Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.ro?.type.orEmpty(), "roType", "R/O Type", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, roTypeW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                    }
 
-                                    PickableRegCell(r.totalWithRo, "totalWithRo", "Kul (R/O sahit)", feederId, block.cbNo, feederName, isTime = true, isMultiRow = false, totalW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(r.totalWithoutRo, "totalWithoutRo", "Kul (bina R/O)", feederId, block.cbNo, feederName, isTime = true, isMultiRow = false, totalW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
-                                    PickableRegCell(
-                                        text = r.usefulSupply,
-                                        column = "usefulSupply",
-                                        colLabel = "Upyogi supply",
-                                        feederId = feederId,
-                                        cbNo = block.cbNo,
-                                        feederName = feederName,
-                                        isTime = true,
-                                        isMultiRow = false,
-                                        width = usefulW,
-                                        height = dataRowH,
-                                        fontSp = cellFont,
-                                        bold = true,
-                                        textColor = if (r.usefulSupply == "NIL") extra.errorAccent else extra.validBadgeText,
-                                        borderColor = borderColor,
-                                        hairline = hairline
-                                    )
+                                    if (showTwr) {
+                                        PickableRegCell(r.totalWithRo, "totalWithRo", "Kul (R/O sahit)", feederId, block.cbNo, feederName, isTime = true, isMultiRow = false, totalW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                    }
+                                    if (showTwor) {
+                                        PickableRegCell(r.totalWithoutRo, "totalWithoutRo", "Kul (bina R/O)", feederId, block.cbNo, feederName, isTime = true, isMultiRow = false, totalW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                    }
+                                    if (showUseful) {
+                                        PickableRegCell(
+                                            text = r.usefulSupply,
+                                            column = "usefulSupply",
+                                            colLabel = "Upyogi supply",
+                                            feederId = feederId,
+                                            cbNo = block.cbNo,
+                                            feederName = feederName,
+                                            isTime = true,
+                                            isMultiRow = false,
+                                            width = usefulW,
+                                            height = dataRowH,
+                                            fontSp = cellFont,
+                                            bold = true,
+                                            textColor = if (r.usefulSupply == "NIL") extra.errorAccent else extra.validBadgeText,
+                                            borderColor = borderColor,
+                                            hairline = hairline
+                                        )
+                                    }
+                                    visibleCustomCols.forEach { col ->
+                                        val cv = r.customValues[col.id].orEmpty()
+                                        PickableRegCell(
+                                            text = cv,
+                                            column = "custom:${col.id}",
+                                            colLabel = col.header.ifBlank { col.id },
+                                            feederId = feederId,
+                                            cbNo = block.cbNo,
+                                            feederName = feederName,
+                                            isTime = false,
+                                            isMultiRow = isMultiRow,
+                                            width = customColW,
+                                            height = dataRowH,
+                                            fontSp = cellFont,
+                                            mono = true,
+                                            borderColor = borderColor,
+                                            hairline = hairline
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1569,12 +1705,16 @@ private fun EmptyReportState(
 private fun TextReportDialog(
     date: String,
     initialText: String,
-    onCheckIssues: () -> List<TokenIssue>,
+    templates: List<TextTemplateConfig>,
+    activeTemplateId: String,
+    onGenerateTextForTemplate: (String) -> String,
+    onCheckIssuesForTemplate: (String) -> List<TokenIssue>,
     onOpenTokensFix: () -> Unit,
     onReportActionCompleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    var selectedTplId by remember(activeTemplateId) { mutableStateOf(activeTemplateId) }
     var editableText by remember(initialText) { mutableStateOf(initialText) }
     var pendingWarningIssues by remember { mutableStateOf<List<TokenIssue>?>(null) }
     var pendingWarningAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1584,7 +1724,7 @@ private fun TextReportDialog(
     val saveFailedMsg = stringResource(R.string.msg_save_failed)
 
     fun guardAction(action: () -> Unit) {
-        val issues = onCheckIssues()
+        val issues = onCheckIssuesForTemplate(selectedTplId)
         if (issues.isEmpty()) {
             action()
         } else {
@@ -1629,6 +1769,36 @@ private fun TextReportDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (templates.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        templates.forEach { tpl ->
+                            val isSel = tpl.id == selectedTplId
+                            CompactActionButton(
+                                onClick = {
+                                    selectedTplId = tpl.id
+                                    editableText = onGenerateTextForTemplate(tpl.id)
+                                },
+                                bgColor = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                borderColor = null,
+                                height = 26.dp,
+                                cornerRadius = 6.dp,
+                                horizontalPadding = 8.dp
+                            ) {
+                                Text(
+                                    text = tpl.name.ifBlank { tpl.id },
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = editableText,
                     onValueChange = { editableText = it },

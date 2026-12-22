@@ -104,18 +104,28 @@ fun FeedersScreen(
     var pendingDeleteFeeder by remember { mutableStateOf<FeederRow?>(null) }
 
     val borderColor = extra.gridBorder
-    val cbW = (52f * sheetS).dp
-    val kvW = (72f * sheetS).dp
-    val nameW = (108f * sheetS).dp
-    val hide33W = (92f * sheetS).dp
-    val jbW = (66f * sheetS).dp
-    val delW = (32f * sheetS).dp
+    val fdLayout = state.config.feedersLayout
+    fun colBaseW(key: String, fallback: Float): Float =
+        fdLayout.columnWidths[key]?.takeIf { it > 0 }?.toFloat() ?: fallback
+    val cbBase = colBaseW("cbNo", 52f)
+    val kvBase = colBaseW("kv", 72f)
+    val nameBase = colBaseW("name", 108f)
+    val hide33Base = colBaseW("hideIn33kV", 92f)
+    val jbBase = colBaseW("isJackBus", 66f)
+    val delBase = colBaseW("delete", 32f)
+    val cbW = (cbBase * sheetS).dp
+    val kvW = (kvBase * sheetS).dp
+    val nameW = (nameBase * sheetS).dp
+    val hide33W = (hide33Base * sheetS).dp
+    val jbW = (jbBase * sheetS).dp
+    val delW = (delBase * sheetS).dp
     val headerH = (28f * sheetS).dp
-    val rowH = (34f * sheetS).dp
+    val rowH = (fdLayout.rowHeightDp.coerceIn(22, 96).toFloat() * sheetS).dp
     val headerFontSp = (8f * sheetS).sp
-    val cellFontSp = (9.5f * sheetS).sp
+    val cellFontSp = (fdLayout.fontSizeSp.coerceIn(7f, 18f) * sheetS).sp
+    val cellMaxLines = if (fdLayout.wrapText) 2 else 1
     val cellPad = (6f * sheetS).dp
-    val totalBaseWidthDp = 52f + 72f + 108f + 92f + 66f + 32f
+    val totalBaseWidthDp = cbBase + kvBase + nameBase + hide33Base + jbBase + delBase
 
     val cardPad = (8f * appS).dp
     val cardGap = (8f * appS).dp
@@ -358,6 +368,7 @@ fun FeedersScreen(
                                     borderColor = borderColor,
                                     mono = true,
                                     bold = false,
+                                    maxLines = cellMaxLines,
                                     placeholder = "",
                                     textAlign = TextAlign.Start,
                                     isEditing = activeEditKey == cbKey,
@@ -411,6 +422,7 @@ fun FeedersScreen(
                                             hairline = hairline,
                                             borderColor = borderColor,
                                             placeholder = "Feeder name",
+                                            maxLines = cellMaxLines,
                                             textAlign = TextAlign.Start,
                                             isEditing = activeEditKey == nameKey,
                                             onStartEdit = { activeEditKey = nameKey },
@@ -590,6 +602,7 @@ private fun FeederTextCell(
     mono: Boolean = false,
     bold: Boolean = false,
     numericOnly: Boolean = false,
+    maxLines: Int = 1,
     textAlign: TextAlign = TextAlign.Start,
     isEditing: Boolean,
     onStartEdit: () -> Unit,
@@ -615,7 +628,7 @@ private fun FeederTextCell(
                 color = if (value.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                 else MaterialTheme.colorScheme.onSurface,
                 textAlign = textAlign,
-                maxLines = 1,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis
             )
         }

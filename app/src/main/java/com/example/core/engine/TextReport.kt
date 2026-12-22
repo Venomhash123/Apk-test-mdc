@@ -6,11 +6,179 @@ import com.example.core.model.TextTemplateConfig
 private val REPLACE_EXPR_REGEX = Regex("\\{=\\s*REPLACE\\s*\\(([\\s\\S]*?)\\)\\s*\\}", RegexOption.IGNORE_CASE)
 private val SIMPLE_TOKEN_REGEX = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)\\}")
 
-private val TEXT_BUILT_IN_KEYS = setOf(
+val TEXT_BUILT_IN_KEYS = setOf(
     "rowindex", "date", "totalrows", "cbno", "substation",
     "feederdisplay", "scheduledsupply", "actualsupply",
-    "compensated", "reason", "remarks"
+    "compensated", "reason", "remarks",
+    "feedername", "heading", "note", "tripse", "triptak", "tripdur",
+    "bdse", "bdtak", "bddur", "bdflag", "sdse", "sdtak", "sddur", "sdreason",
+    "rose", "rotak", "rodur", "rotype", "totalwithro", "totalwithoutro", "usefulsupply",
+    "se", "flag", "tak", "type", "side", "jackbuscb", "dur",
+    "kv", "name", "hidein33kv", "isjackbus"
 )
+
+fun matchesSkipRowCondition(
+    fields: Map<String, String>,
+    skipField: String,
+    skipOp: String,
+    skipValue: String
+): Boolean {
+    val fieldKey = skipField.trim()
+    val op = skipOp.trim().lowercase()
+    if (fieldKey.isEmpty() || op.isEmpty()) return false
+    val rawVal = fields.entries.firstOrNull { it.key.equals(fieldKey, ignoreCase = true) }?.value.orEmpty().trim()
+    val target = skipValue.trim()
+    return when (op) {
+        "empty" -> rawVal.isEmpty()
+        "not_empty", "notempty" -> rawVal.isNotEmpty()
+        "eq", "=", "==" -> rawVal.equals(target, ignoreCase = true)
+        "neq", "!=", "<>" -> !rawVal.equals(target, ignoreCase = true)
+        "gt", ">" -> {
+            val a = parseComparableNumber(rawVal) ?: return false
+            val b = parseComparableNumber(target) ?: return false
+            a > b
+        }
+        "lt", "<" -> {
+            val a = parseComparableNumber(rawVal) ?: return false
+            val b = parseComparableNumber(target) ?: return false
+            a < b
+        }
+        "contains" -> target.isNotEmpty() && rawVal.contains(target, ignoreCase = true)
+        else -> false
+    }
+}
+
+private fun parseComparableNumber(raw: String): Double? {
+    val t = raw.trim()
+    if (t.isEmpty()) return null
+    t.toDoubleOrNull()?.let { return it }
+    if (t.length == 4 && t.all { it.isDigit() }) {
+        val hh = t.substring(0, 2).toIntOrNull() ?: return null
+        val mm = t.substring(2, 4).toIntOrNull() ?: return null
+        return (hh * 60 + mm).toDouble()
+    }
+    return null
+}
+
+fun generateTextReportForSource(
+    template: TextTemplateConfig,
+    date: String,
+    context: TokenEvalContext,
+    customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList()
+): String {
+    val src = template.source.trim().lowercase()
+    if (src.isEmpty() || src == "report33") {
+        return generateTextReport(template, date, context.report33Rows, customTokens, context)
+    }
+
+    val rowMaps: List<Pair<String?, Map<String, String>>> = when (src) {
+        "register" -> buildList {
+            for (block in context.registerBlocks) {
+                for (row in block.rows) {
+                    val m = LinkedHashMap<String, String>()
+                    m["cbNo"] = block.cbNo
+                    m["feederName"] = block.feederName
+                    m["heading"] = block.heading
+                    m["note"] = block.note
+                    m["tripSe"] = row.trip?.se.orEmpty()
+                    m["tripTak"] = row.trip?.tak.orEmpty()
+                    m["tripDur"] = row.trip?.dur.orEmpty()
+                    m["bdSe"] = row.bd?.se.orEmpty()
+                    m["bdTak"] = row.bd?.tak.orEmpty()
+                    m["bdDur"] = row.bd?.dur.orEmpty()
+                    m["bdFlag"] = row.bd?.flag.orEmpty()
+                    m["sdSe"] = row.sd?.se.orEmpty()
+                    m["sdTak"] = row.sd?.tak.orEmpty()
+                    m["sdDur"] = row.sd?.dur.orEmpty()
+                    m["sdReason"] = row.sd?.reason.orEmpty()
+                    m["roSe"] = row.ro?.se.orEmpty()
+                    m["roTak"] = row.ro?.tak.orEmpty()
+                    m["roDur"] = row.ro?.dur.orEmpty()
+                    m["roType"] = row.ro?.type.orEmpty()
+                    m["totalWithRo"] = row.totalWithRo
+                    m["totalWithoutRo"] = row.totalWithoutRo
+                    m["usefulSupply"] = row.usefulSupply
+                    row.customValues.forEach { (k, v) -> m[k] = v }
+                    add(block.cbNo to m)
+                }
+            }
+        }
+        "events" -> context.parsedValidEvents.map { ev ->
+            val m = LinkedHashMap<String, String>()
+            m["cbNo"] = ev.cbNo
+            m["se"] = ev.seHHMM
+            m["flag"] = ev.flag
+            m["tak"] = ev.takHHMM
+            m["type"] = ev.customTypeCode ?: ev.normalizedType.name
+            m["side"] = if (ev.side != com.example.core.model.SideCode.NONE) ev.side.code else ev.rawSide
+            m["jackBusCb"] = ev.resolvedJbCb.orEmpty()
+            m["dur"] = minutesToHHMM((ev.takMin - ev.seMin).coerceAtLeast(0))
+            ev.cbNo to m
+        }
+        "feeders" -> context.feeders.filter { it.cbNo.isNotBlank() }.map { fd ->
+            val m = LinkedHashMap<String, String>()
+            m["cbNo"] = fd.cbNo
+            m["kv"] = fd.kv
+            m["name"] = fd.name
+            m["hideIn33kV"] = fd.hideIn33kV
+            m["isJackBus"] = fd.isJackBus
+            fd.cbNo to m
+        }
+        else -> return generateTextReport(template, date, context.report33Rows, customTokens, context)
+    }
+
+    val rootFields = mapOf(
+        "date" to date,
+        "totalRows" to rowMaps.size.toString()
+    )
+    val lines = ArrayList<String>()
+    val headerTpl = if (customTokens.isNotEmpty()) {
+        TokenEngine.interpolateWithTokens(template.headerTemplate, customTokens, context, builtInKeysLower = TEXT_BUILT_IN_KEYS)
+    } else template.headerTemplate
+    val header = interpolateTemplate(headerTpl, rootFields).trim()
+    if (header.isNotEmpty()) lines.add(header)
+
+    val renderedItems = ArrayList<String>(rowMaps.size)
+    for ((index, pair) in rowMaps.withIndex()) {
+        val (cbNo, rowFields) = pair
+        val fields = LinkedHashMap<String, String>(rowFields.size + 3)
+        fields["rowIndex"] = (index + 1).toString()
+        fields["date"] = date
+        fields["totalRows"] = rowMaps.size.toString()
+        fields.putAll(rowFields)
+
+        if (matchesSkipRowCondition(fields, template.skipField, template.skipOp, template.skipValue)) {
+            continue
+        }
+
+        val itemTpl = if (customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = template.itemTemplate,
+                tokens = customTokens,
+                context = context,
+                rowCbNo = cbNo,
+                builtInKeysLower = TEXT_BUILT_IN_KEYS
+            )
+        } else {
+            template.itemTemplate
+        }
+        val rendered = interpolateTemplate(itemTpl, fields)
+        if (rendered.trim().isNotEmpty()) renderedItems.add(rendered)
+    }
+
+    if (renderedItems.isNotEmpty()) {
+        val sep = if (template.itemSeparator.isEmpty()) "\n" else template.itemSeparator.replace("\\n", "\n")
+        lines.add(renderedItems.joinToString(sep))
+    }
+
+    val footerTpl = if (customTokens.isNotEmpty()) {
+        TokenEngine.interpolateWithTokens(template.footerTemplate, customTokens, context, builtInKeysLower = TEXT_BUILT_IN_KEYS)
+    } else template.footerTemplate
+    val footer = interpolateTemplate(footerTpl, rootFields).trim()
+    if (footer.isNotEmpty()) lines.add(footer)
+
+    return lines.joinToString("\n").trim()
+}
 
 fun generateTextReport(
     template: TextTemplateConfig,
@@ -53,6 +221,9 @@ fun generateTextReport(
             "reason" to row.reason,
             "remarks" to row.remarks
         )
+        if (matchesSkipRowCondition(fields, template.skipField, template.skipOp, template.skipValue)) {
+            continue
+        }
         val itemTpl = if (tokenContext != null && customTokens.isNotEmpty()) {
             TokenEngine.interpolateWithTokens(
                 template = template.itemTemplate,

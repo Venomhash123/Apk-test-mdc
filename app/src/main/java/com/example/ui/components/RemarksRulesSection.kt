@@ -1,0 +1,355 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.core.engine.TokenEvalContext
+import com.example.core.model.CustomTokenConfig
+import com.example.core.model.RemarkCustomPlaceholder
+import com.example.core.model.RemarkCustomRule
+import com.example.core.model.RemarksTemplateConfig
+import com.example.ui.theme.LocalToolkitColors
+
+private val RULE_TYPES = listOf("TR", "BD", "TRBD", "SD", "RO", "OP", "FR", "JB")
+private val RULE_SIDES = listOf("D", "T")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RemarksCustomRulesSection(
+    templates: RemarksTemplateConfig,
+    customTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext?,
+    onUpdate: (RemarksTemplateConfig) -> Unit
+) {
+    val extra = LocalToolkitColors.current
+    var expandedRuleId by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Custom Conditional Rules (${templates.customRules.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Upar se neeche pehla matching rule jeetega",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(
+                onClick = {
+                    val id = "rr-${System.currentTimeMillis()}"
+                    val newRule = RemarkCustomRule(
+                        id = id,
+                        name = "Rule ${templates.customRules.size + 1}",
+                        enabled = true,
+                        template = "{range} trip"
+                    )
+                    onUpdate(templates.copy(customRules = templates.customRules + newRule))
+                    expandedRuleId = id
+                },
+                modifier = Modifier.testTag("cust_rt_add_rule")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("Rule", fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
+        }
+
+        templates.customRules.forEachIndexed { idx, rule ->
+            val expanded = expandedRuleId == rule.id
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandedRuleId = if (expanded) null else rule.id },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${idx + 1}. ${rule.name.ifBlank { "Rule" }}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            val summary = buildList {
+                                if (rule.types.isNotEmpty()) add("Type: ${rule.types.joinToString("/")}")
+                                if (rule.flags.isNotEmpty()) add("Flag: ${rule.flags.joinToString("/")}")
+                                if (rule.sides.isNotEmpty()) add("Side: ${rule.sides.joinToString("/")}")
+                                if (rule.cbList.isNotEmpty()) add("CB: ${rule.cbList.joinToString(",")}")
+                                if (rule.minMinutes > 0) add(">=${rule.minMinutes}m")
+                            }.joinToString(" · ").ifEmpty { "Sab events pe match" }
+                            Text(summary, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = rule.enabled,
+                            onCheckedChange = { en ->
+                                val next = templates.customRules.toMutableList()
+                                next[idx] = rule.copy(enabled = en)
+                                onUpdate(templates.copy(customRules = next))
+                            }
+                        )
+                        IconButton(
+                            onClick = {
+                                if (idx > 0) {
+                                    val next = templates.customRules.toMutableList()
+                                    val item = next.removeAt(idx)
+                                    next.add(idx - 1, item)
+                                    onUpdate(templates.copy(customRules = next))
+                                }
+                            },
+                            enabled = idx > 0
+                        ) {
+                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                if (idx < templates.customRules.lastIndex) {
+                                    val next = templates.customRules.toMutableList()
+                                    val item = next.removeAt(idx)
+                                    next.add(idx + 1, item)
+                                    onUpdate(templates.copy(customRules = next))
+                                }
+                            },
+                            enabled = idx < templates.customRules.lastIndex
+                        ) {
+                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                onUpdate(templates.copy(customRules = templates.customRules.filterNot { it.id == rule.id }))
+                                if (expandedRuleId == rule.id) expandedRuleId = null
+                            }
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete rule", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    if (expanded) {
+                        OutlinedTextField(
+                            value = rule.name,
+                            onValueChange = { v ->
+                                val next = templates.customRules.toMutableList()
+                                next[idx] = rule.copy(name = v)
+                                onUpdate(templates.copy(customRules = next))
+                            },
+                            label = { Text("Rule name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text("Types (khali = sab)", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            RULE_TYPES.forEach { t ->
+                                val sel = rule.types.any { it.equals(t, ignoreCase = true) }
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = {
+                                        val nextTypes = if (sel) rule.types.filterNot { it.equals(t, ignoreCase = true) } else rule.types + t
+                                        val next = templates.customRules.toMutableList()
+                                        next[idx] = rule.copy(types = nextTypes)
+                                        onUpdate(templates.copy(customRules = next))
+                                    },
+                                    label = { Text(t, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        Text("Sides (khali = sab)", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RULE_SIDES.forEach { sd ->
+                                val sel = rule.sides.any { it.equals(sd, ignoreCase = true) }
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = {
+                                        val nextSides = if (sel) rule.sides.filterNot { it.equals(sd, ignoreCase = true) } else rule.sides + sd
+                                        val next = templates.customRules.toMutableList()
+                                        next[idx] = rule.copy(sides = nextSides)
+                                        onUpdate(templates.copy(customRules = next))
+                                    },
+                                    label = { Text(sd, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = rule.flags.joinToString(","),
+                                onValueChange = { raw ->
+                                    val list = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                    val next = templates.customRules.toMutableList()
+                                    next[idx] = rule.copy(flags = list)
+                                    onUpdate(templates.copy(customRules = next))
+                                },
+                                label = { Text("Flags (oc,ef)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = rule.cbList.joinToString(","),
+                                onValueChange = { raw ->
+                                    val list = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                    val next = templates.customRules.toMutableList()
+                                    next[idx] = rule.copy(cbList = list)
+                                    onUpdate(templates.copy(customRules = next))
+                                },
+                                label = { Text("CB list (1,2)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        OutlinedTextField(
+                            value = if (rule.minMinutes <= 0) "" else rule.minMinutes.toString(),
+                            onValueChange = { raw ->
+                                val m = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
+                                val next = templates.customRules.toMutableList()
+                                next[idx] = rule.copy(minMinutes = m)
+                                onUpdate(templates.copy(customRules = next))
+                            },
+                            label = { Text("Min minutes (0 = any)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = rule.template,
+                            onValueChange = { v ->
+                                val next = templates.customRules.toMutableList()
+                                next[idx] = rule.copy(template = v)
+                                onUpdate(templates.copy(customRules = next))
+                            },
+                            label = { Text("Result template") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (tokenContext != null && customTokens.isNotEmpty()) {
+                            InsertTokenButton(
+                                tokens = customTokens,
+                                tokenContext = tokenContext,
+                                disallowReasonRemarks = true,
+                                onInsert = { ref ->
+                                    val next = templates.customRules.toMutableList()
+                                    val cur = rule.template
+                                    next[idx] = rule.copy(template = if (cur.isBlank()) ref else "$cur $ref")
+                                    onUpdate(templates.copy(customRules = next))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Custom Placeholders (${templates.customPlaceholders.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Button(
+                onClick = {
+                    val next = templates.customPlaceholders + RemarkCustomPlaceholder(
+                        key = "tag${templates.customPlaceholders.size + 1}",
+                        value = ""
+                    )
+                    onUpdate(templates.copy(customPlaceholders = next))
+                },
+                modifier = Modifier.testTag("cust_rt_add_placeholder")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Text("Add", fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
+        }
+
+        templates.customPlaceholders.forEachIndexed { idx, ph ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = ph.key,
+                    onValueChange = { k ->
+                        val next = templates.customPlaceholders.toMutableList()
+                        next[idx] = ph.copy(key = k)
+                        onUpdate(templates.copy(customPlaceholders = next))
+                    },
+                    label = { Text("Key") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.8f)
+                )
+                OutlinedTextField(
+                    value = ph.value,
+                    onValueChange = { v ->
+                        val next = templates.customPlaceholders.toMutableList()
+                        next[idx] = ph.copy(value = v)
+                        onUpdate(templates.copy(customPlaceholders = next))
+                    },
+                    label = { Text("Value") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.2f)
+                )
+                IconButton(
+                    onClick = {
+                        val next = templates.customPlaceholders.toMutableList()
+                        next.removeAt(idx)
+                        onUpdate(templates.copy(customPlaceholders = next))
+                    }
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete placeholder", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}

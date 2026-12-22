@@ -77,12 +77,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenIssue
 import com.example.ui.MainTab
@@ -121,7 +124,8 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     onSelectTab = vm::selectTab,
                     onSelectReportTab = vm::selectReportTab,
-                    onGenerateText = vm::buildTextReport,
+                    onGenerateText = { vm.buildTextReport() },
+                    onGenerateTextForTemplate = { id -> vm.buildTextReport(id) },
                     onZoomTargetChange = vm::setZoomTarget,
                     onZoomOut = vm::zoomOut,
                     onZoomIn = vm::zoomIn,
@@ -133,6 +137,7 @@ class MainActivity : ComponentActivity() {
                     onCellChange = vm::updateEventCell,
                     onAddEventRow = vm::addEventRow,
                     onClearEvents = vm::clearEvents,
+                    onLoadSampleDay = vm::loadSampleDayEvents,
                     onMoveEventUp = vm::moveEventUp,
                     onMoveEventDown = vm::moveEventDown,
                     onDeleteEventRow = vm::deleteEventRow,
@@ -154,14 +159,20 @@ class MainActivity : ComponentActivity() {
                     onUpdateColumnRules = vm::updateColumnRules,
                     onUpdateRemarksTemplates = vm::updateRemarksTemplates,
                     onUpdateTextTemplate = vm::updateTextTemplate,
+                    onUpdateTextTemplates = vm::updateTextTemplates,
                     onUpdateReport33Headers = vm::updateReport33Headers,
+                    onUpdateRegisterHeaders = vm::updateRegisterHeaders,
+                    onUpdateCustomRegisterColumns = vm::updateCustomRegisterColumns,
+                    onUpdateEventsLayout = vm::updateEventsLayout,
+                    onUpdateFeedersLayout = vm::updateFeedersLayout,
                     onResetCustomization = vm::resetCustomizationToDefaults,
                     tokenContext = vm.buildTokenContext(state),
                     onSaveToken = vm::saveCustomToken,
                     onDeleteToken = vm::deleteCustomToken,
                     onFindTokenUsages = vm::findTokenUsages,
                     onFindTokensUsingFeeder = vm::findTokensUsingFeeder,
-                    onCheckTextExportIssues = vm::checkTextExportIssues,
+                    onCheckTextExportIssues = { vm.checkTextExportIssues() },
+                    onCheckTextExportIssuesForTemplate = { id -> vm.checkTextExportIssues(id) },
                     onCheckExportIssues = vm::checkExportIssues
                 )
             }
@@ -176,6 +187,7 @@ private fun ToolkitApp(
     onSelectTab: (MainTab) -> Unit,
     onSelectReportTab: (ReportSubTab) -> Unit,
     onGenerateText: () -> String,
+    onGenerateTextForTemplate: (String) -> String,
     onZoomTargetChange: (ZoomTarget) -> Unit,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
@@ -187,6 +199,7 @@ private fun ToolkitApp(
     onCellChange: (String, com.example.core.model.EventColumnKey, String) -> Unit,
     onAddEventRow: () -> Unit,
     onClearEvents: () -> Unit,
+    onLoadSampleDay: () -> Unit,
     onMoveEventUp: (String) -> Unit,
     onMoveEventDown: (String) -> Unit,
     onDeleteEventRow: (String) -> Unit,
@@ -208,7 +221,12 @@ private fun ToolkitApp(
     onUpdateColumnRules: (ColumnRulesConfig) -> Unit,
     onUpdateRemarksTemplates: (RemarksTemplateConfig) -> Unit,
     onUpdateTextTemplate: (TextTemplateConfig) -> Unit,
+    onUpdateTextTemplates: (List<TextTemplateConfig>, String) -> Unit,
     onUpdateReport33Headers: (List<Report33HeaderConfig>) -> Unit,
+    onUpdateRegisterHeaders: (List<RegisterHeaderConfig>) -> Unit,
+    onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit,
+    onUpdateEventsLayout: (TableLayoutConfig) -> Unit,
+    onUpdateFeedersLayout: (TableLayoutConfig) -> Unit,
     onResetCustomization: () -> Unit,
     tokenContext: TokenEvalContext,
     onSaveToken: (CustomTokenConfig) -> String?,
@@ -216,6 +234,7 @@ private fun ToolkitApp(
     onFindTokenUsages: (String) -> List<String>,
     onFindTokensUsingFeeder: (FeederRow) -> List<CustomTokenConfig>,
     onCheckTextExportIssues: () -> List<TokenIssue>,
+    onCheckTextExportIssuesForTemplate: (String) -> List<TokenIssue>,
     onCheckExportIssues: (List<String>) -> List<TokenIssue>
 ) {
     val pickController = remember { TokenPickController() }
@@ -346,6 +365,7 @@ private fun ToolkitApp(
                                         onCellChange = onCellChange,
                                         onAddRow = onAddEventRow,
                                         onClearEvents = onClearEvents,
+                                        onLoadSampleDay = onLoadSampleDay,
                                         onMoveUp = onMoveEventUp,
                                         onMoveDown = onMoveEventDown,
                                         onDeleteRow = onDeleteEventRow,
@@ -357,7 +377,9 @@ private fun ToolkitApp(
                                         onSelectReportTab = onSelectReportTab,
                                         onSwitchToReportMode = { onModeChange("R") },
                                         onGenerateText = onGenerateText,
+                                        onGenerateTextForTemplate = onGenerateTextForTemplate,
                                         onCheckTextExportIssues = onCheckTextExportIssues,
+                                        onCheckTextExportIssuesForTemplate = onCheckTextExportIssuesForTemplate,
                                         onCheckExportIssues = onCheckExportIssues,
                                         onOpenTokensFix = {
                                             openCustomizeOnTokens = true
@@ -422,7 +444,12 @@ private fun ToolkitApp(
             onUpdateColumnRules = onUpdateColumnRules,
             onUpdateRemarksTemplates = onUpdateRemarksTemplates,
             onUpdateTextTemplate = onUpdateTextTemplate,
+            onUpdateTextTemplates = onUpdateTextTemplates,
             onUpdateReport33Headers = onUpdateReport33Headers,
+            onUpdateRegisterHeaders = onUpdateRegisterHeaders,
+            onUpdateCustomRegisterColumns = onUpdateCustomRegisterColumns,
+            onUpdateEventsLayout = onUpdateEventsLayout,
+            onUpdateFeedersLayout = onUpdateFeedersLayout,
             onResetToDefaults = onResetCustomization,
             onDismiss = { showCustomizeDialog = false }
         )

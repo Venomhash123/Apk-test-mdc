@@ -6,6 +6,9 @@ import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnAllowedMode
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomRegOp
+import com.example.core.model.CustomRegScope
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
@@ -13,8 +16,12 @@ import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
+import com.example.core.model.RegisterHeaderConfig
+import com.example.core.model.RemarkCustomPlaceholder
+import com.example.core.model.RemarkCustomRule
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenCombine
 import com.example.core.model.TokenFallback
@@ -296,28 +303,22 @@ object BackupCodec {
                 op = rtObj.entries["OP"]?.asStr() ?: defaults.remarksTemplates.op,
                 fr = rtObj.entries["FR"]?.asStr() ?: defaults.remarksTemplates.fr,
                 trAndBdMerged = rtObj.entries["trAndBdMerged"]?.asStr() ?: defaults.remarksTemplates.trAndBdMerged,
-                separator = rtObj.entries["separator"]?.asStr() ?: defaults.remarksTemplates.separator
+                separator = rtObj.entries["separator"]?.asStr() ?: defaults.remarksTemplates.separator,
+                customRules = parseRemarkRules(rtObj.entries["customRules"]?.asArr()),
+                customPlaceholders = parseRemarkPlaceholders(rtObj.entries["customPlaceholders"]?.asArr())
             )
         } else {
             defaults.remarksTemplates
         }
 
         val studioObj = cust.entries["studio"]?.asObj()
-        val tplObj = studioObj?.entries?.get("textTemplates")?.asArr()?.items?.firstOrNull()?.asObj()
-        val textTpl = if (tplObj != null) {
-            TextTemplateConfig(
-                id = tplObj.entries["id"]?.asStr() ?: defaults.textTemplate.id,
-                name = tplObj.entries["name"]?.asStr() ?: defaults.textTemplate.name,
-                source = tplObj.entries["source"]?.asStr() ?: defaults.textTemplate.source,
-                headerTemplate = tplObj.entries["headerTemplate"]?.asStr() ?: defaults.textTemplate.headerTemplate,
-                itemTemplate = tplObj.entries["itemTemplate"]?.asStr() ?: defaults.textTemplate.itemTemplate,
-                skipCondition = tplObj.entries["skipCondition"]?.asStr() ?: defaults.textTemplate.skipCondition,
-                itemSeparator = tplObj.entries["itemSeparator"]?.asStr() ?: defaults.textTemplate.itemSeparator,
-                footerTemplate = tplObj.entries["footerTemplate"]?.asStr() ?: defaults.textTemplate.footerTemplate
-            )
-        } else {
-            defaults.textTemplate
-        }
+        val parsedTextTemplates = studioObj?.entries?.get("textTemplates")?.asArr()?.items
+            ?.mapNotNull { parseTextTemplate(it.asObj(), defaults.textTemplate) }
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOf(defaults.textTemplate)
+        val textTpl = parsedTextTemplates.first()
+        val activeTplId = studioObj?.entries?.get("activeTextTemplateId")?.asStr()?.takeIf { it.isNotBlank() }
+            ?: textTpl.id
 
         val headersArr = studioObj?.entries?.get("report33BuiltInHeaders")?.asArr()
         val headers = if (headersArr != null && headersArr.items.isNotEmpty()) {
@@ -334,6 +335,17 @@ object BackupCodec {
             defaults.report33Headers
         }
 
+        val regHeaders = parseRegisterHeaders(
+            studioObj?.entries?.get("registerBuiltInHeaders")?.asArr(),
+            defaults.registerHeaders
+        )
+        val customRegCols = parseCustomRegisterColumns(
+            studioObj?.entries?.get("customRegisterColumns")?.asArr()
+        )
+        val layoutsObj = studioObj?.entries?.get("tableLayouts")?.asObj()
+        val eventsLayout = parseTableLayout(layoutsObj?.entries?.get("events")?.asObj(), defaults.eventsLayout)
+        val feedersLayout = parseTableLayout(layoutsObj?.entries?.get("feeders")?.asObj(), defaults.feedersLayout)
+
         val defaultRows = studioObj?.entries?.get("eventsDefaultRows")?.asInt()?.coerceAtLeast(1) ?: defaults.eventsDefaultRows
         val maxEvents = studioObj?.entries?.get("eventsMaxRows")?.asInt()?.coerceAtLeast(12) ?: defaults.eventsMaxRows
         val maxFeeders = studioObj?.entries?.get("feedersMaxRows")?.asInt()?.coerceAtLeast(1) ?: defaults.feedersMaxRows
@@ -349,7 +361,13 @@ object BackupCodec {
             eventsDefaultRows = defaultRows,
             eventsMaxRows = maxEvents,
             feedersMaxRows = maxFeeders,
-            customTokens = customTokens
+            customTokens = customTokens,
+            registerHeaders = regHeaders,
+            customRegisterColumns = customRegCols,
+            textTemplates = parsedTextTemplates,
+            activeTextTemplateId = activeTplId,
+            eventsLayout = eventsLayout,
+            feedersLayout = feedersLayout
         )
     }
 
@@ -384,30 +402,23 @@ object BackupCodec {
         rtMap["FR"] = JsonVal.Str(config.remarksTemplates.fr)
         rtMap["trAndBdMerged"] = JsonVal.Str(config.remarksTemplates.trAndBdMerged)
         rtMap["separator"] = JsonVal.Str(config.remarksTemplates.separator)
-        if (!rtMap.containsKey("customPlaceholders")) rtMap["customPlaceholders"] = JsonVal.Arr(ArrayList())
+        rtMap["customPlaceholders"] = serializeRemarkPlaceholders(config.remarksTemplates.customPlaceholders)
         if (!rtMap.containsKey("hiddenPlaceholders")) rtMap["hiddenPlaceholders"] = JsonVal.Arr(ArrayList())
-        if (!rtMap.containsKey("customRules")) rtMap["customRules"] = JsonVal.Arr(ArrayList())
+        rtMap["customRules"] = serializeRemarkRules(config.remarksTemplates.customRules)
         cust["remarksTemplates"] = JsonVal.Obj(rtMap)
 
         val existingStudio = existing.entries["studio"]?.asObj()?.entries ?: emptyMap()
         val studioMap = LinkedHashMap<String, JsonVal>(existingStudio)
-        val existingTemplates = existingStudio["textTemplates"]?.asArr()?.items?.toMutableList() ?: mutableListOf()
-        val newTplObj = JsonVal.Obj(linkedMapOf(
-            "id" to JsonVal.Str(config.textTemplate.id),
-            "name" to JsonVal.Str(config.textTemplate.name),
-            "source" to JsonVal.Str(config.textTemplate.source),
-            "headerTemplate" to JsonVal.Str(config.textTemplate.headerTemplate),
-            "itemTemplate" to JsonVal.Str(config.textTemplate.itemTemplate),
-            "skipCondition" to JsonVal.Str(config.textTemplate.skipCondition),
-            "itemSeparator" to JsonVal.Str(config.textTemplate.itemSeparator),
-            "footerTemplate" to JsonVal.Str(config.textTemplate.footerTemplate)
-        ))
-        if (existingTemplates.isEmpty()) {
-            existingTemplates.add(newTplObj)
-        } else {
-            existingTemplates[0] = newTplObj
+        val templatesList = config.effectiveTextTemplates().let { list ->
+            val targetId = config.activeTextTemplateId.ifBlank { config.textTemplate.id }
+            if (targetId == config.textTemplate.id && list.any { it.id == config.textTemplate.id }) {
+                list.map { if (it.id == config.textTemplate.id) config.textTemplate else it }
+            } else {
+                list
+            }
         }
-        studioMap["textTemplates"] = JsonVal.Arr(ArrayList(existingTemplates))
+        studioMap["textTemplates"] = JsonVal.Arr(ArrayList(templatesList.map { serializeTextTemplate(it) }))
+        studioMap["activeTextTemplateId"] = JsonVal.Str(config.activeTextTemplate().id)
         studioMap["eventsDefaultRows"] = JsonVal.Num(config.eventsDefaultRows.toString())
         studioMap["eventsMaxRows"] = JsonVal.Num(config.eventsMaxRows.toString())
         studioMap["feedersMaxRows"] = JsonVal.Num(config.feedersMaxRows.toString())
@@ -418,10 +429,195 @@ object BackupCodec {
                 "visible" to JsonVal.Bool(h.visible)
             ))
         }))
+        studioMap["registerBuiltInHeaders"] = JsonVal.Arr(ArrayList(config.registerHeaders.ifEmpty { DefaultConfig.defaultRegisterHeaders() }.map { h ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(h.id),
+                "label" to JsonVal.Str(h.label),
+                "visible" to JsonVal.Bool(h.visible)
+            ))
+        }))
+        studioMap["customRegisterColumns"] = serializeCustomRegisterColumns(config.customRegisterColumns)
+        studioMap["tableLayouts"] = JsonVal.Obj(linkedMapOf(
+            "events" to serializeTableLayout(config.eventsLayout),
+            "feeders" to serializeTableLayout(config.feedersLayout)
+        ))
         studioMap["customTokens"] = serializeCustomTokens(config.customTokens)
         cust["studio"] = JsonVal.Obj(studioMap)
 
         return JsonVal.Obj(cust)
+    }
+
+    private fun parseTextTemplate(obj: JsonVal.Obj?, fallback: TextTemplateConfig): TextTemplateConfig? {
+        if (obj == null) return null
+        return TextTemplateConfig(
+            id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: fallback.id,
+            name = obj.entries["name"]?.asStr() ?: fallback.name,
+            source = obj.entries["source"]?.asStr()?.ifBlank { "report33" } ?: fallback.source,
+            headerTemplate = obj.entries["headerTemplate"]?.asStr() ?: fallback.headerTemplate,
+            itemTemplate = obj.entries["itemTemplate"]?.asStr() ?: fallback.itemTemplate,
+            skipCondition = obj.entries["skipCondition"]?.asStr() ?: fallback.skipCondition,
+            itemSeparator = obj.entries["itemSeparator"]?.asStr() ?: fallback.itemSeparator,
+            footerTemplate = obj.entries["footerTemplate"]?.asStr() ?: fallback.footerTemplate,
+            skipField = obj.entries["skipField"]?.asStr().orEmpty(),
+            skipOp = obj.entries["skipOp"]?.asStr().orEmpty(),
+            skipValue = obj.entries["skipValue"]?.asStr().orEmpty()
+        )
+    }
+
+    private fun serializeTextTemplate(t: TextTemplateConfig): JsonVal.Obj =
+        JsonVal.Obj(linkedMapOf(
+            "id" to JsonVal.Str(t.id),
+            "name" to JsonVal.Str(t.name),
+            "source" to JsonVal.Str(t.source),
+            "headerTemplate" to JsonVal.Str(t.headerTemplate),
+            "itemTemplate" to JsonVal.Str(t.itemTemplate),
+            "skipCondition" to JsonVal.Str(t.skipCondition),
+            "itemSeparator" to JsonVal.Str(t.itemSeparator),
+            "footerTemplate" to JsonVal.Str(t.footerTemplate),
+            "skipField" to JsonVal.Str(t.skipField),
+            "skipOp" to JsonVal.Str(t.skipOp),
+            "skipValue" to JsonVal.Str(t.skipValue)
+        ))
+
+    private fun parseStringList(arr: JsonVal.Arr?): List<String> =
+        arr?.items?.mapNotNull { it.asStr()?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: emptyList()
+
+    private fun parseRemarkRules(arr: JsonVal.Arr?): List<RemarkCustomRule> =
+        arr?.items?.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val name = obj.entries["name"]?.asStr().orEmpty()
+            RemarkCustomRule(
+                id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "rr-$idx",
+                name = name.ifBlank { "Rule ${idx + 1}" },
+                enabled = obj.entries["enabled"]?.asBool() ?: true,
+                types = parseStringList(obj.entries["types"]?.asArr()),
+                flags = parseStringList(obj.entries["flags"]?.asArr()),
+                sides = parseStringList(obj.entries["sides"]?.asArr()),
+                cbList = parseStringList(obj.entries["cbList"]?.asArr()),
+                minMinutes = obj.entries["minMinutes"]?.asInt() ?: 0,
+                template = obj.entries["template"]?.asStr().orEmpty()
+            )
+        } ?: emptyList()
+
+    private fun serializeRemarkRules(rules: List<RemarkCustomRule>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(rules.map { r ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(r.id),
+                "name" to JsonVal.Str(r.name),
+                "enabled" to JsonVal.Bool(r.enabled),
+                "types" to JsonVal.Arr(ArrayList(r.types.map { JsonVal.Str(it) })),
+                "flags" to JsonVal.Arr(ArrayList(r.flags.map { JsonVal.Str(it) })),
+                "sides" to JsonVal.Arr(ArrayList(r.sides.map { JsonVal.Str(it) })),
+                "cbList" to JsonVal.Arr(ArrayList(r.cbList.map { JsonVal.Str(it) })),
+                "minMinutes" to JsonVal.Num(r.minMinutes.toString()),
+                "template" to JsonVal.Str(r.template)
+            ))
+        }))
+
+    private fun parseRemarkPlaceholders(arr: JsonVal.Arr?): List<RemarkCustomPlaceholder> =
+        arr?.items?.mapNotNull { item ->
+            val obj = item.asObj() ?: return@mapNotNull null
+            val key = obj.entries["key"]?.asStr()?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            RemarkCustomPlaceholder(key = key, value = obj.entries["value"]?.asStr().orEmpty())
+        } ?: emptyList()
+
+    private fun serializeRemarkPlaceholders(list: List<RemarkCustomPlaceholder>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(list.map { p ->
+            JsonVal.Obj(linkedMapOf(
+                "key" to JsonVal.Str(p.key),
+                "value" to JsonVal.Str(p.value)
+            ))
+        }))
+
+    private fun parseRegisterHeaders(
+        arr: JsonVal.Arr?,
+        defaults: List<RegisterHeaderConfig>
+    ): List<RegisterHeaderConfig> {
+        val base = defaults.ifEmpty { DefaultConfig.defaultRegisterHeaders() }
+        if (arr == null || arr.items.isEmpty()) return base
+        val parsed = arr.items.mapNotNull { item ->
+            val obj = item.asObj() ?: return@mapNotNull null
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            RegisterHeaderConfig(
+                id = id,
+                label = obj.entries["label"]?.asStr().orEmpty(),
+                visible = obj.entries["visible"]?.asBool() ?: true
+            )
+        }
+        if (parsed.isEmpty()) return base
+        val byId = parsed.associateBy { it.id }
+        return base.map { d -> byId[d.id] ?: d }
+    }
+
+    private fun parseCustomRegisterColumns(arr: JsonVal.Arr?): List<CustomRegisterColumnConfig> =
+        arr?.items?.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val header = obj.entries["header"]?.asStr()?.trim().orEmpty()
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "regcol-$idx"
+            CustomRegisterColumnConfig(
+                id = id,
+                header = header.ifBlank { "Col ${idx + 1}" },
+                groupHeader = obj.entries["groupHeader"]?.asStr().orEmpty(),
+                scope = CustomRegScope.fromRaw(obj.entries["scope"]?.asStr()),
+                types = parseStringList(obj.entries["types"]?.asArr()),
+                subtractTypes = parseStringList(obj.entries["subtractTypes"]?.asArr()),
+                operation = CustomRegOp.fromRaw(obj.entries["operation"]?.asStr()),
+                format = TokenFormat.fromRaw(obj.entries["format"]?.asStr() ?: "hhmm"),
+                staticText = obj.entries["staticText"]?.asStr().orEmpty(),
+                visible = obj.entries["visible"]?.asBool() ?: true
+            )
+        } ?: emptyList()
+
+    private fun serializeCustomRegisterColumns(cols: List<CustomRegisterColumnConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(cols.map { c ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(c.id),
+                "header" to JsonVal.Str(c.header),
+                "groupHeader" to JsonVal.Str(c.groupHeader),
+                "scope" to JsonVal.Str(c.scope.raw),
+                "types" to JsonVal.Arr(ArrayList(c.types.map { JsonVal.Str(it) })),
+                "subtractTypes" to JsonVal.Arr(ArrayList(c.subtractTypes.map { JsonVal.Str(it) })),
+                "operation" to JsonVal.Str(c.operation.raw),
+                "format" to JsonVal.Str(c.format.raw),
+                "staticText" to JsonVal.Str(c.staticText),
+                "visible" to JsonVal.Bool(c.visible)
+            ))
+        }))
+
+    private fun parseTableLayout(obj: JsonVal.Obj?, fallback: TableLayoutConfig): TableLayoutConfig {
+        if (obj == null) return fallback
+        val widthsObj = obj.entries["columnWidths"]?.asObj()
+        val widths = LinkedHashMap<String, Int>()
+        if (widthsObj != null) {
+            for ((k, v) in widthsObj.entries) {
+                val n = v.asInt()
+                if (n != null && n >= 0) widths[k] = n
+            }
+        }
+        val rowH = obj.entries["rowHeightDp"]?.asInt()?.coerceIn(20, 96) ?: fallback.rowHeightDp
+        val fontSp = obj.entries["fontSizeSp"]?.asStr()?.toFloatOrNull()
+            ?: (obj.entries["fontSizeSp"] as? JsonVal.Num)?.raw?.toFloatOrNull()
+            ?: fallback.fontSizeSp
+        val wrap = obj.entries["wrapText"]?.asBool() ?: fallback.wrapText
+        return TableLayoutConfig(
+            columnWidths = widths,
+            rowHeightDp = rowH,
+            fontSizeSp = fontSp.coerceIn(6.5f, 18f),
+            wrapText = wrap
+        )
+    }
+
+    private fun serializeTableLayout(layout: TableLayoutConfig): JsonVal.Obj {
+        val widthsMap = LinkedHashMap<String, JsonVal>()
+        for ((k, v) in layout.columnWidths) {
+            if (v > 0) widthsMap[k] = JsonVal.Num(v.toString())
+        }
+        return JsonVal.Obj(linkedMapOf(
+            "columnWidths" to JsonVal.Obj(widthsMap),
+            "rowHeightDp" to JsonVal.Num(layout.rowHeightDp.toString()),
+            "fontSizeSp" to JsonVal.Num(layout.fontSizeSp.toString()),
+            "wrapText" to JsonVal.Bool(layout.wrapText)
+        ))
     }
 
     private fun parseCustomTokens(arr: JsonVal.Arr?): List<CustomTokenConfig> {

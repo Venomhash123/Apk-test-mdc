@@ -8,6 +8,8 @@ import com.example.core.model.EventTypeCode
 import com.example.core.model.FeederRow
 import com.example.core.model.Interval
 import com.example.core.model.ParsedValidEvent
+import com.example.core.model.RemarkCustomPlaceholder
+import com.example.core.model.RemarkCustomRule
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33Row
 import com.example.core.model.SideCode
@@ -42,7 +44,8 @@ fun formatRemarkTemplate(
     cbNo: String,
     feederName: String,
     kv: String,
-    dropdowns: DropdownConfig
+    dropdowns: DropdownConfig,
+    customPlaceholders: List<RemarkCustomPlaceholder> = emptyList()
 ): String {
     val range = "$seHHMM to $takHHMM"
     val dur = minutesToHHMM(takMin - seMin)
@@ -55,7 +58,7 @@ fun formatRemarkTemplate(
         .firstOrNull { it.code.trim().equals(typeCode.trim(), ignoreCase = true) }
         ?.fullForm ?: typeCode
 
-    return template
+    var out = template
         .replace(PLACEHOLDER_RANGE) { range }
         .replace(PLACEHOLDER_SE) { seHHMM }
         .replace(PLACEHOLDER_TAK) { takHHMM }
@@ -69,8 +72,46 @@ fun formatRemarkTemplate(
         .replace(PLACEHOLDER_CB) { cbNo }
         .replace(PLACEHOLDER_FEEDER) { feederName }
         .replace(PLACEHOLDER_KV) { kv }
+
+    for (ph in customPlaceholders) {
+        val k = ph.key.trim()
+        if (k.isNotEmpty() && out.contains('{')) {
+            out = out.replace(Regex("\\{${Regex.escape(k)}\\}", RegexOption.IGNORE_CASE)) { ph.value }
+        }
+    }
+
+    return out
         .replace(MULTI_SPACE_REGEX, " ")
         .trim()
+}
+
+private fun matchesCustomRemarkRule(
+    rule: RemarkCustomRule,
+    ev: ParsedValidEvent,
+    typeCode: String,
+    flag: String = ev.flag,
+    side: SideCode = ev.side,
+    rawSide: String = ev.rawSide
+): Boolean {
+    if (!rule.enabled || rule.template.isBlank()) return false
+    if (rule.types.isNotEmpty() && rule.types.none { it.trim().equals("ALL", true) || it.trim().equals(typeCode, true) }) {
+        return false
+    }
+    if (rule.flags.isNotEmpty() && rule.flags.none { it.trim().equals(flag.trim(), true) }) {
+        return false
+    }
+    val sideStr = if (side != SideCode.NONE) side.code else rawSide.trim()
+    if (rule.sides.isNotEmpty() && rule.sides.none { it.trim().equals(sideStr, true) }) {
+        return false
+    }
+    if (rule.cbList.isNotEmpty() && rule.cbList.none { compareCb(it.trim(), ev.cbNo) == 0 }) {
+        return false
+    }
+    val durMins = (ev.takMin - ev.seMin).coerceAtLeast(0)
+    if (rule.minMinutes > 0 && durMins < rule.minMinutes) {
+        return false
+    }
+    return true
 }
 
 private fun buildRemarkPhrase(
@@ -81,7 +122,12 @@ private fun buildRemarkPhrase(
     dropdowns: DropdownConfig
 ): String {
     val typeCode = ev.customTypeCode ?: ev.normalizedType.name
-    val tpl = if (ev.customTypeCode != null) {
+    val matchedRule = remarksTemplates.customRules.firstOrNull {
+        matchesCustomRemarkRule(it, ev, typeCode)
+    }
+    val tpl = if (matchedRule != null) {
+        matchedRule.template
+    } else if (ev.customTypeCode != null) {
         "{range} ${ev.customTypeCode.lowercase()} {sideEnd}"
     } else {
         when (ev.normalizedType) {
@@ -108,7 +154,8 @@ private fun buildRemarkPhrase(
         cbNo = ev.cbNo,
         feederName = feederName,
         kv = kv,
-        dropdowns = dropdowns
+        dropdowns = dropdowns,
+        customPlaceholders = remarksTemplates.customPlaceholders
     )
 }
 
@@ -259,9 +306,13 @@ fun build33KvReport(
                 if (matchingBd != null) {
                     consumedBdIndices.add(matchingBd.entryIndex)
                     val mergedFlag = matchingBd.flag.ifEmpty { ev.flag }
+                    val mergedRule = remarksTemplates.customRules.firstOrNull {
+                        matchesCustomRemarkRule(it, matchingBd, "TRBD", flag = mergedFlag, side = matchingBd.side, rawSide = matchingBd.rawSide)
+                    }
+                    val rawMergedTpl = mergedRule?.template ?: remarksTemplates.trAndBdMerged
                     val mergedTpl = if (tokenCtx != null && customTokens.isNotEmpty()) {
                         TokenEngine.interpolateWithTokens(
-                            template = remarksTemplates.trAndBdMerged,
+                            template = rawMergedTpl,
                             tokens = customTokens,
                             context = tokenCtx,
                             rowFeederId = feeder.id,
@@ -270,7 +321,7 @@ fun build33KvReport(
                             blockReasonOrRemarks = true
                         )
                     } else {
-                        remarksTemplates.trAndBdMerged
+                        rawMergedTpl
                     }
                     val mergedPhrase = formatRemarkTemplate(
                         template = mergedTpl,
@@ -285,7 +336,8 @@ fun build33KvReport(
                         cbNo = ev.cbNo,
                         feederName = feederName,
                         kv = kv,
-                        dropdowns = dropdowns
+                        dropdowns = dropdowns,
+                        customPlaceholders = remarksTemplates.customPlaceholders
                     )
                     if (mergedPhrase.isNotEmpty()) remarkPhrases.add(mergedPhrase)
                     continue
@@ -348,17 +400,45 @@ fun evaluateWorkbook(
         )
     }
 
+    val baseBlocks = buildRegisterBlocks(
+        validEvents = validEvents,
+        feeders = feeders,
+        customColumns = config.customRegisterColumns
+    )
+    val report33Rows = build33KvReport(
+        validEvents = validEvents,
+        feeders = feeders,
+        remarksTemplates = config.remarksTemplates,
+        dropdowns = config.dropdowns,
+        customTokens = config.customTokens
+    )
+    val hasStaticTokens = config.customRegisterColumns.any { it.visible && it.operation == com.example.core.model.CustomRegOp.STATIC && it.staticText.contains('{') }
+    val finalBlocks = if (hasStaticTokens && config.customTokens.isNotEmpty()) {
+        val ctx = TokenEvalContext(
+            date = "",
+            mode = "R",
+            feeders = feeders,
+            validatedEvents = validatedEvents,
+            registerBlocks = baseBlocks,
+            report33Rows = report33Rows,
+            errorCount = errorCount
+        )
+        buildRegisterBlocks(
+            validEvents = validEvents,
+            feeders = feeders,
+            customColumns = config.customRegisterColumns,
+            customTokens = config.customTokens,
+            tokenContext = ctx
+        )
+    } else {
+        baseBlocks
+    }
+
     return WorkbookOutput(
         isReportMode = true,
         validatedEvents = validatedEvents,
-        registerBlocks = buildRegisterBlocks(validEvents, feeders),
-        report33Rows = build33KvReport(
-            validEvents = validEvents,
-            feeders = feeders,
-            remarksTemplates = config.remarksTemplates,
-            dropdowns = config.dropdowns,
-            customTokens = config.customTokens
-        ),
+        registerBlocks = finalBlocks,
+        report33Rows = report33Rows,
         validCount = validEvents.size,
         errorCount = errorCount
     )

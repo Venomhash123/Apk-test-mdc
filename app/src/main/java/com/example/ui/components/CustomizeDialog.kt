@@ -34,11 +34,14 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.FeederRow
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
 import com.example.ui.theme.LocalToolkitColors
@@ -49,6 +52,8 @@ private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val ta
     REMARKS(R.string.cust_tab_remarks, "", "cust_tab_remarks"),
     TEXT_TEMPLATE(R.string.cust_tab_text, "", "cust_tab_text"),
     HEADERS(R.string.cust_tab_headers, "", "cust_tab_headers"),
+    REG_COLS(null, "Reg Cols", "cust_tab_reg_cols"),
+    LAYOUT(null, "Layout", "cust_tab_layout"),
     TOKENS(null, "Tokens", "cust_tab_tokens")
 }
 
@@ -66,7 +71,12 @@ fun CustomizeDialog(
     onUpdateColumnRules: (ColumnRulesConfig) -> Unit,
     onUpdateRemarksTemplates: (RemarksTemplateConfig) -> Unit,
     onUpdateTextTemplate: (TextTemplateConfig) -> Unit,
+    onUpdateTextTemplates: (List<TextTemplateConfig>, String) -> Unit = { _, _ -> },
     onUpdateReport33Headers: (List<Report33HeaderConfig>) -> Unit,
+    onUpdateRegisterHeaders: (List<RegisterHeaderConfig>) -> Unit = {},
+    onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit = {},
+    onUpdateEventsLayout: (TableLayoutConfig) -> Unit = {},
+    onUpdateFeedersLayout: (TableLayoutConfig) -> Unit = {},
     onResetToDefaults: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -145,14 +155,31 @@ fun CustomizeDialog(
                         onUpdate = onUpdateRemarksTemplates
                     )
                     CustomizeTab.TEXT_TEMPLATE -> TextTemplateEditor(
-                        template = config.textTemplate,
+                        template = config.activeTextTemplate(),
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
-                        onUpdate = onUpdateTextTemplate
+                        templates = config.effectiveTextTemplates(),
+                        activeTemplateId = config.activeTextTemplate().id,
+                        onUpdate = onUpdateTextTemplate,
+                        onUpdateTemplates = onUpdateTextTemplates
                     )
                     CustomizeTab.HEADERS -> Report33HeadersEditor(
                         headers = config.report33Headers,
-                        onUpdate = onUpdateReport33Headers
+                        onUpdate = onUpdateReport33Headers,
+                        registerHeaders = config.registerHeaders,
+                        onUpdateRegisterHeaders = onUpdateRegisterHeaders
+                    )
+                    CustomizeTab.REG_COLS -> CustomRegisterColumnsEditor(
+                        columns = config.customRegisterColumns,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext,
+                        onUpdate = onUpdateCustomRegisterColumns
+                    )
+                    CustomizeTab.LAYOUT -> TableLayoutEditor(
+                        eventsLayout = config.eventsLayout,
+                        feedersLayout = config.feedersLayout,
+                        onUpdateEventsLayout = onUpdateEventsLayout,
+                        onUpdateFeedersLayout = onUpdateFeedersLayout
                     )
                     CustomizeTab.TOKENS -> TokensEditor(
                         tokens = config.customTokens,

@@ -9,13 +9,15 @@ import com.example.core.engine.BackupCodec
 import com.example.core.engine.HistoryEngine
 import com.example.core.engine.JsonVal
 import com.example.core.engine.PureJson
+import com.example.core.engine.TEXT_BUILT_IN_KEYS
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
 import com.example.core.engine.evaluateWorkbook
-import com.example.core.engine.generateTextReport
+import com.example.core.engine.generateTextReportForSource
 import com.example.core.model.BackupPayload
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.EventColumnKey
@@ -23,9 +25,11 @@ import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
 import com.example.core.model.RegisterBlock
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
+import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenIssue
 import com.example.core.model.ToolkitConfig
@@ -276,44 +280,53 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         errorCount = state.errorCount
     )
 
-    fun buildTextReport(): String {
+    fun buildTextReport(templateId: String? = null): String {
         val state = _uiState.value
-        return generateTextReport(
-            template = state.config.textTemplate,
+        val tpl = if (templateId.isNullOrBlank()) {
+            state.config.activeTextTemplate()
+        } else {
+            state.config.effectiveTextTemplates().firstOrNull { it.id == templateId }
+                ?: state.config.activeTextTemplate()
+        }
+        return generateTextReportForSource(
+            template = tpl,
             date = state.date,
-            report33Rows = state.report33Rows,
-            customTokens = state.config.customTokens,
-            tokenContext = buildTokenContext(state)
+            context = buildTokenContext(state),
+            customTokens = state.config.customTokens
         )
     }
 
-    fun checkTextExportIssues(): List<TokenIssue> {
+    fun checkTextExportIssues(templateId: String? = null): List<TokenIssue> {
         val state = _uiState.value
-        val tpl = state.config.textTemplate
+        val tpl = if (templateId.isNullOrBlank()) {
+            state.config.activeTextTemplate()
+        } else {
+            state.config.effectiveTextTemplates().firstOrNull { it.id == templateId }
+                ?: state.config.activeTextTemplate()
+        }
         return TokenEngine.validateBeforeExport(
             textsToScan = listOf(tpl.headerTemplate, tpl.itemTemplate, tpl.footerTemplate),
             tokens = state.config.customTokens,
             context = buildTokenContext(state),
-            builtInKeysLower = setOf(
-                "rowindex", "date", "totalrows", "cbno", "substation",
-                "feederdisplay", "scheduledsupply", "actualsupply",
-                "compensated", "reason", "remarks"
-            )
+            builtInKeysLower = TEXT_BUILT_IN_KEYS
         )
     }
 
     fun checkExportIssues(extraTexts: List<String> = emptyList()): List<TokenIssue> {
         val state = _uiState.value
         val rt = state.config.remarksTemplates
+        val ruleTpls = rt.customRules.filter { it.enabled }.map { it.template }
+        val customColTexts = state.config.customRegisterColumns.filter { it.visible }.map { it.staticText }
         return TokenEngine.validateBeforeExport(
-            textsToScan = listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged) + extraTexts,
+            textsToScan = listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged) +
+                ruleTpls + customColTexts + extraTexts,
             tokens = state.config.customTokens,
             context = buildTokenContext(state),
             builtInKeysLower = setOf(
                 "range", "se", "tak", "dur", "flagfull", "flag",
                 "sideend", "side", "typefull", "type", "cb", "feeder", "kv",
                 "date", "totalrows"
-            )
+            ) + rt.customPlaceholders.map { it.key.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
         )
     }
 
@@ -349,6 +362,12 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { state ->
             val count = state.config.eventsDefaultRows
             state.copy(events = DefaultConfig.createEmptyEvents(count))
+        }
+    }
+
+    fun loadSampleDayEvents() {
+        _uiState.update { state ->
+            state.copy(events = DefaultConfig.sampleDayEvents(state.config.eventsDefaultRows))
         }
     }
 
@@ -575,13 +594,60 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateTextTemplate(template: TextTemplateConfig) {
         _uiState.update { state ->
-            state.copy(config = state.config.copy(textTemplate = template))
+            val list = state.config.effectiveTextTemplates().map {
+                if (it.id == template.id) template else it
+            }.ifEmpty { listOf(template) }
+            state.copy(
+                config = state.config.copy(
+                    textTemplate = template,
+                    textTemplates = list,
+                    activeTextTemplateId = template.id
+                )
+            )
+        }
+    }
+
+    fun updateTextTemplates(templates: List<TextTemplateConfig>, activeId: String) {
+        if (templates.isEmpty()) return
+        val active = templates.firstOrNull { it.id == activeId } ?: templates.first()
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    textTemplate = active,
+                    textTemplates = templates,
+                    activeTextTemplateId = active.id
+                )
+            )
         }
     }
 
     fun updateReport33Headers(headers: List<Report33HeaderConfig>) {
         _uiState.update { state ->
             state.copy(config = state.config.copy(report33Headers = headers))
+        }
+    }
+
+    fun updateRegisterHeaders(headers: List<RegisterHeaderConfig>) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(registerHeaders = headers))
+        }
+    }
+
+    fun updateCustomRegisterColumns(columns: List<CustomRegisterColumnConfig>) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(customRegisterColumns = columns))
+        }
+    }
+
+    fun updateEventsLayout(layout: TableLayoutConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(eventsLayout = layout))
+        }
+    }
+
+    fun updateFeedersLayout(layout: TableLayoutConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(feedersLayout = layout))
         }
     }
 
@@ -630,18 +696,29 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         val state = _uiState.value
         val ref = "{${tokenKey.trim()}}"
         val places = ArrayList<String>()
-        val tpl = state.config.textTemplate
-        if (tpl.headerTemplate.contains(ref, ignoreCase = true) ||
-            tpl.itemTemplate.contains(ref, ignoreCase = true) ||
-            tpl.footerTemplate.contains(ref, ignoreCase = true)
-        ) {
-            places.add("Text Report template")
+        for (tpl in state.config.effectiveTextTemplates()) {
+            if (tpl.headerTemplate.contains(ref, ignoreCase = true) ||
+                tpl.itemTemplate.contains(ref, ignoreCase = true) ||
+                tpl.footerTemplate.contains(ref, ignoreCase = true)
+            ) {
+                places.add("Text Report: ${tpl.name.ifBlank { tpl.id }}")
+            }
         }
         val rt = state.config.remarksTemplates
         if (listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged)
                 .any { it.contains(ref, ignoreCase = true) }
         ) {
             places.add("Remarks template")
+        }
+        for (rule in rt.customRules) {
+            if (rule.template.contains(ref, ignoreCase = true)) {
+                places.add("Remarks rule: ${rule.name.ifBlank { rule.id }}")
+            }
+        }
+        for (col in state.config.customRegisterColumns) {
+            if (col.staticText.contains(ref, ignoreCase = true)) {
+                places.add("Register column: ${col.header.ifBlank { col.id }}")
+            }
         }
         for (other in state.config.customTokens) {
             if (other.key.equals(tokenKey, ignoreCase = true)) continue
@@ -663,7 +740,13 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     columnRules = defaults.columnRules,
                     remarksTemplates = defaults.remarksTemplates,
                     textTemplate = defaults.textTemplate,
-                    report33Headers = defaults.report33Headers
+                    textTemplates = defaults.textTemplates,
+                    activeTextTemplateId = defaults.activeTextTemplateId,
+                    report33Headers = defaults.report33Headers,
+                    registerHeaders = defaults.registerHeaders,
+                    customRegisterColumns = defaults.customRegisterColumns,
+                    eventsLayout = defaults.eventsLayout,
+                    feedersLayout = defaults.feedersLayout
                 )
             )
         }

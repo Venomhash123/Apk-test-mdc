@@ -1,5 +1,9 @@
 package com.example.core.engine
 
+import com.example.core.model.CustomRegOp
+import com.example.core.model.CustomRegScope
+import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.EventTypeCode
 import com.example.core.model.FeederRow
 import com.example.core.model.Interval
@@ -11,6 +15,7 @@ import com.example.core.model.RegisterRow
 import com.example.core.model.RegisterSdCell
 import com.example.core.model.RegisterTripCell
 import com.example.core.model.SideCode
+import com.example.core.model.TokenFormat
 import com.example.core.model.ValidatedEvent
 
 internal fun isRosterType(t: EventTypeCode): Boolean =
@@ -91,8 +96,105 @@ private class InternalRowSlot(
     var bd: ParsedValidEvent? = null,
     var trbd: ParsedValidEvent? = null,
     var sd: ParsedValidEvent? = null,
-    var ro: ParsedValidEvent? = null
+    var ro: ParsedValidEvent? = null,
+    val rowEvents: MutableList<ParsedValidEvent> = ArrayList()
 )
+
+private fun matchesColTypes(ev: ParsedValidEvent, types: List<String>): Boolean {
+    if (types.isEmpty()) return false
+    if (types.any { it.trim().equals("ALL", ignoreCase = true) }) return true
+    val code = (ev.customTypeCode ?: ev.normalizedType.name).uppercase()
+    return types.any { it.trim().equals(code, ignoreCase = true) }
+}
+
+private fun formatCustomRegMinutes(mins: Int, format: TokenFormat): String {
+    val safe = mins.coerceAtLeast(0)
+    return when (format) {
+        TokenFormat.DOT -> formatSupplyHoursDotMinutes(safe)
+        TokenFormat.MINUTES -> "${safe}m"
+        TokenFormat.HHMM, TokenFormat.RAW -> minutesToHHMM(safe)
+    }
+}
+
+private fun computeCustomRegValue(
+    col: CustomRegisterColumnConfig,
+    rowIndex: Int,
+    rowEvents: List<ParsedValidEvent>,
+    ownEvents: List<ParsedValidEvent>,
+    feederId: String,
+    cbNo: String,
+    customTokens: List<CustomTokenConfig>,
+    tokenCtx: TokenEvalContext?
+): String {
+    if (col.scope == CustomRegScope.PER_FEEDER && rowIndex > 0) return ""
+    val sourceEvents = if (col.scope == CustomRegScope.PER_FEEDER) ownEvents else rowEvents
+
+    if (col.operation == CustomRegOp.STATIC) {
+        val raw = col.staticText
+        return if (tokenCtx != null && customTokens.isNotEmpty() && raw.contains('{')) {
+            TokenEngine.interpolateWithTokens(
+                template = raw,
+                tokens = customTokens,
+                context = tokenCtx,
+                rowFeederId = feederId.ifBlank { null },
+                rowCbNo = cbNo
+            )
+        } else {
+            raw
+        }
+    }
+
+    val matched = sourceEvents.filter { matchesColTypes(it, col.types) }
+
+    return when (col.operation) {
+        CustomRegOp.STATIC -> col.staticText
+        CustomRegOp.COUNT -> {
+            if (col.scope == CustomRegScope.PER_ROW && matched.isEmpty()) ""
+            else matched.size.toString()
+        }
+        CustomRegOp.FLAGS_REASONS -> {
+            if (matched.isEmpty()) ""
+            else matched.mapNotNull { ev ->
+                val sideStr = if (ev.side != SideCode.NONE) ev.side.code else ev.rawSide.trim()
+                val combined = listOf(ev.flag.trim(), sideStr).filter { it.isNotEmpty() }.joinToString(" ")
+                combined.ifEmpty { null }
+            }.distinct().joinToString(", ")
+        }
+        CustomRegOp.SUM_DURATION -> {
+            if (col.scope == CustomRegScope.PER_ROW && matched.isEmpty()) return ""
+            val mins = if (col.scope == CustomRegScope.PER_FEEDER) {
+                totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
+            } else {
+                matched.sumOf { (it.takMin - it.seMin).coerceAtLeast(0) }
+            }
+            formatCustomRegMinutes(mins, col.format)
+        }
+        CustomRegOp.SUBTRACT_FROM_24H -> {
+            if (col.scope == CustomRegScope.PER_ROW && matched.isEmpty()) return ""
+            val mins = if (col.scope == CustomRegScope.PER_FEEDER) {
+                totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
+            } else {
+                matched.sumOf { (it.takMin - it.seMin).coerceAtLeast(0) }
+            }
+            formatCustomRegMinutes((1440 - mins).coerceAtLeast(0), col.format)
+        }
+        CustomRegOp.SUBTRACT_TYPES -> {
+            val matchedSub = sourceEvents.filter { matchesColTypes(it, col.subtractTypes) }
+            if (col.scope == CustomRegScope.PER_ROW && matched.isEmpty() && matchedSub.isEmpty()) return ""
+            val minsA = if (col.scope == CustomRegScope.PER_FEEDER) {
+                totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
+            } else {
+                matched.sumOf { (it.takMin - it.seMin).coerceAtLeast(0) }
+            }
+            val minsB = if (col.scope == CustomRegScope.PER_FEEDER) {
+                totalMinutes(mergeIntervals(matchedSub.map { Interval(it.seMin, it.takMin) }))
+            } else {
+                matchedSub.sumOf { (it.takMin - it.seMin).coerceAtLeast(0) }
+            }
+            formatCustomRegMinutes((minsA - minsB).coerceAtLeast(0), col.format)
+        }
+    }
+}
 
 private fun formatFlagAndSide(
     trip: ParsedValidEvent?,
@@ -122,7 +224,10 @@ private fun formatFlagAndSide(
 
 fun buildRegisterBlocks(
     validEvents: List<ParsedValidEvent>,
-    feeders: List<FeederRow>
+    feeders: List<FeederRow>,
+    customColumns: List<CustomRegisterColumnConfig> = emptyList(),
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null
 ): List<RegisterBlock> {
     val feederMap = LinkedHashMap<String, FeederRow>()
     for (f in feeders) {
@@ -180,40 +285,45 @@ fun buildRegisterBlocks(
         for (ev in ownEvents) {
             val last = packed.lastOrNull()
             when {
-                ev.customTypeCode != null -> packed.add(InternalRowSlot())
+                ev.customTypeCode != null -> packed.add(InternalRowSlot(rowEvents = arrayListOf(ev)))
                 ev.normalizedType == EventTypeCode.TR -> {
                     if (last != null && last.trip == null && last.trbd == null) {
                         last.trip = ev
+                        last.rowEvents.add(ev)
                     } else {
-                        packed.add(InternalRowSlot(trip = ev))
+                        packed.add(InternalRowSlot(trip = ev, rowEvents = arrayListOf(ev)))
                     }
                 }
                 ev.normalizedType == EventTypeCode.BD -> {
                     if (last != null && last.bd == null && last.trbd == null) {
                         last.bd = ev
+                        last.rowEvents.add(ev)
                     } else {
-                        packed.add(InternalRowSlot(bd = ev))
+                        packed.add(InternalRowSlot(bd = ev, rowEvents = arrayListOf(ev)))
                     }
                 }
                 ev.normalizedType == EventTypeCode.TRBD -> {
                     if (last != null && last.trip == null && last.bd == null && last.trbd == null) {
                         last.trbd = ev
+                        last.rowEvents.add(ev)
                     } else {
-                        packed.add(InternalRowSlot(trbd = ev))
+                        packed.add(InternalRowSlot(trbd = ev, rowEvents = arrayListOf(ev)))
                     }
                 }
                 ev.normalizedType == EventTypeCode.SD -> {
                     if (last != null && last.sd == null) {
                         last.sd = ev
+                        last.rowEvents.add(ev)
                     } else {
-                        packed.add(InternalRowSlot(sd = ev))
+                        packed.add(InternalRowSlot(sd = ev, rowEvents = arrayListOf(ev)))
                     }
                 }
                 isRosterType(ev.normalizedType) -> {
                     if (last != null && last.ro == null) {
                         last.ro = ev
+                        last.rowEvents.add(ev)
                     } else {
-                        packed.add(InternalRowSlot(ro = ev))
+                        packed.add(InternalRowSlot(ro = ev, rowEvents = arrayListOf(ev)))
                     }
                 }
             }
@@ -306,6 +416,26 @@ fun buildRegisterBlocks(
                 )
             }
 
+            val customVals = if (customColumns.isEmpty()) {
+                emptyMap()
+            } else {
+                val map = LinkedHashMap<String, String>(customColumns.size)
+                for (c in customColumns) {
+                    if (!c.visible) continue
+                    map[c.id] = computeCustomRegValue(
+                        col = c,
+                        rowIndex = rowIndex,
+                        rowEvents = slot.rowEvents,
+                        ownEvents = ownEvents,
+                        feederId = feeder?.id.orEmpty(),
+                        cbNo = cbNo,
+                        customTokens = customTokens,
+                        tokenCtx = tokenContext
+                    )
+                }
+                map
+            }
+
             RegisterRow(
                 cbDisplay = if (rowIndex == 0) "CB-$cbNo" else "",
                 trip = tripCell,
@@ -314,7 +444,8 @@ fun buildRegisterBlocks(
                 ro = roCell,
                 totalWithRo = if (rowIndex == 0) totalWithRoStr else "",
                 totalWithoutRo = if (rowIndex == 0) totalWithoutRoStr else "",
-                usefulSupply = if (rowIndex == 0) usefulSupplyText else ""
+                usefulSupply = if (rowIndex == 0) usefulSupplyText else "",
+                customValues = customVals
             )
         }
 

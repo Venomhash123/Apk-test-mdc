@@ -115,7 +115,9 @@ fun PdfExportDialog(
                                     blocks = state.registerBlocks,
                                     feeders = state.feeders,
                                     output = out,
-                                    titleOverride = resolveTitle(registerTitleTpl)
+                                    titleOverride = resolveTitle(registerTitleTpl),
+                                    registerHeaders = state.config.registerHeaders,
+                                    customRegisterColumns = state.config.customRegisterColumns
                                 )
                                 PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33Pdf(
                                     date = state.date,
@@ -157,7 +159,9 @@ fun PdfExportDialog(
                             date = state.date,
                             blocks = state.registerBlocks,
                             feeders = state.feeders,
-                            titleOverride = resolveTitle(registerTitleTpl)
+                            titleOverride = resolveTitle(registerTitleTpl),
+                            registerHeaders = state.config.registerHeaders,
+                            customRegisterColumns = state.config.customRegisterColumns
                         )
                         PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33PdfToCache(
                             context = context,

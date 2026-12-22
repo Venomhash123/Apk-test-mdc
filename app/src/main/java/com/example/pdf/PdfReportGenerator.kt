@@ -10,8 +10,10 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import com.example.core.engine.PdfLayoutModel
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.RegisterBlock
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RegisterRow
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
@@ -68,10 +70,12 @@ object PdfReportGenerator {
         blocks: List<RegisterBlock>,
         feeders: List<FeederRow>,
         output: OutputStream,
-        titleOverride: String = ""
+        titleOverride: String = "",
+        registerHeaders: List<RegisterHeaderConfig> = emptyList(),
+        customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList()
     ) {
         val resolvedBlocks = PdfLayoutModel.resolveRegisterPdfBlocks(blocks, feeders)
-        val colW = PdfLayoutModel.registerExactWidthsPt
+        val cols = PdfLayoutModel.computeRegisterPdfColumns(registerHeaders, customRegisterColumns, tableW)
 
         val blockPalette = listOf(
             Color.rgb(219, 234, 254) to Color.rgb(30, 58, 138),
@@ -110,17 +114,17 @@ object PdfReportGenerator {
         var i = 0
         while (i < items.size) {
             val item = items[i]
-            val h = measureRegItemHeight(item, colW)
+            val h = measureRegItemHeight(item, cols)
             // Peek ahead for header + note + first row cohesion
             var keepGroupH = h
             if (item is RegDrawItem.BlockHeader) {
                 var peek = i + 1
                 if (peek < items.size && items[peek] is RegDrawItem.BlockNote) {
-                    keepGroupH += measureRegItemHeight(items[peek], colW)
+                    keepGroupH += measureRegItemHeight(items[peek], cols)
                     peek++
                 }
                 if (peek < items.size && items[peek] is RegDrawItem.DataRow) {
-                    keepGroupH += measureRegItemHeight(items[peek], colW)
+                    keepGroupH += measureRegItemHeight(items[peek], cols)
                 }
             }
 
@@ -172,14 +176,14 @@ object PdfReportGenerator {
                     padV = 0f
                 )
 
-                // Repeating two-level Hindi header
+                // Repeating two-level header
                 val headerY = marginTop + titleBlockH
-                drawRegisterHeader(canvas, headerY, groupHeaderH, subHeaderH, colW)
+                drawRegisterHeader(canvas, headerY, groupHeaderH, subHeaderH, cols)
 
                 // Rows
                 var y = headerY + headerTotalH
                 for (item in pageItems) {
-                    val h = measureRegItemHeight(item, colW)
+                    val h = measureRegItemHeight(item, cols)
                     when (item) {
                         is RegDrawItem.BlockHeader -> {
                             fillRect(canvas, marginH, y, tableW, h, item.bgColor)
@@ -202,14 +206,15 @@ object PdfReportGenerator {
                         is RegDrawItem.DataRow -> {
                             val bg = if (item.isAlt) Color.rgb(248, 250, 252) else Color.WHITE
                             fillRect(canvas, marginH, y, tableW, h, bg)
-                            val values = regRowValues(item.row)
                             var x = marginH
-                            values.forEachIndexed { cIdx, v ->
-                                val cw = colW[cIdx]
+                            for (col in cols) {
+                                val cw = col.widthPt
+                                val v = regRowValue(item.row, col.key)
                                 strokeRect(canvas, x, y, cw, h)
-                                val paint = when (cIdx) {
-                                    0, 16, 17, 18 -> TextPaint(textBold).apply { textSize = 7.0f }
-                                    else -> TextPaint(textRegular).apply { textSize = 6.9f }
+                                val paint = if (col.isBold) {
+                                    TextPaint(textBold).apply { textSize = 7.0f }
+                                } else {
+                                    TextPaint(textRegular).apply { textSize = 6.9f }
                                 }
                                 drawTextBox(
                                     canvas, v, x, y, cw, h, paint,
@@ -364,12 +369,22 @@ object PdfReportGenerator {
         date: String,
         blocks: List<RegisterBlock>,
         feeders: List<FeederRow>,
-        titleOverride: String = ""
+        titleOverride: String = "",
+        registerHeaders: List<RegisterHeaderConfig> = emptyList(),
+        customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList()
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.registerPdfFileName(date))
         FileOutputStream(file).use { out ->
-            writeRegisterPdf(date, blocks, feeders, out, titleOverride = titleOverride)
+            writeRegisterPdf(
+                date = date,
+                blocks = blocks,
+                feeders = feeders,
+                output = out,
+                titleOverride = titleOverride,
+                registerHeaders = registerHeaders,
+                customRegisterColumns = customRegisterColumns
+            )
         }
         return file
     }
@@ -394,107 +409,76 @@ object PdfReportGenerator {
         y: Float,
         groupH: Float,
         subH: Float,
-        colW: FloatArray
+        cols: List<PdfLayoutModel.RegisterPdfColumnSpec>
     ) {
         val headerBg = Color.rgb(226, 232, 240)
         val subBg = Color.rgb(241, 245, 249)
         val hTotal = groupH + subH
         val hPaint = TextPaint(textBold).apply { textSize = 7.0f }
-        val sPaint = TextPaint(textBold).apply { textSize = 6.6f }
+        val sPaint = TextPaint(textBold).apply { textSize = 6.5f }
 
         var x = marginH
-        // CB spans 2 levels
-        fillRect(canvas, x, y, colW[0], hTotal, headerBg)
-        strokeRect(canvas, x, y, colW[0], hTotal)
-        drawTextBox(canvas, "CB", x, y, colW[0], hTotal, hPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-        x += colW[0]
-
-        // Group: Trip (1..3)
-        val tripW = colW[1] + colW[2] + colW[3]
-        fillRect(canvas, x, y, tripW, groupH, headerBg)
-        strokeRect(canvas, x, y, tripW, groupH)
-        drawTextBox(canvas, "ट्रिपिंग", x, y, tripW, groupH, hPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-        drawSubHeaders(canvas, x, y + groupH, subH, colW.sliceArray(1..3), arrayOf("से", "तक", "अवधि"), subBg, sPaint)
-        x += tripW
-
-        // Group: BD (4..7)
-        val bdW = colW[4] + colW[5] + colW[6] + colW[7]
-        fillRect(canvas, x, y, bdW, groupH, headerBg)
-        strokeRect(canvas, x, y, bdW, groupH)
-        drawTextBox(canvas, "ब्रेक डाउन", x, y, bdW, groupH, hPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-        drawSubHeaders(canvas, x, y + groupH, subH, colW.sliceArray(4..7), arrayOf("से", "तक", "अवधि", "फ्लैग"), subBg, sPaint)
-        x += bdW
-
-        // Group: SD (8..11)
-        val sdW = colW[8] + colW[9] + colW[10] + colW[11]
-        fillRect(canvas, x, y, sdW, groupH, headerBg)
-        strokeRect(canvas, x, y, sdW, groupH)
-        drawTextBox(canvas, "शट डाउन", x, y, sdW, groupH, hPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-        drawSubHeaders(canvas, x, y + groupH, subH, colW.sliceArray(8..11), arrayOf("से", "तक", "अवधि", "कारण"), subBg, sPaint)
-        x += sdW
-
-        // Group: RO/OP/FR (12..15)
-        val roW = colW[12] + colW[13] + colW[14] + colW[15]
-        fillRect(canvas, x, y, roW, groupH, headerBg)
-        strokeRect(canvas, x, y, roW, groupH)
-        drawTextBox(canvas, "रोस्टिंग / CB open / Free", x, y, roW, groupH, hPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-        drawSubHeaders(canvas, x, y + groupH, subH, colW.sliceArray(12..15), arrayOf("से", "तक", "अवधि", "प्रकार"), subBg, sPaint)
-        x += roW
-
-        // Totals & Useful Supply span 2 levels
-        val trailingLabels = arrayOf("कुल व्यवधान\nRO सहित", "कुल व्यवधान\nRO छोड़कर", "उपयोगी\nआपूर्ति")
-        trailingLabels.forEachIndexed { idx, lbl ->
-            val cw = colW[16 + idx]
-            fillRect(canvas, x, y, cw, hTotal, headerBg)
-            strokeRect(canvas, x, y, cw, hTotal)
-            drawTextBox(canvas, lbl, x, y, cw, hTotal, sPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-            x += cw
+        var idx = 0
+        while (idx < cols.size) {
+            val col = cols[idx]
+            if (col.groupKey.isEmpty()) {
+                fillRect(canvas, x, y, col.widthPt, hTotal, headerBg)
+                strokeRect(canvas, x, y, col.widthPt, hTotal)
+                drawTextBox(canvas, col.label, x, y, col.widthPt, hTotal, sPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
+                x += col.widthPt
+                idx++
+            } else {
+                var end = idx + 1
+                var grpW = col.widthPt
+                while (end < cols.size && cols[end].groupKey == col.groupKey) {
+                    grpW += cols[end].widthPt
+                    end++
+                }
+                fillRect(canvas, x, y, grpW, groupH, headerBg)
+                strokeRect(canvas, x, y, grpW, groupH)
+                drawTextBox(canvas, col.groupLabel, x, y, grpW, groupH, hPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
+                var sx = x
+                for (k in idx until end) {
+                    val sc = cols[k]
+                    fillRect(canvas, sx, y + groupH, sc.widthPt, subH, subBg)
+                    strokeRect(canvas, sx, y + groupH, sc.widthPt, subH)
+                    drawTextBox(canvas, sc.label, sx, y + groupH, sc.widthPt, subH, sPaint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
+                    sx += sc.widthPt
+                }
+                x += grpW
+                idx = end
+            }
         }
     }
 
-    private fun drawSubHeaders(
-        canvas: Canvas,
-        startX: Float,
-        y: Float,
-        h: Float,
-        widths: FloatArray,
-        labels: Array<String>,
-        bg: Int,
-        paint: TextPaint
-    ) {
-        var x = startX
-        labels.forEachIndexed { idx, lbl ->
-            val cw = widths[idx]
-            fillRect(canvas, x, y, cw, h, bg)
-            strokeRect(canvas, x, y, cw, h)
-            drawTextBox(canvas, lbl, x, y, cw, h, paint, Layout.Alignment.ALIGN_CENTER, 1f, 1f)
-            x += cw
-        }
+    private fun regRowValue(r: RegisterRow, key: String): String = when {
+        key == "cb" -> r.cbDisplay
+        key == "tripSe" -> r.trip?.se.orEmpty()
+        key == "tripTak" -> r.trip?.tak.orEmpty()
+        key == "tripDur" -> r.trip?.dur.orEmpty()
+        key == "bdSe" -> r.bd?.se.orEmpty()
+        key == "bdTak" -> r.bd?.tak.orEmpty()
+        key == "bdDur" -> r.bd?.dur.orEmpty()
+        key == "bdFlag" -> r.bd?.flag.orEmpty()
+        key == "sdSe" -> r.sd?.se.orEmpty()
+        key == "sdTak" -> r.sd?.tak.orEmpty()
+        key == "sdDur" -> r.sd?.dur.orEmpty()
+        key == "sdReason" -> r.sd?.reason.orEmpty()
+        key == "roSe" -> r.ro?.se.orEmpty()
+        key == "roTak" -> r.ro?.tak.orEmpty()
+        key == "roDur" -> r.ro?.dur.orEmpty()
+        key == "roType" -> r.ro?.type.orEmpty()
+        key == "totalWithRo" -> r.totalWithRo
+        key == "totalWithoutRo" -> r.totalWithoutRo
+        key == "usefulSupply" -> r.usefulSupply
+        key.startsWith("custom:") -> r.customValues[key.removePrefix("custom:")].orEmpty()
+        else -> ""
     }
 
-    private fun regRowValues(r: RegisterRow): List<String> = listOf(
-        r.cbDisplay,
-        r.trip?.se.orEmpty(),
-        r.trip?.tak.orEmpty(),
-        r.trip?.dur.orEmpty(),
-        r.bd?.se.orEmpty(),
-        r.bd?.tak.orEmpty(),
-        r.bd?.dur.orEmpty(),
-        r.bd?.flag.orEmpty(),
-        r.sd?.se.orEmpty(),
-        r.sd?.tak.orEmpty(),
-        r.sd?.dur.orEmpty(),
-        r.sd?.reason.orEmpty(),
-        r.ro?.se.orEmpty(),
-        r.ro?.tak.orEmpty(),
-        r.ro?.dur.orEmpty(),
-        r.ro?.type.orEmpty(),
-        r.totalWithRo,
-        r.totalWithoutRo,
-        r.usefulSupply
-    )
-
-    private fun measureRegItemHeight(item: RegDrawItem, colW: FloatArray): Float = when (item) {
+    private fun measureRegItemHeight(
+        item: RegDrawItem,
+        cols: List<PdfLayoutModel.RegisterPdfColumnSpec>
+    ): Float = when (item) {
         is RegDrawItem.BlockHeader -> {
             val l = buildLayout(item.heading, TextPaint(textBold).apply { textSize = 7.8f }, (tableW - 10f).toInt(), Layout.Alignment.ALIGN_NORMAL)
             maxOf(17f, l.height + 6f)
@@ -504,11 +488,11 @@ object PdfReportGenerator {
             maxOf(15f, l.height + 6f)
         }
         is RegDrawItem.DataRow -> {
-            val values = regRowValues(item.row)
             var maxH = 18f
-            values.forEachIndexed { cIdx, v ->
+            for (col in cols) {
+                val v = regRowValue(item.row, col.key)
                 if (v.isNotEmpty()) {
-                    val innerW = (colW[cIdx] - 4f).toInt().coerceAtLeast(8)
+                    val innerW = (col.widthPt - 4f).toInt().coerceAtLeast(8)
                     val l = buildLayout(v, TextPaint(textRegular).apply { textSize = 6.9f }, innerW, Layout.Alignment.ALIGN_CENTER)
                     maxH = maxOf(maxH, l.height + 6f)
                 }

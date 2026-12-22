@@ -8,8 +8,10 @@ import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
+import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
 import java.util.concurrent.atomic.AtomicLong
@@ -201,15 +203,62 @@ object DefaultConfig {
         Report33HeaderConfig("remarks", "Remarks", true)
     )
 
-    fun create(): ToolkitConfig = ToolkitConfig(
-        feeders = defaultFeeders(),
-        dropdowns = defaultDropdowns(),
-        columnRules = defaultColumnRules(),
-        remarksTemplates = defaultRemarksTemplates(),
-        textTemplate = defaultTextTemplate(),
-        report33Headers = defaultReport33Headers(),
-        eventsDefaultRows = 12,
-        eventsMaxRows = 150,
-        feedersMaxRows = 30
+    fun defaultRegisterHeaders(): List<RegisterHeaderConfig> = listOf(
+        RegisterHeaderConfig("cb", "CB", true),
+        RegisterHeaderConfig("trip", "ट्रिपिंग", true),
+        RegisterHeaderConfig("bd", "ब्रेक डाउन", true),
+        RegisterHeaderConfig("sd", "शट डाउन", true),
+        RegisterHeaderConfig("ro", "रोस्टिंग / CB open / Free", true),
+        RegisterHeaderConfig("totalWithRo", "कुल व्यवधान\nRO सहित", true),
+        RegisterHeaderConfig("totalWithoutRo", "कुल व्यवधान\nRO छोड़कर", true),
+        RegisterHeaderConfig("usefulSupply", "उपयोगी\nआपूर्ति", true)
     )
+
+    fun defaultEventsLayout(): TableLayoutConfig = TableLayoutConfig(
+        columnWidths = emptyMap(),
+        rowHeightDp = 34,
+        fontSizeSp = 9.5f,
+        wrapText = false
+    )
+
+    fun defaultFeedersLayout(): TableLayoutConfig = TableLayoutConfig(
+        columnWidths = emptyMap(),
+        rowHeightDp = 34,
+        fontSizeSp = 9.5f,
+        wrapText = false
+    )
+
+    fun sampleDayEvents(defaultRows: Int = 12): List<EventRow> {
+        val sample = listOf(
+            EventRow(nextEventId(0), cbNo = "1", se = "0500", flag = "oc", tak = "0630", type = "TR", side = "D"),
+            EventRow(nextEventId(1), cbNo = "1", se = "0500", flag = "ef", tak = "0630", type = "BD", side = "D"),
+            EventRow(nextEventId(2), cbNo = "1", se = "0600", flag = "", tak = "0800", type = "RO", side = ""),
+            EventRow(nextEventId(3), cbNo = "2", se = "1000", flag = "ef", tak = "1130", type = "BD", side = "T"),
+            EventRow(nextEventId(4), cbNo = "3", se = "2300", flag = "86", tak = "2400", type = "TRBD", side = "D"),
+            EventRow(nextEventId(5), cbNo = "4", se = "0800", flag = "", tak = "1200", type = "SD", side = "D"),
+            EventRow(nextEventId(6), cbNo = "6", se = "1400", flag = "oc", tak = "1445", type = "TR", side = "D")
+        )
+        val total = maxOf(defaultRows, sample.size)
+        return sample + List(total - sample.size) { idx -> createEmptyEventRow(sample.size + idx) }
+    }
+
+    fun create(): ToolkitConfig {
+        val tpl = defaultTextTemplate()
+        return ToolkitConfig(
+            feeders = defaultFeeders(),
+            dropdowns = defaultDropdowns(),
+            columnRules = defaultColumnRules(),
+            remarksTemplates = defaultRemarksTemplates(),
+            textTemplate = tpl,
+            report33Headers = defaultReport33Headers(),
+            eventsDefaultRows = 12,
+            eventsMaxRows = 150,
+            feedersMaxRows = 30,
+            registerHeaders = defaultRegisterHeaders(),
+            textTemplates = listOf(tpl),
+            activeTextTemplateId = tpl.id,
+            eventsLayout = defaultEventsLayout(),
+            feedersLayout = defaultFeedersLayout()
+        )
+    }
 }
