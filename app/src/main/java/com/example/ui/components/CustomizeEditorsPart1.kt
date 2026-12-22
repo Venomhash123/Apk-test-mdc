@@ -1,0 +1,422 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import com.example.R
+import com.example.core.model.ColumnAllowedMode
+import com.example.core.model.ColumnRuleConfig
+import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.DropdownConfig
+import com.example.core.model.DropdownOptionItem
+import com.example.core.model.EventColumnKey
+import com.example.ui.theme.JetBrainsMonoFont
+import com.example.ui.theme.LocalToolkitColors
+
+private enum class DropdownGroup { FLAG, TYPE, SIDE }
+
+@Composable
+fun DropdownsEditor(
+    dropdowns: DropdownConfig,
+    onUpdate: (DropdownConfig) -> Unit
+) {
+    val extra = LocalToolkitColors.current
+    var selectedGroup by remember { mutableStateOf(DropdownGroup.FLAG) }
+
+    val items = when (selectedGroup) {
+        DropdownGroup.FLAG -> dropdowns.flag
+        DropdownGroup.TYPE -> dropdowns.type
+        DropdownGroup.SIDE -> dropdowns.side
+    }
+
+    fun updateCurrentList(next: List<DropdownOptionItem>) {
+        val updated = when (selectedGroup) {
+            DropdownGroup.FLAG -> dropdowns.copy(flag = next)
+            DropdownGroup.TYPE -> dropdowns.copy(type = next)
+            DropdownGroup.SIDE -> dropdowns.copy(side = next)
+        }
+        onUpdate(updated)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = selectedGroup == DropdownGroup.FLAG,
+                onClick = { selectedGroup = DropdownGroup.FLAG },
+                label = { Text("Flag (${dropdowns.flag.size})") },
+                modifier = Modifier.testTag("cust_dd_flag")
+            )
+            FilterChip(
+                selected = selectedGroup == DropdownGroup.TYPE,
+                onClick = { selectedGroup = DropdownGroup.TYPE },
+                label = { Text("Type (${dropdowns.type.size})") },
+                modifier = Modifier.testTag("cust_dd_type")
+            )
+            FilterChip(
+                selected = selectedGroup == DropdownGroup.SIDE,
+                onClick = { selectedGroup = DropdownGroup.SIDE },
+                label = { Text("Side (${dropdowns.side.size})") },
+                modifier = Modifier.testTag("cust_dd_side")
+            )
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 180.dp, max = 330.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(items) { idx, item ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, extra.gridBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = item.code,
+                            onValueChange = { newCode ->
+                                val next = items.toMutableList()
+                                next[idx] = item.copy(code = newCode)
+                                updateCurrentList(next)
+                            },
+                            label = { Text(stringResource(R.string.label_code), fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(0.38f)
+                                .testTag("cust_dd_code_$idx")
+                        )
+                        OutlinedTextField(
+                            value = item.fullForm,
+                            onValueChange = { newFull ->
+                                val next = items.toMutableList()
+                                next[idx] = item.copy(fullForm = newFull)
+                                updateCurrentList(next)
+                            },
+                            label = { Text(stringResource(R.string.label_full_form), fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(0.62f)
+                                .testTag("cust_dd_full_$idx")
+                        )
+                        IconButton(
+                            onClick = {
+                                val next = items.toMutableList()
+                                next.removeAt(idx)
+                                updateCurrentList(next)
+                            },
+                            modifier = Modifier.testTag("cust_dd_del_$idx")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.action_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedButton(
+            onClick = { updateCurrentList(items + DropdownOptionItem(code = "", fullForm = "")) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cust_dd_add_button")
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.btn_add_item))
+        }
+    }
+}
+
+@Composable
+fun ColumnRulesEditor(
+    rules: ColumnRulesConfig,
+    onUpdate: (ColumnRulesConfig) -> Unit
+) {
+    val extra = LocalToolkitColors.current
+    val allRules = rules.orderedList()
+    var selectedKey by remember { mutableStateOf(EventColumnKey.CB_NO) }
+    val activeRule = rules.get(selectedKey)
+
+    fun saveRule(updated: ColumnRuleConfig) {
+        val next = when (updated.key) {
+            EventColumnKey.CB_NO -> rules.copy(cbNo = updated)
+            EventColumnKey.SE -> rules.copy(se = updated)
+            EventColumnKey.FLAG -> rules.copy(flag = updated)
+            EventColumnKey.TAK -> rules.copy(tak = updated)
+            EventColumnKey.TYPE -> rules.copy(type = updated)
+            EventColumnKey.SIDE -> rules.copy(side = updated)
+            EventColumnKey.JACK_BUS_CB -> rules.copy(jackBusCb = updated)
+        }
+        onUpdate(next)
+    }
+
+    var modeMenuOpen by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Horizontal column selector chips (wrapped cleanly across 2 rows via LazyColumn or simple flow)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            allRules.chunked(4).forEach { chunk ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    chunk.forEach { rule ->
+                        FilterChip(
+                            selected = rule.key == selectedKey,
+                            onClick = { selectedKey = rule.key },
+                            label = {
+                                Text(
+                                    text = rule.key.key,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 11.sp,
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("cust_rule_chip_${rule.key.key}")
+                        )
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = extra.gridBorder)
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 200.dp, max = 330.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                OutlinedTextField(
+                    value = activeRule.label,
+                    onValueChange = { saveRule(activeRule.copy(label = it)) },
+                    label = { Text(stringResource(R.string.label_col_header)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cust_rule_label")
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.label_allowed_mode), style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.foundation.layout.Box {
+                        OutlinedButton(
+                            onClick = { modeMenuOpen = true },
+                            modifier = Modifier.testTag("cust_rule_mode_button")
+                        ) {
+                            Text(
+                                text = activeRule.allowedMode.raw,
+                                fontFamily = JetBrainsMonoFont,
+                                fontSize = 12.sp
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = modeMenuOpen,
+                            onDismissRequest = { modeMenuOpen = false }
+                        ) {
+                            ColumnAllowedMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = mode.raw,
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontWeight = if (mode == activeRule.allowedMode) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    onClick = {
+                                        modeMenuOpen = false
+                                        saveRule(activeRule.copy(allowedMode = mode))
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                RuleSwitchRow(
+                    label = stringResource(R.string.label_required),
+                    checked = activeRule.required,
+                    onCheckedChange = { saveRule(activeRule.copy(required = it)) },
+                    testTag = "cust_rule_required"
+                )
+            }
+
+            item {
+                RuleSwitchRow(
+                    label = stringResource(R.string.label_check_outside),
+                    checked = activeRule.checkOutsideDropdown,
+                    onCheckedChange = { saveRule(activeRule.copy(checkOutsideDropdown = it)) },
+                    testTag = "cust_rule_outside"
+                )
+            }
+
+            item {
+                RuleSwitchRow(
+                    label = stringResource(R.string.label_disable_manual),
+                    checked = activeRule.disableManualEntry,
+                    onCheckedChange = { saveRule(activeRule.copy(disableManualEntry = it)) },
+                    testTag = "cust_rule_disable_manual"
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = activeRule.minLength.toString(),
+                        onValueChange = { raw ->
+                            val parsed = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
+                            saveRule(activeRule.copy(minLength = parsed))
+                        },
+                        label = { Text(stringResource(R.string.label_min_len)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cust_rule_minlen")
+                    )
+                    OutlinedTextField(
+                        value = activeRule.maxLength.toString(),
+                        onValueChange = { raw ->
+                            val parsed = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
+                            saveRule(activeRule.copy(maxLength = parsed))
+                        },
+                        label = { Text(stringResource(R.string.label_max_len)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cust_rule_maxlen")
+                    )
+                }
+            }
+
+            item {
+                OutlinedTextField(
+                    value = activeRule.customRegex,
+                    onValueChange = { saveRule(activeRule.copy(customRegex = it)) },
+                    label = { Text(stringResource(R.string.label_custom_regex)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cust_rule_regex")
+                )
+            }
+
+            item {
+                OutlinedTextField(
+                    value = activeRule.customErrorMsg,
+                    onValueChange = { saveRule(activeRule.copy(customErrorMsg = it)) },
+                    label = { Text(stringResource(R.string.label_custom_error)) },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(min = 120.dp)
+                        .testTag("cust_rule_errmsg")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RuleSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}

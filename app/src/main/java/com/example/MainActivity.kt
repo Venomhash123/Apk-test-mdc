@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.TableRows
 import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,11 +60,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.model.BackupPreview
+import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.DropdownConfig
 import com.example.core.model.HistoryEntry
+import com.example.core.model.RemarksTemplateConfig
+import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.TextTemplateConfig
 import com.example.ui.MainTab
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
 import com.example.ui.ToolkitViewModel
+import com.example.ui.components.CustomizeDialog
 import com.example.ui.components.HistoryBackupDialog
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
@@ -111,7 +118,13 @@ class MainActivity : ComponentActivity() {
                     onBuildBackupJson = vm::buildBackupExportJson,
                     backupFileName = vm.getBackupFileName(),
                     onParseBackupJson = vm::parseBackupJson,
-                    onApplyBackup = vm::applyImportedBackup
+                    onApplyBackup = vm::applyImportedBackup,
+                    onUpdateDropdowns = vm::updateDropdowns,
+                    onUpdateColumnRules = vm::updateColumnRules,
+                    onUpdateRemarksTemplates = vm::updateRemarksTemplates,
+                    onUpdateTextTemplate = vm::updateTextTemplate,
+                    onUpdateReport33Headers = vm::updateReport33Headers,
+                    onResetCustomization = vm::resetCustomizationToDefaults
                 )
             }
         }
@@ -149,7 +162,13 @@ private fun ToolkitApp(
     onBuildBackupJson: () -> String,
     backupFileName: String,
     onParseBackupJson: suspend (String) -> Result<BackupPreview>,
-    onApplyBackup: (BackupPreview) -> Unit
+    onApplyBackup: (BackupPreview) -> Unit,
+    onUpdateDropdowns: (DropdownConfig) -> Unit,
+    onUpdateColumnRules: (ColumnRulesConfig) -> Unit,
+    onUpdateRemarksTemplates: (RemarksTemplateConfig) -> Unit,
+    onUpdateTextTemplate: (TextTemplateConfig) -> Unit,
+    onUpdateReport33Headers: (List<Report33HeaderConfig>) -> Unit,
+    onResetCustomization: () -> Unit
 ) {
     // Return to Events tab on back press from secondary tabs
     if (state.activeTab != MainTab.EVENTS) {
@@ -157,6 +176,7 @@ private fun ToolkitApp(
     }
 
     var showHistoryDialog by remember { mutableStateOf(false) }
+    var showCustomizeDialog by remember { mutableStateOf(false) }
     val extra = LocalToolkitColors.current
 
     BoxWithConstraints(
@@ -177,7 +197,8 @@ private fun ToolkitApp(
                     onZoomOut = onZoomOut,
                     onZoomIn = onZoomIn,
                     onToggleTheme = onToggleTheme,
-                    onOpenHistoryBackup = { showHistoryDialog = true }
+                    onOpenHistoryBackup = { showHistoryDialog = true },
+                    onOpenCustomize = { showCustomizeDialog = true }
                 )
             },
             bottomBar = {
@@ -285,6 +306,19 @@ private fun ToolkitApp(
             onDismiss = { showHistoryDialog = false }
         )
     }
+
+    if (showCustomizeDialog) {
+        CustomizeDialog(
+            config = state.config,
+            onUpdateDropdowns = onUpdateDropdowns,
+            onUpdateColumnRules = onUpdateColumnRules,
+            onUpdateRemarksTemplates = onUpdateRemarksTemplates,
+            onUpdateTextTemplate = onUpdateTextTemplate,
+            onUpdateReport33Headers = onUpdateReport33Headers,
+            onResetToDefaults = onResetCustomization,
+            onDismiss = { showCustomizeDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -295,7 +329,8 @@ private fun ToolkitTopHeader(
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onToggleTheme: () -> Unit,
-    onOpenHistoryBackup: () -> Unit
+    onOpenHistoryBackup: () -> Unit,
+    onOpenCustomize: () -> Unit
 ) {
     val extra = LocalToolkitColors.current
     val zoomPercent = (zoomScale * 100).toInt()
@@ -308,63 +343,59 @@ private fun ToolkitTopHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(30.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = if (mode == "R") extra.validBadgeBg else MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = if (mode == "R") stringResource(R.string.mode_report)
-                                else stringResource(R.string.mode_entry),
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (mode == "R") extra.validBadgeText else MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "132/33 kV Logbook · $zoomPercent%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "${if (mode == "R") "R" else "E"} · $zoomPercent%",
+                        fontFamily = JetBrainsMonoFont,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (mode == "R") extra.validBadgeText else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onOpenCustomize,
+                    modifier = Modifier.testTag("customize_config_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.action_customize),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 IconButton(
                     onClick = onOpenHistoryBackup,
                     modifier = Modifier.testTag("history_backup_button")

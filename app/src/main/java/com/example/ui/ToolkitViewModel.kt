@@ -10,12 +10,17 @@ import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.generateTextReport
 import com.example.core.model.BackupPayload
 import com.example.core.model.BackupPreview
+import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.DropdownConfig
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
 import com.example.core.model.RegisterBlock
+import com.example.core.model.RemarksTemplateConfig
+import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
+import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.ValidatedEvent
 import com.example.data.PersistedToolkitState
@@ -410,6 +415,53 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 history = p.history,
                 askSaveHistory = p.askSaveHistory,
                 preservedBackupRawJson = p.preservedRawJson
+            )
+        }
+    }
+
+    // ---- Customization Editors (Phase 4) ----
+
+    fun updateDropdowns(dropdowns: DropdownConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(dropdowns = dropdowns))
+        }
+    }
+
+    fun updateColumnRules(rules: ColumnRulesConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(columnRules = rules))
+        }
+    }
+
+    fun updateRemarksTemplates(templates: RemarksTemplateConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(remarksTemplates = templates))
+        }
+    }
+
+    fun updateTextTemplate(template: TextTemplateConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(textTemplate = template))
+        }
+    }
+
+    fun updateReport33Headers(headers: List<Report33HeaderConfig>) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(report33Headers = headers))
+        }
+    }
+
+    fun resetCustomizationToDefaults() {
+        val defaults = DefaultConfig.create()
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    dropdowns = defaults.dropdowns,
+                    columnRules = defaults.columnRules,
+                    remarksTemplates = defaults.remarksTemplates,
+                    textTemplate = defaults.textTemplate,
+                    report33Headers = defaults.report33Headers
+                )
             )
         }
     }

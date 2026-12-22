@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -71,9 +72,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.core.model.RegisterBlock
+import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
+import com.example.ui.components.PdfExportDialog
 import com.example.ui.theme.DevanagariFallbackFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
@@ -89,6 +92,7 @@ fun ReportsScreen(
     val extra = LocalToolkitColors.current
     val context = LocalContext.current
     var textDialogValue by remember { mutableStateOf<String?>(null) }
+    var showPdfDialog by remember { mutableStateOf(false) }
     var showAskSaveDialog by remember { mutableStateOf(false) }
 
     if (state.mode != "R") {
@@ -129,7 +133,26 @@ fun ReportsScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    OutlinedButton(
+                        onClick = { showPdfDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("export_pdf_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.btn_pdf),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
                     Button(
                         onClick = { textDialogValue = onGenerateText() },
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -190,7 +213,7 @@ fun ReportsScreen(
             )
             ReportSubTab.REPORT_33KV -> Report33TableView(
                 rows = state.report33Rows,
-                headerLabels = state.config.report33Headers.associate { it.id to it.label },
+                headers = state.config.report33Headers,
                 zoom = state.zoomScale
             )
         }
@@ -206,6 +229,18 @@ fun ReportsScreen(
                 }
             },
             onDismiss = { textDialogValue = null }
+        )
+    }
+
+    if (showPdfDialog) {
+        PdfExportDialog(
+            state = state,
+            onPdfActionCompleted = {
+                if (state.askSaveHistory) {
+                    showAskSaveDialog = true
+                }
+            },
+            onDismiss = { showPdfDialog = false }
         )
     }
 
@@ -671,7 +706,7 @@ private fun RegDataCell(
 @Composable
 private fun Report33TableView(
     rows: List<Report33Row>,
-    headerLabels: Map<String, String>,
+    headers: List<Report33HeaderConfig>,
     zoom: Float
 ) {
     val extra = LocalToolkitColors.current
@@ -682,6 +717,16 @@ private fun Report33TableView(
         )
         return
     }
+
+    val headerMap = remember(headers) { headers.associateBy { it.id } }
+    val showFeeder = headerMap["feederDisplay"]?.visible ?: true
+    val showSub = headerMap["substation"]?.visible ?: true
+    val showSched = headerMap["scheduledSupply"]?.visible ?: true
+    val showActual = headerMap["actualSupply"]?.visible ?: true
+    val showComp = headerMap["compensated"]?.visible ?: true
+    val showReason = headerMap["reason"]?.visible ?: true
+    val showRemarks = headerMap["remarks"]?.visible ?: true
+    val headerLabels = remember(headers) { headers.associate { it.id to it.label } }
 
     val hScroll = rememberScrollState()
     val feederW = (150 * zoom).dp
@@ -703,44 +748,48 @@ private fun Report33TableView(
                 .background(extra.headerBg)
                 .border(0.5.dp, extra.gridBorder)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(feederW)
-                    .height(hdrH)
-                    .border(0.5.dp, extra.gridBorder)
-                    .padding(horizontal = 8.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text(
-                    text = headerLabels["feederDisplay"] ?: "Feeder Name",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = hdrFont,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2
-                )
-            }
-
-            Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                RegSingleTallHeader(headerLabels["substation"] ?: "Substation Name", subW, hdrH, hdrFont)
-                RegSingleTallHeader(headerLabels["scheduledSupply"] ?: "Scheduled Supply", schedW, hdrH, hdrFont)
-                RegSingleTallHeader(headerLabels["actualSupply"] ?: "Actual Supply", actualW, hdrH, hdrFont)
-                RegSingleTallHeader(headerLabels["compensated"] ?: "Compensated", compW, hdrH, hdrFont)
-                RegSingleTallHeader(headerLabels["reason"] ?: "Reason", reasonW, hdrH, hdrFont)
+            if (showFeeder) {
                 Box(
                     modifier = Modifier
-                        .width(remarksW)
+                        .width(feederW)
                         .height(hdrH)
                         .border(0.5.dp, extra.gridBorder)
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
-                        text = headerLabels["remarks"] ?: "Remarks",
+                        text = headerLabels["feederDisplay"]?.ifBlank { "Feeder Name" } ?: "Feeder Name",
                         fontWeight = FontWeight.Bold,
                         fontSize = hdrFont,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
+                        maxLines = 2
                     )
+                }
+            }
+
+            Row(modifier = Modifier.horizontalScroll(hScroll)) {
+                if (showSub) RegSingleTallHeader(headerLabels["substation"]?.ifBlank { "Substation Name" } ?: "Substation Name", subW, hdrH, hdrFont)
+                if (showSched) RegSingleTallHeader(headerLabels["scheduledSupply"]?.ifBlank { "Scheduled Supply" } ?: "Scheduled Supply", schedW, hdrH, hdrFont)
+                if (showActual) RegSingleTallHeader(headerLabels["actualSupply"]?.ifBlank { "Actual Supply" } ?: "Actual Supply", actualW, hdrH, hdrFont)
+                if (showComp) RegSingleTallHeader(headerLabels["compensated"]?.ifBlank { "Compensated" } ?: "Compensated", compW, hdrH, hdrFont)
+                if (showReason) RegSingleTallHeader(headerLabels["reason"]?.ifBlank { "Reason" } ?: "Reason", reasonW, hdrH, hdrFont)
+                if (showRemarks) {
+                    Box(
+                        modifier = Modifier
+                            .width(remarksW)
+                            .height(hdrH)
+                            .border(0.5.dp, extra.gridBorder)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = headerLabels["remarks"]?.ifBlank { "Remarks" } ?: "Remarks",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = hdrFont,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -767,62 +816,67 @@ private fun Report33TableView(
                         .border(0.5.dp, extra.gridBorder.copy(alpha = 0.6f)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Frozen Feeder column
-                    Box(
-                        modifier = Modifier
-                            .width(feederW)
-                            .heightIn(min = minRowH)
-                            .background(extra.frozenColBg)
-                            .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = row.feederDisplay,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = cellFont,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (showFeeder) {
+                        Box(
+                            modifier = Modifier
+                                .width(feederW)
+                                .heightIn(min = minRowH)
+                                .background(extra.frozenColBg)
+                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = row.feederDisplay,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = cellFont,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Row(
                         modifier = Modifier.horizontalScroll(hScroll),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Report33Cell(row.substation, subW, minRowH, cellFont, bold = row.substation.isNotEmpty())
-                        Report33Cell(row.scheduledSupply, schedW, minRowH, cellFont, mono = true)
-                        Report33Cell(
-                            text = row.actualSupply,
-                            width = actualW,
-                            minH = minRowH,
-                            fontSp = cellFont,
-                            mono = true,
-                            bold = true,
-                            color = when {
-                                isFull -> extra.validBadgeText
-                                isZero -> extra.errorAccent
-                                else -> MaterialTheme.colorScheme.secondary
-                            }
-                        )
-                        Report33Cell(row.compensated, compW, minRowH, cellFont)
-                        Report33Cell(row.reason, reasonW, minRowH, cellFont, alignStart = true)
-                        Box(
-                            modifier = Modifier
-                                .width(remarksW)
-                                .heightIn(min = minRowH)
-                                .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = row.remarks,
-                                fontFamily = DevanagariFallbackFont,
-                                fontSize = cellFont,
-                                lineHeight = (cellFont.value + 4f).sp,
-                                color = MaterialTheme.colorScheme.onSurface
+                        if (showSub) Report33Cell(row.substation, subW, minRowH, cellFont, bold = row.substation.isNotEmpty())
+                        if (showSched) Report33Cell(row.scheduledSupply, schedW, minRowH, cellFont, mono = true)
+                        if (showActual) {
+                            Report33Cell(
+                                text = row.actualSupply,
+                                width = actualW,
+                                minH = minRowH,
+                                fontSp = cellFont,
+                                mono = true,
+                                bold = true,
+                                color = when {
+                                    isFull -> extra.validBadgeText
+                                    isZero -> extra.errorAccent
+                                    else -> MaterialTheme.colorScheme.secondary
+                                }
                             )
+                        }
+                        if (showComp) Report33Cell(row.compensated, compW, minRowH, cellFont)
+                        if (showReason) Report33Cell(row.reason, reasonW, minRowH, cellFont, alignStart = true)
+                        if (showRemarks) {
+                            Box(
+                                modifier = Modifier
+                                    .width(remarksW)
+                                    .heightIn(min = minRowH)
+                                    .border(0.5.dp, extra.gridBorder.copy(alpha = 0.55f))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = row.remarks,
+                                    fontFamily = DevanagariFallbackFont,
+                                    fontSize = cellFont,
+                                    lineHeight = (cellFont.value + 4f).sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
