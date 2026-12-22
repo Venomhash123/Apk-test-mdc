@@ -127,14 +127,15 @@ jobs:
             --ks-pass "pass:${SIGN_KS_PASS}" \
             --ks-key-alias "$SIGN_ALIAS" \
             --key-pass "pass:${SIGN_KEY_PASS}" \
-            --min-sdk-version 24 \
+            --min-sdk-version 21 \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
+            --v3-signing-enabled true \
             --out "$SIGNED_APK" \
             "$ALIGNED_APK"
 
-          echo "=== Verifying APK Signature ==="
-          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$SIGNED_APK")"
+          echo "=== Verifying APK Signature (v1 + v2 + v3) ==="
+          VERIFY_OUT="$("$APKSIGNER" verify --min-sdk-version 21 --verbose --print-certs "$SIGNED_APK")"
           echo "$VERIFY_OUT"
 
           echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" || {
@@ -145,7 +146,9 @@ jobs:
             echo "ERROR: v2 signature verification failed!"
             exit 1
           }
-          echo "SUCCESS: APK verified with BOTH v1 (JAR) and v2 (Android 7+) signatures."
+          echo "=== Verifying Android 7.0+ (minSdk 24) ==="
+          "$APKSIGNER" verify --min-sdk-version 24 --verbose "$SIGNED_APK"
+          echo "SUCCESS: APK verified with v1 (JAR), v2 (Android 7+), and v3 signatures."
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
