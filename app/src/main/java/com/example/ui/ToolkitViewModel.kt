@@ -4,10 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.config.DefaultConfig
-import com.example.core.engine.summarizeValidation
+import com.example.core.engine.evaluateWorkbook
+import com.example.core.engine.generateTextReport
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
+import com.example.core.model.RegisterBlock
+import com.example.core.model.Report33Row
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.ValidatedEvent
 import com.example.data.PersistedToolkitState
@@ -35,9 +38,22 @@ enum class MainTab {
     FEEDERS
 }
 
+enum class ReportSubTab {
+    REGISTER,
+    REPORT_33KV
+}
+
+private data class CalcInputs(
+    val mode: String,
+    val events: List<EventRow>,
+    val feeders: List<FeederRow>,
+    val config: ToolkitConfig
+)
+
 data class ToolkitUiState(
     val isLoaded: Boolean = false,
     val activeTab: MainTab = MainTab.EVENTS,
+    val activeReportTab: ReportSubTab = ReportSubTab.REGISTER,
     val date: String = getTodayMmDdYyyy(),
     val mode: String = "E",
     val isDarkTheme: Boolean = true,
@@ -46,6 +62,8 @@ data class ToolkitUiState(
     val feeders: List<FeederRow> = DefaultConfig.defaultFeeders(),
     val config: ToolkitConfig = DefaultConfig.create(),
     val validationById: Map<String, ValidatedEvent> = emptyMap(),
+    val registerBlocks: List<RegisterBlock> = emptyList(),
+    val report33Rows: List<Report33Row> = emptyList(),
     val validCount: Int = 0,
     val errorCount: Int = 0
 )
@@ -65,12 +83,13 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             val saved = storage.load()
-            val summary = withContext(Dispatchers.Default) {
-                summarizeValidation(saved.events, saved.feeders, saved.config)
+            val output = withContext(Dispatchers.Default) {
+                evaluateWorkbook(saved.mode, saved.events, saved.feeders, saved.config)
             }
             _uiState.value = ToolkitUiState(
                 isLoaded = true,
                 activeTab = MainTab.EVENTS,
+                activeReportTab = ReportSubTab.REGISTER,
                 // Always reset date to today on every app start (per B1)
                 date = getTodayMmDdYyyy(),
                 mode = saved.mode,
@@ -79,40 +98,35 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 events = saved.events,
                 feeders = saved.feeders,
                 config = saved.config,
-                validationById = summary.results.associateBy { it.id },
-                validCount = summary.validCount,
-                errorCount = summary.errorCount
+                validationById = output.validatedEvents.associateBy { it.id },
+                registerBlocks = output.registerBlocks,
+                report33Rows = output.report33Rows,
+                validCount = output.validCount,
+                errorCount = output.errorCount
             )
-            observeForValidation()
+            observeForEvaluation()
             observeForPersistence()
         }
     }
 
-    private fun observeForValidation() {
+    private fun observeForEvaluation() {
         viewModelScope.launch {
             _uiState
-                .map { Triple(it.events, it.feeders, it.config) }
+                .map { CalcInputs(it.mode, it.events, it.feeders, it.config) }
                 .distinctUntilChanged()
                 .drop(1)
-                .collectLatest { (events, feeders, config) ->
-                    val summary = withContext(Dispatchers.Default) {
-                        summarizeValidation(events, feeders, config)
+                .collectLatest { inputs ->
+                    val output = withContext(Dispatchers.Default) {
+                        evaluateWorkbook(inputs.mode, inputs.events, inputs.feeders, inputs.config)
                     }
                     _uiState.update { state ->
-                        if (state.events === events && state.feeders === feeders) {
-                            state.copy(
-                                validationById = summary.results.associateBy { it.id },
-                                validCount = summary.validCount,
-                                errorCount = summary.errorCount
-                            )
-                        } else {
-                            // Re-apply cleanly if still same content
-                            state.copy(
-                                validationById = summary.results.associateBy { it.id },
-                                validCount = summary.validCount,
-                                errorCount = summary.errorCount
-                            )
-                        }
+                        state.copy(
+                            validationById = output.validatedEvents.associateBy { it.id },
+                            registerBlocks = output.registerBlocks,
+                            report33Rows = output.report33Rows,
+                            validCount = output.validCount,
+                            errorCount = output.errorCount
+                        )
                     }
                 }
         }
@@ -144,6 +158,10 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(activeTab = tab) }
     }
 
+    fun selectReportTab(tab: ReportSubTab) {
+        _uiState.update { it.copy(activeReportTab = tab) }
+    }
+
     fun toggleTheme() {
         _uiState.update { it.copy(isDarkTheme = !it.isDarkTheme) }
     }
@@ -173,6 +191,15 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
     fun setMode(mode: String) {
         val normalized = if (mode.uppercase() == "R") "R" else "E"
         _uiState.update { it.copy(mode = normalized) }
+    }
+
+    fun buildTextReport(): String {
+        val state = _uiState.value
+        return generateTextReport(
+            template = state.config.textTemplate,
+            date = state.date,
+            report33Rows = state.report33Rows
+        )
     }
 
     fun updateEventCell(rowId: String, column: EventColumnKey, value: String) {

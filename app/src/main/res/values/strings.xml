@@ -54,4 +54,32 @@
     <string name="reports_phase2_desc">Register and 33 kV Report calculations and screens will be added in Phase 2. Phase 1 validation is live for all entered events.</string>
     <string name="picker_empty_cb">No feeders available. Add feeders in the Feeders tab first.</string>
     <string name="picker_empty_jb">No Jack Bus feeder configured (mark Jack Bus = Y in Feeders).</string>
+    <string name="report_tab_register">1. Register</string>
+    <string name="report_tab_33kv">2. 33 kV Report</string>
+    <string name="btn_generate_text">Generate Text</string>
+    <string name="btn_copy">Copy</string>
+    <string name="btn_share">Share</string>
+    <string name="btn_save_txt">Save .txt</string>
+    <string name="msg_copied">Report copied to clipboard</string>
+    <string name="msg_saved_txt">Text report saved</string>
+    <string name="msg_save_failed">Could not save file</string>
+    <string name="dialog_text_report_title">Generated Text Report</string>
+    <string name="register_empty_title">No valid events yet</string>
+    <string name="register_empty_desc">Add valid events in the Events tab to view Register blocks here.</string>
+    <string name="report33_empty_title">No 33 kV feeders to display</string>
+    <string name="report33_empty_desc">Add 33 kV feeders (not Jack Bus and not hidden with N) in the Feeders tab.</string>
+    <string name="reg_group_trip">ट्रिपिंग</string>
+    <string name="reg_group_bd">ब्रेक डाउन</string>
+    <string name="reg_group_sd">शट डाउन</string>
+    <string name="reg_group_ro">रोस्टिंग / CB open / Free</string>
+    <string name="reg_sub_se">से</string>
+    <string name="reg_sub_tak">तक</string>
+    <string name="reg_sub_dur">अवधि</string>
+    <string name="reg_sub_flag">फ्लैग</string>
+    <string name="reg_sub_reason">कारण</string>
+    <string name="reg_sub_type">प्रकार</string>
+    <string name="reg_total_with_ro">कुल व्यवधान RO सहित</string>
+    <string name="reg_total_without_ro">कुल व्यवधान RO छोड़कर</string>
+    <string name="reg_useful_supply">उपयोगी आपूर्ति</string>
+    <string name="reg_cb">CB</string>
 </resources>

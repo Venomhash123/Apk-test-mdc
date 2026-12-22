@@ -71,8 +71,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run pure Kotlin unit tests (T4)
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ValidationT4Test" --no-daemon
+      - name: Run pure Kotlin unit tests (T1-T5)
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ValidationT4Test" --tests "com.example.ReportsPhase2Test" --no-daemon
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon

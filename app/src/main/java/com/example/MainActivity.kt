@@ -55,11 +55,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.MainTab
+import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
 import com.example.ui.ToolkitViewModel
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
-import com.example.ui.screens.ReportsPlaceholderScreen
+import com.example.ui.screens.ReportsScreen
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 import com.example.ui.theme.ToolkitTheme
@@ -76,6 +77,8 @@ class MainActivity : ComponentActivity() {
                 ToolkitApp(
                     state = state,
                     onSelectTab = vm::selectTab,
+                    onSelectReportTab = vm::selectReportTab,
+                    onGenerateText = vm::buildTextReport,
                     onZoomOut = vm::zoomOut,
                     onZoomIn = vm::zoomIn,
                     onToggleTheme = vm::toggleTheme,
@@ -103,6 +106,8 @@ class MainActivity : ComponentActivity() {
 private fun ToolkitApp(
     state: ToolkitUiState,
     onSelectTab: (MainTab) -> Unit,
+    onSelectReportTab: (ReportSubTab) -> Unit,
+    onGenerateText: () -> String,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -216,10 +221,11 @@ private fun ToolkitApp(
                                 onMoveDown = onMoveEventDown,
                                 onDeleteRow = onDeleteEventRow
                             )
-                            MainTab.REPORTS -> ReportsPlaceholderScreen(
+                            MainTab.REPORTS -> ReportsScreen(
                                 state = state,
+                                onSelectReportTab = onSelectReportTab,
                                 onSwitchToReportMode = { onModeChange("R") },
-                                onGoToEvents = { onSelectTab(MainTab.EVENTS) }
+                                onGenerateText = onGenerateText
                             )
                             MainTab.FEEDERS -> FeedersScreen(
                                 state = state,

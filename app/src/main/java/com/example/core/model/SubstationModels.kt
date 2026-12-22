@@ -190,3 +190,85 @@ data class ValidationSummary(
     val validCount: Int,
     val errorCount: Int
 )
+
+data class ParsedValidEvent(
+    val id: String,
+    val entryIndex: Int,
+    val cbNo: String,
+    val normalizedType: EventTypeCode,
+    val customTypeCode: String? = null,
+    val seMin: Int,
+    val takMin: Int,
+    val seHHMM: String,
+    val takHHMM: String,
+    val flag: String,
+    val side: SideCode,
+    val rawSide: String,
+    val resolvedJbCb: String? = null
+)
+
+data class RegisterTripCell(
+    val se: String,
+    val tak: String,
+    val dur: String
+)
+
+data class RegisterBdCell(
+    val se: String,
+    val tak: String,
+    val dur: String,
+    val flag: String
+)
+
+data class RegisterSdCell(
+    val se: String,
+    val tak: String,
+    val dur: String,
+    val reason: String
+)
+
+data class RegisterRoCell(
+    val se: String,
+    val tak: String,
+    val dur: String,
+    val type: String
+)
+
+data class RegisterRow(
+    val cbDisplay: String,
+    val trip: RegisterTripCell? = null,
+    val bd: RegisterBdCell? = null,
+    val sd: RegisterSdCell? = null,
+    val ro: RegisterRoCell? = null,
+    val totalWithRo: String = "",
+    val totalWithoutRo: String = "",
+    val usefulSupply: String = ""
+)
+
+data class RegisterBlock(
+    val cbNo: String,
+    val feederName: String,
+    val heading: String,
+    val note: String,
+    val rows: List<RegisterRow>
+)
+
+data class Report33Row(
+    val cbNo: String,
+    val substation: String,
+    val feederDisplay: String,
+    val scheduledSupply: String,
+    val actualSupply: String,
+    val compensated: String,
+    val reason: String,
+    val remarks: String
+)
+
+data class WorkbookOutput(
+    val isReportMode: Boolean,
+    val validatedEvents: List<ValidatedEvent>,
+    val registerBlocks: List<RegisterBlock>,
+    val report33Rows: List<Report33Row>,
+    val validCount: Int,
+    val errorCount: Int
+)
