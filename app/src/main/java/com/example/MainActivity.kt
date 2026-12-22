@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.TableRows
 import androidx.compose.material.icons.rounded.TextDecrease
@@ -45,6 +46,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,10 +58,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.model.BackupPreview
+import com.example.core.model.HistoryEntry
 import com.example.ui.MainTab
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
 import com.example.ui.ToolkitViewModel
+import com.example.ui.components.HistoryBackupDialog
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
 import com.example.ui.screens.ReportsScreen
@@ -95,7 +102,16 @@ class MainActivity : ComponentActivity() {
                     onUpdateFeeder = vm::updateFeederField,
                     onDeleteFeeder = vm::deleteFeederRow,
                     onResetFeeders = vm::resetFeedersToDefaults,
-                    countEventsUsingCb = vm::countEventsUsingCb
+                    countEventsUsingCb = vm::countEventsUsingCb,
+                    onSaveHistory = vm::saveCurrentDateToHistory,
+                    onLoadHistory = vm::loadHistoryEntry,
+                    onDeleteHistory = vm::deleteHistoryEntry,
+                    onClearAllHistory = vm::clearAllHistory,
+                    onToggleAskSaveHistory = vm::setAskSaveHistory,
+                    onBuildBackupJson = vm::buildBackupExportJson,
+                    backupFileName = vm.getBackupFileName(),
+                    onParseBackupJson = vm::parseBackupJson,
+                    onApplyBackup = vm::applyImportedBackup
                 )
             }
         }
@@ -124,13 +140,23 @@ private fun ToolkitApp(
     onUpdateFeeder: (String, (com.example.core.model.FeederRow) -> com.example.core.model.FeederRow) -> Unit,
     onDeleteFeeder: (String) -> Unit,
     onResetFeeders: () -> Unit,
-    countEventsUsingCb: (String) -> Int
+    countEventsUsingCb: (String) -> Int,
+    onSaveHistory: () -> Unit,
+    onLoadHistory: (HistoryEntry) -> Unit,
+    onDeleteHistory: (String) -> Unit,
+    onClearAllHistory: () -> Unit,
+    onToggleAskSaveHistory: (Boolean) -> Unit,
+    onBuildBackupJson: () -> String,
+    backupFileName: String,
+    onParseBackupJson: suspend (String) -> Result<BackupPreview>,
+    onApplyBackup: (BackupPreview) -> Unit
 ) {
     // Return to Events tab on back press from secondary tabs
     if (state.activeTab != MainTab.EVENTS) {
         BackHandler { onSelectTab(MainTab.EVENTS) }
     }
 
+    var showHistoryDialog by remember { mutableStateOf(false) }
     val extra = LocalToolkitColors.current
 
     BoxWithConstraints(
@@ -150,7 +176,8 @@ private fun ToolkitApp(
                     mode = state.mode,
                     onZoomOut = onZoomOut,
                     onZoomIn = onZoomIn,
-                    onToggleTheme = onToggleTheme
+                    onToggleTheme = onToggleTheme,
+                    onOpenHistoryBackup = { showHistoryDialog = true }
                 )
             },
             bottomBar = {
@@ -225,7 +252,8 @@ private fun ToolkitApp(
                                 state = state,
                                 onSelectReportTab = onSelectReportTab,
                                 onSwitchToReportMode = { onModeChange("R") },
-                                onGenerateText = onGenerateText
+                                onGenerateText = onGenerateText,
+                                onSaveHistory = onSaveHistory
                             )
                             MainTab.FEEDERS -> FeedersScreen(
                                 state = state,
@@ -241,6 +269,22 @@ private fun ToolkitApp(
             }
         }
     }
+
+    if (showHistoryDialog) {
+        HistoryBackupDialog(
+            state = state,
+            onSaveCurrentDate = onSaveHistory,
+            onLoadHistory = onLoadHistory,
+            onDeleteHistory = onDeleteHistory,
+            onClearAllHistory = onClearAllHistory,
+            onToggleAskSaveHistory = onToggleAskSaveHistory,
+            onBuildBackupJson = onBuildBackupJson,
+            backupFileName = backupFileName,
+            onParseBackupJson = onParseBackupJson,
+            onApplyBackup = onApplyBackup,
+            onDismiss = { showHistoryDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -250,7 +294,8 @@ private fun ToolkitTopHeader(
     mode: String,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    onOpenHistoryBackup: () -> Unit
 ) {
     val extra = LocalToolkitColors.current
     val zoomPercent = (zoomScale * 100).toInt()
@@ -320,6 +365,16 @@ private fun ToolkitTopHeader(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onOpenHistoryBackup,
+                    modifier = Modifier.testTag("history_backup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = stringResource(R.string.action_history_backup),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 IconButton(
                     onClick = onZoomOut,
                     enabled = zoomScale > 0.8f,

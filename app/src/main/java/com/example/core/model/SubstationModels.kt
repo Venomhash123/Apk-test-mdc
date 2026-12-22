@@ -272,3 +272,38 @@ data class WorkbookOutput(
     val validCount: Int,
     val errorCount: Int
 )
+
+data class HistoryEntry(
+    val id: String,
+    val date: String,
+    val savedAt: String,
+    val mode: String,
+    val eventCount: Int,
+    val validEventCount: Int,
+    val events: List<EventRow>,
+    val feeders: List<FeederRow>,
+    val extraJson: Map<String, String> = emptyMap()
+)
+
+data class BackupPayload(
+    val exportedAt: String,
+    val date: String,
+    val mode: String,
+    val isDarkTheme: Boolean,
+    val events: List<EventRow>,
+    val feeders: List<FeederRow>,
+    val config: ToolkitConfig,
+    val history: List<HistoryEntry>,
+    val askSaveHistory: Boolean,
+    val preservedRawJson: String = "{}"
+)
+
+data class BackupPreview(
+    val exportedAt: String,
+    val date: String,
+    val mode: String,
+    val eventCount: Int,
+    val feederCount: Int,
+    val historyCount: Int,
+    val payload: BackupPayload
+)

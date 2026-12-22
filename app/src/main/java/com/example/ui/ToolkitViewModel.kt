@@ -4,17 +4,23 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.config.DefaultConfig
+import com.example.core.engine.BackupCodec
+import com.example.core.engine.HistoryEngine
 import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.generateTextReport
+import com.example.core.model.BackupPayload
+import com.example.core.model.BackupPreview
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
+import com.example.core.model.HistoryEntry
 import com.example.core.model.RegisterBlock
 import com.example.core.model.Report33Row
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.ValidatedEvent
 import com.example.data.PersistedToolkitState
 import com.example.data.ToolkitStorage
+import com.example.data.currentIsoTimestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +71,10 @@ data class ToolkitUiState(
     val registerBlocks: List<RegisterBlock> = emptyList(),
     val report33Rows: List<Report33Row> = emptyList(),
     val validCount: Int = 0,
-    val errorCount: Int = 0
+    val errorCount: Int = 0,
+    val history: List<HistoryEntry> = emptyList(),
+    val askSaveHistory: Boolean = true,
+    val preservedBackupRawJson: String = "{}"
 )
 
 fun getTodayMmDdYyyy(): String {
@@ -102,7 +111,10 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 registerBlocks = output.registerBlocks,
                 report33Rows = output.report33Rows,
                 validCount = output.validCount,
-                errorCount = output.errorCount
+                errorCount = output.errorCount,
+                history = saved.history,
+                askSaveHistory = saved.askSaveHistory,
+                preservedBackupRawJson = saved.preservedBackupRawJson
             )
             observeForEvaluation()
             observeForPersistence()
@@ -142,7 +154,10 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                         zoomScale = state.zoomScale,
                         events = state.events,
                         feeders = state.feeders,
-                        config = state.config
+                        config = state.config,
+                        history = state.history,
+                        askSaveHistory = state.askSaveHistory,
+                        preservedBackupRawJson = state.preservedBackupRawJson
                     )
                 }
                 .distinctUntilChanged()
@@ -201,6 +216,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             report33Rows = state.report33Rows
         )
     }
+
+    // ---- Events CRUD ----
 
     fun updateEventCell(rowId: String, column: EventColumnKey, value: String) {
         _uiState.update { state ->
@@ -269,6 +286,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- Feeders CRUD ----
+
     fun addFeederRow() {
         _uiState.update { state ->
             if (state.feeders.size >= state.config.feedersMaxRows) return@update state
@@ -303,6 +322,95 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         if (trimmed.isEmpty()) return 0
         return _uiState.value.events.count {
             it.cbNo.trim() == trimmed || it.jackBusCb.trim() == trimmed
+        }
+    }
+
+    // ---- History (B10) ----
+
+    fun setAskSaveHistory(enabled: Boolean) {
+        _uiState.update { it.copy(askSaveHistory = enabled) }
+    }
+
+    fun saveCurrentDateToHistory() {
+        val savedAt = currentIsoTimestamp()
+        _uiState.update { state ->
+            val nextHistory = HistoryEngine.saveForDate(
+                existing = state.history,
+                date = state.date,
+                mode = state.mode,
+                events = state.events,
+                feeders = state.feeders,
+                config = state.config,
+                savedAtIso = savedAt
+            )
+            state.copy(history = nextHistory)
+        }
+    }
+
+    fun loadHistoryEntry(entry: HistoryEntry) {
+        _uiState.update { state ->
+            val padded = HistoryEngine.padEventsForLoad(entry.events, minRows = 12)
+            state.copy(
+                date = entry.date.ifBlank { state.date },
+                mode = if (entry.mode == "R") "R" else "E",
+                events = padded,
+                feeders = entry.feeders.ifEmpty { state.feeders },
+                activeTab = MainTab.EVENTS
+            )
+        }
+    }
+
+    fun deleteHistoryEntry(id: String) {
+        _uiState.update { state ->
+            state.copy(history = HistoryEngine.deleteById(state.history, id))
+        }
+    }
+
+    fun clearAllHistory() {
+        _uiState.update { it.copy(history = emptyList()) }
+    }
+
+    // ---- Backup Import/Export (B11) ----
+
+    fun buildBackupExportJson(): String {
+        val state = _uiState.value
+        val now = currentIsoTimestamp()
+        val payload = BackupPayload(
+            exportedAt = now,
+            date = state.date,
+            mode = state.mode,
+            isDarkTheme = state.isDarkTheme,
+            events = state.events,
+            feeders = state.feeders,
+            config = state.config,
+            history = state.history,
+            askSaveHistory = state.askSaveHistory,
+            preservedRawJson = state.preservedBackupRawJson
+        )
+        return BackupCodec.exportBackup(payload, now)
+    }
+
+    fun getBackupFileName(): String = BackupCodec.exportFileName(_uiState.value.date)
+
+    suspend fun parseBackupJson(rawJson: String): Result<BackupPreview> =
+        withContext(Dispatchers.Default) {
+            BackupCodec.importBackup(rawJson)
+        }
+
+    fun applyImportedBackup(preview: BackupPreview) {
+        val p = preview.payload
+        _uiState.update { state ->
+            state.copy(
+                date = p.date.ifBlank { state.date },
+                mode = p.mode,
+                isDarkTheme = p.isDarkTheme,
+                events = p.events,
+                feeders = p.feeders,
+                config = p.config,
+                history = p.history,
+                askSaveHistory = p.askSaveHistory,
+                preservedBackupRawJson = p.preservedRawJson
+            )
         }
     }
 }

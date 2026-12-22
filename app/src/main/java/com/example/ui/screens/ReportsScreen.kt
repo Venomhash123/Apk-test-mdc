@@ -83,10 +83,13 @@ fun ReportsScreen(
     state: ToolkitUiState,
     onSelectReportTab: (ReportSubTab) -> Unit,
     onSwitchToReportMode: () -> Unit,
-    onGenerateText: () -> String
+    onGenerateText: () -> String,
+    onSaveHistory: () -> Unit
 ) {
     val extra = LocalToolkitColors.current
+    val context = LocalContext.current
     var textDialogValue by remember { mutableStateOf<String?>(null) }
+    var showAskSaveDialog by remember { mutableStateOf(false) }
 
     if (state.mode != "R") {
         PausedReportsView(
@@ -197,7 +200,32 @@ fun ReportsScreen(
         TextReportDialog(
             date = state.date,
             initialText = initialText,
+            onReportActionCompleted = {
+                if (state.askSaveHistory) {
+                    showAskSaveDialog = true
+                }
+            },
             onDismiss = { textDialogValue = null }
+        )
+    }
+
+    if (showAskSaveDialog) {
+        val nonEmptyCount = state.events.count { !it.isCompletelyBlank() }
+        com.example.ui.components.ConfirmActionDialog(
+            title = stringResource(R.string.dialog_ask_save_title),
+            message = stringResource(R.string.dialog_ask_save_msg, state.date, nonEmptyCount),
+            confirmLabel = stringResource(R.string.btn_save),
+            isDestructive = false,
+            onConfirm = {
+                showAskSaveDialog = false
+                onSaveHistory()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.msg_history_saved, state.date),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { showAskSaveDialog = false }
         )
     }
 }
@@ -879,6 +907,7 @@ private fun EmptyReportState(
 private fun TextReportDialog(
     date: String,
     initialText: String,
+    onReportActionCompleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -897,6 +926,7 @@ private fun TextReportDialog(
                     out.write(editableText.toByteArray(Charsets.UTF_8))
                 }
                 Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
+                onReportActionCompleted()
             } catch (_: Exception) {
                 Toast.makeText(context, saveFailedMsg, Toast.LENGTH_SHORT).show()
             }
@@ -948,6 +978,7 @@ private fun TextReportDialog(
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("Substation Report", editableText))
                             Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                            onReportActionCompleted()
                         },
                         modifier = Modifier.testTag("text_report_copy_button")
                     ) {
@@ -967,6 +998,7 @@ private fun TextReportDialog(
                                 putExtra(Intent.EXTRA_TEXT, editableText)
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Share Report"))
+                            onReportActionCompleted()
                         },
                         modifier = Modifier.testTag("text_report_share_button")
                     ) {
