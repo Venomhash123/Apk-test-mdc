@@ -343,7 +343,8 @@ object BackupCodec {
                 trAndBdMerged = rtObj.entries["trAndBdMerged"]?.asStr() ?: defaults.remarksTemplates.trAndBdMerged,
                 separator = rtObj.entries["separator"]?.asStr() ?: defaults.remarksTemplates.separator,
                 customRules = parseRemarkRules(rtObj.entries["customRules"]?.asArr()),
-                customPlaceholders = parseRemarkPlaceholders(rtObj.entries["customPlaceholders"]?.asArr())
+                customPlaceholders = parseRemarkPlaceholders(rtObj.entries["customPlaceholders"]?.asArr()),
+                hiddenPlaceholders = parseStringList(rtObj.entries["hiddenPlaceholders"]?.asArr())
             )
         } else {
             defaults.remarksTemplates
@@ -384,9 +385,9 @@ object BackupCodec {
         val eventsLayout = parseTableLayout(layoutsObj?.entries?.get("events")?.asObj(), defaults.eventsLayout)
         val feedersLayout = parseTableLayout(layoutsObj?.entries?.get("feeders")?.asObj(), defaults.feedersLayout)
 
-        val defaultRows = studioObj?.entries?.get("eventsDefaultRows")?.asInt()?.coerceAtLeast(1) ?: defaults.eventsDefaultRows
-        val maxEvents = studioObj?.entries?.get("eventsMaxRows")?.asInt()?.coerceAtLeast(12) ?: defaults.eventsMaxRows
-        val maxFeeders = studioObj?.entries?.get("feedersMaxRows")?.asInt()?.coerceAtLeast(1) ?: defaults.feedersMaxRows
+        val maxEvents = (studioObj?.entries?.get("eventsMaxRows")?.asInt() ?: defaults.eventsMaxRows).coerceIn(1, 500)
+        val defaultRows = (studioObj?.entries?.get("eventsDefaultRows")?.asInt() ?: defaults.eventsDefaultRows).coerceIn(1, maxEvents)
+        val maxFeeders = (studioObj?.entries?.get("feedersMaxRows")?.asInt() ?: defaults.feedersMaxRows).coerceIn(1, 100)
         val customTokens = parseCustomTokens(studioObj?.entries?.get("customTokens")?.asArr())
         val eventsExtraCols = parseExtraColumns(studioObj?.entries?.get("eventsExtraColumns")?.asArr())
         val feedersExtraCols = parseExtraColumns(studioObj?.entries?.get("feedersExtraColumns")?.asArr())
@@ -453,7 +454,7 @@ object BackupCodec {
         rtMap["trAndBdMerged"] = JsonVal.Str(config.remarksTemplates.trAndBdMerged)
         rtMap["separator"] = JsonVal.Str(config.remarksTemplates.separator)
         rtMap["customPlaceholders"] = serializeRemarkPlaceholders(config.remarksTemplates.customPlaceholders)
-        if (!rtMap.containsKey("hiddenPlaceholders")) rtMap["hiddenPlaceholders"] = JsonVal.Arr(ArrayList())
+        rtMap["hiddenPlaceholders"] = JsonVal.Arr(ArrayList(config.remarksTemplates.hiddenPlaceholders.map { JsonVal.Str(it) }))
         rtMap["customRules"] = serializeRemarkRules(config.remarksTemplates.customRules)
         cust["remarksTemplates"] = JsonVal.Obj(rtMap)
 
@@ -650,7 +651,9 @@ object BackupCodec {
                 if (n != null && n >= 0) widths[k] = n
             }
         }
-        val rowH = obj.entries["rowHeightDp"]?.asInt()?.coerceIn(20, 96) ?: fallback.rowHeightDp
+        val rowH = obj.entries["rowHeightDp"]?.asInt()?.let {
+            if (it <= 0) 0 else it.coerceIn(20, 96)
+        } ?: fallback.rowHeightDp
         val fontSp = obj.entries["fontSizeSp"]?.asStr()?.toFloatOrNull()
             ?: (obj.entries["fontSizeSp"] as? JsonVal.Num)?.raw?.toFloatOrNull()
             ?: fallback.fontSizeSp

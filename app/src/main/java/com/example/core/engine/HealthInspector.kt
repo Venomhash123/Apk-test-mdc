@@ -1,0 +1,1190 @@
+package com.example.core.engine
+
+import com.example.core.model.CalcOp
+import com.example.core.model.CalcOperandMode
+import com.example.core.model.CustomRegOp
+import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTabActionType
+import com.example.core.model.CustomTabConfig
+import com.example.core.model.CustomTabRow
+import com.example.core.model.CustomTokenConfig
+import com.example.core.model.EventRow
+import com.example.core.model.ExtraColKind
+import com.example.core.model.ExtraColumnConfig
+import com.example.core.model.ExtraTarget
+import com.example.core.model.FeederRow
+import com.example.core.model.HighlightOp
+import com.example.core.model.HighlightRuleConfig
+import com.example.core.model.RegisterBlock
+import com.example.core.model.RemarkCustomRule
+import com.example.core.model.RemarksTemplateConfig
+import com.example.core.model.Report33Row
+import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenEvalResult
+import com.example.core.model.TokenStatus
+import com.example.core.model.ToolkitConfig
+import com.example.core.model.ValidatedEvent
+import kotlin.math.abs
+
+enum class HealthSeverity {
+    ERROR,
+    WARNING
+}
+
+enum class CustomizeFixTarget {
+    HEALTH,
+    DROPDOWNS,
+    RULES,
+    REMARKS,
+    TEXT_TEMPLATE,
+    HEADERS,
+    REG_COLS,
+    EXTRA_COLS,
+    HIGHLIGHTS,
+    LAYOUT,
+    TOKENS,
+    CUSTOM_TABS,
+    HISTORY
+}
+
+data class HealthIssue(
+    val id: String,
+    val severity: HealthSeverity,
+    val category: String,
+    val title: String,
+    val reason: String,
+    val fixTarget: CustomizeFixTarget
+)
+
+data class ValidationFeedback(
+    val previewText: String = "",
+    val isSuccess: Boolean = true,
+    val errors: List<String> = emptyList()
+)
+
+object HealthInspector {
+
+    private val BRACED_KEY_REGEX = Regex("\\{([^{}]+)\\}")
+    private val VALID_TOKEN_KEY_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+    fun inspectAll(
+        config: ToolkitConfig,
+        events: List<EventRow>,
+        tokenContext: TokenEvalContext
+    ): List<HealthIssue> {
+        val issues = ArrayList<HealthIssue>()
+        val tokenByKey = config.customTokens.associateBy { it.key.trim().lowercase() }
+        val tokenEvals = if (config.customTokens.isNotEmpty()) {
+            TokenEngine.evaluateAllTokens(config.customTokens, tokenContext)
+        } else {
+            emptyMap()
+        }
+
+        // 1. Custom Tokens (BROKEN, CYCLE, MODE_E, duplicate key)
+        val seenKeys = HashSet<String>()
+        for (tok in config.customTokens) {
+            val kLow = tok.key.trim().lowercase()
+            if (kLow.isNotEmpty() && !seenKeys.add(kLow)) {
+                issues.add(
+                    HealthIssue(
+                        id = "tok_dup_${tok.id}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Tokens",
+                        title = "Duplicate token: {${tok.key}}",
+                        reason = "{${tok.key}} naam ka token ek se zyada baar bana hua hai.",
+                        fixTarget = CustomizeFixTarget.TOKENS
+                    )
+                )
+            }
+            val ev = tokenEvals[kLow]
+            if (ev != null) {
+                when (ev.status) {
+                    TokenStatus.BROKEN, TokenStatus.CYCLE -> {
+                        issues.add(
+                            HealthIssue(
+                                id = "tok_bad_${tok.id}",
+                                severity = HealthSeverity.ERROR,
+                                category = "Tokens",
+                                title = "Token {${tok.key}} kaam nahi kar raha",
+                                reason = ev.reason.ifBlank { "Target feeder/column ya linked token delete ho chuka hai." },
+                                fixTarget = CustomizeFixTarget.TOKENS
+                            )
+                        )
+                    }
+                    TokenStatus.MODE_E -> {
+                        issues.add(
+                            HealthIssue(
+                                id = "tok_modee_${tok.id}",
+                                severity = HealthSeverity.WARNING,
+                                category = "Tokens",
+                                title = "Token {${tok.key}} abhi Mode E me ruka hai",
+                                reason = ev.reason.ifBlank { "Report (R) mode chalu karne par hi iski value niklegi." },
+                                fixTarget = CustomizeFixTarget.TOKENS
+                            )
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        }
+
+        // 2. Dropdown codes used in Events that are missing from config.dropdowns
+        val flagCodes = config.dropdowns.flag.map { it.code.trim().lowercase() }.toSet()
+        val typeCodes = config.dropdowns.type.map { it.code.trim().lowercase() }.toSet()
+        val sideCodes = config.dropdowns.side.map { it.code.trim().lowercase() }.toSet()
+
+        val staleFlags = LinkedHashMap<String, Int>()
+        val staleTypes = LinkedHashMap<String, Int>()
+        val staleSides = LinkedHashMap<String, Int>()
+
+        for (ev in events) {
+            val f = ev.flag.trim()
+            if (f.isNotEmpty() && f.lowercase() !in flagCodes) {
+                staleFlags[f] = (staleFlags[f] ?: 0) + 1
+            }
+            val t = ev.type.trim()
+            if (t.isNotEmpty() && t.lowercase() !in typeCodes) {
+                staleTypes[t] = (staleTypes[t] ?: 0) + 1
+            }
+            val s = ev.side.trim()
+            if (s.isNotEmpty() && s.lowercase() !in sideCodes) {
+                staleSides[s] = (staleSides[s] ?: 0) + 1
+            }
+        }
+        staleFlags.forEach { (code, count) ->
+            issues.add(
+                HealthIssue(
+                    id = "dd_flag_$code",
+                    severity = HealthSeverity.WARNING,
+                    category = "Dropdowns",
+                    title = "Flag \"$code\" dropdown list me nahi hai",
+                    reason = "Events me $count jagah \"$code\" likha hai, par Dropdowns list me ye code maujood nahi hai.",
+                    fixTarget = CustomizeFixTarget.DROPDOWNS
+                )
+            )
+        }
+        staleTypes.forEach { (code, count) ->
+            issues.add(
+                HealthIssue(
+                    id = "dd_type_$code",
+                    severity = HealthSeverity.WARNING,
+                    category = "Dropdowns",
+                    title = "Type \"$code\" dropdown list me nahi hai",
+                    reason = "Events me $count jagah \"$code\" likha hai, par Type dropdown me ye code nahi hai.",
+                    fixTarget = CustomizeFixTarget.DROPDOWNS
+                )
+            )
+        }
+        staleSides.forEach { (code, count) ->
+            issues.add(
+                HealthIssue(
+                    id = "dd_side_$code",
+                    severity = HealthSeverity.WARNING,
+                    category = "Dropdowns",
+                    title = "Side \"$code\" dropdown list me nahi hai",
+                    reason = "Events me $count jagah \"$code\" likha hai, par Side dropdown me ye code nahi hai.",
+                    fixTarget = CustomizeFixTarget.DROPDOWNS
+                )
+            )
+        }
+
+        // 3. Column Validation Rules invalid regex
+        for (rule in config.columnRules.orderedList()) {
+            val pat = rule.customRegex.trim()
+            if (pat.isNotEmpty()) {
+                val err = validateCustomRegex(pat).errors.firstOrNull()
+                if (err != null) {
+                    issues.add(
+                        HealthIssue(
+                            id = "rule_regex_${rule.key.key}",
+                            severity = HealthSeverity.ERROR,
+                            category = "Column Rules",
+                            title = "${rule.label} ka Regex galat hai",
+                            reason = err,
+                            fixTarget = CustomizeFixTarget.RULES
+                        )
+                    )
+                }
+            }
+        }
+
+        // 4. Remarks Templates & Custom Rules
+        val builtInRemarks = listOf(
+            "TR" to config.remarksTemplates.tr,
+            "BD" to config.remarksTemplates.bd,
+            "TRBD" to config.remarksTemplates.trbd,
+            "SD" to config.remarksTemplates.sd,
+            "RO" to config.remarksTemplates.ro,
+            "OP" to config.remarksTemplates.op,
+            "FR" to config.remarksTemplates.fr,
+            "TR+BD Merged" to config.remarksTemplates.trAndBdMerged
+        )
+        for ((lbl, tpl) in builtInRemarks) {
+            val rIssues = validateRemarkTemplate(tpl, config.remarksTemplates, config.customTokens, tokenContext)
+            for (ri in rIssues) {
+                issues.add(
+                    HealthIssue(
+                        id = "rem_${lbl}_${ri.key}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Remarks",
+                        title = "Remarks ($lbl) me {${ri.key}} error",
+                        reason = ri.reason,
+                        fixTarget = CustomizeFixTarget.REMARKS
+                    )
+                )
+            }
+        }
+        for (rule in config.remarksTemplates.customRules) {
+            val rIssues = validateRemarkTemplate(rule.template, config.remarksTemplates, config.customTokens, tokenContext)
+            for (ri in rIssues) {
+                issues.add(
+                    HealthIssue(
+                        id = "rem_rule_${rule.id}_${ri.key}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Remarks",
+                        title = "Remark rule \"${rule.name}\" me {${ri.key}} error",
+                        reason = ri.reason,
+                        fixTarget = CustomizeFixTarget.REMARKS
+                    )
+                )
+            }
+            if (rule.template.isBlank()) {
+                issues.add(
+                    HealthIssue(
+                        id = "rem_rule_blank_${rule.id}",
+                        severity = HealthSeverity.WARNING,
+                        category = "Remarks",
+                        title = "Remark rule \"${rule.name}\" ka template khali hai",
+                        reason = "Template khali hone se ye rule match hone par bhi koi remark nahi banega.",
+                        fixTarget = CustomizeFixTarget.REMARKS
+                    )
+                )
+            }
+        }
+
+        // 5. Text Templates (unknown placeholder for source + broken tokens)
+        for (tpl in config.effectiveTextTemplates()) {
+            val tplIssues = validateTextTemplateIssues(tpl, config.customTokens, tokenContext)
+            for (err in tplIssues) {
+                issues.add(
+                    HealthIssue(
+                        id = "txt_${tpl.id}_${err.hashCode()}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Text Templates",
+                        title = "Template \"${tpl.name.ifBlank { tpl.id }}\" me galti",
+                        reason = err,
+                        fixTarget = CustomizeFixTarget.TEXT_TEMPLATE
+                    )
+                )
+            }
+        }
+
+        // 6. Custom Register Columns
+        for (col in config.customRegisterColumns) {
+            val colErrs = validateCustomRegisterColumn(col, config.customTokens, tokenContext)
+            for (err in colErrs) {
+                issues.add(
+                    HealthIssue(
+                        id = "regcol_${col.id}_${err.hashCode()}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Reg Cols",
+                        title = "Register column \"${col.header}\" me samasya",
+                        reason = err,
+                        fixTarget = CustomizeFixTarget.REG_COLS
+                    )
+                )
+            }
+        }
+
+        // 7. Extra Columns (Events, Feeders, Report33)
+        listOf(
+            Triple(ExtraTarget.EVENTS, config.eventsExtraColumns, ExtraAndHighlightEngine.builtInFieldsForEvents()),
+            Triple(ExtraTarget.FEEDERS, config.feedersExtraColumns, ExtraAndHighlightEngine.builtInFieldsForFeeders()),
+            Triple(ExtraTarget.REPORT33, config.report33ExtraColumns, ExtraAndHighlightEngine.builtInFieldsForReport33())
+        ).forEach { (target, cols, builtIns) ->
+            val knownFields = builtIns.map { it.key.lowercase() }.toMutableSet()
+            for (col in cols) {
+                if (col.kind == ExtraColKind.CALCULATED) {
+                    val errs = validateCalculatedSpec(
+                        col = col,
+                        availableFieldKeysLower = knownFields,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext
+                    )
+                    for (err in errs) {
+                        issues.add(
+                            HealthIssue(
+                                id = "xcol_${target.raw}_${col.id}_${err.hashCode()}",
+                                severity = HealthSeverity.ERROR,
+                                category = "Extra Cols (${target.label})",
+                                title = "Extra column \"${col.label}\" (${target.label})",
+                                reason = err,
+                                fixTarget = CustomizeFixTarget.EXTRA_COLS
+                            )
+                        )
+                    }
+                }
+                knownFields.add(col.id.lowercase())
+                knownFields.add("extra:${col.id.lowercase()}")
+            }
+        }
+
+        // 8. Highlight Rules (Events, Feeders, Report33)
+        listOf(
+            Triple(ExtraTarget.EVENTS, config.eventsHighlightRules, ExtraAndHighlightEngine.allFields(ExtraAndHighlightEngine.builtInFieldsForEvents(), config.eventsExtraColumns)),
+            Triple(ExtraTarget.FEEDERS, config.feedersHighlightRules, ExtraAndHighlightEngine.allFields(ExtraAndHighlightEngine.builtInFieldsForFeeders(), config.feedersExtraColumns)),
+            Triple(ExtraTarget.REPORT33, config.report33HighlightRules, ExtraAndHighlightEngine.allFields(ExtraAndHighlightEngine.builtInFieldsForReport33(), config.report33ExtraColumns))
+        ).forEach { (target, rules, allFields) ->
+            val fieldSet = allFields.map { it.key.lowercase() }.toSet()
+            for (rule in rules) {
+                val errs = validateHighlightRule(rule, fieldSet)
+                for (err in errs) {
+                    issues.add(
+                        HealthIssue(
+                            id = "hl_${target.raw}_${rule.id}_${err.hashCode()}",
+                            severity = HealthSeverity.ERROR,
+                            category = "Highlights (${target.label})",
+                            title = "Highlight rule \"${rule.name}\" (${target.label})",
+                            reason = err,
+                            fixTarget = CustomizeFixTarget.HIGHLIGHTS
+                        )
+                    )
+                }
+            }
+        }
+
+        // 9. Custom Tabs
+        val allTabIds = config.customTabs.map { it.id.lowercase() }.toSet() + setOf("events", "reports", "feeders")
+        val allTextTplIds = config.effectiveTextTemplates().map { it.id.lowercase() }.toSet()
+        for (tab in config.customTabs) {
+            val errs = validateCustomTab(tab, allTabIds, allTextTplIds, tokenByKey, tokenEvals)
+            for (err in errs) {
+                issues.add(
+                    HealthIssue(
+                        id = "ctab_${tab.id}_${err.hashCode()}",
+                        severity = HealthSeverity.ERROR,
+                        category = "My Tabs",
+                        title = "Tab \"${tab.name}\" me error",
+                        reason = err,
+                        fixTarget = CustomizeFixTarget.CUSTOM_TABS
+                    )
+                )
+            }
+        }
+
+        return issues
+    }
+
+    // ---------------- Delete Usage Finders (#1) ----------------
+
+    fun findDropdownCodeUsages(
+        category: String,
+        code: String,
+        events: List<EventRow>,
+        remarks: RemarksTemplateConfig,
+        customRegisterCols: List<CustomRegisterColumnConfig>
+    ): List<String> {
+        val clean = code.trim()
+        if (clean.isEmpty()) return emptyList()
+        val usages = ArrayList<String>()
+
+        val eventHits = when (category.lowercase()) {
+            "flag" -> events.count { it.flag.trim().equals(clean, ignoreCase = true) }
+            "type" -> events.count { it.type.trim().equals(clean, ignoreCase = true) }
+            "side" -> events.count { it.side.trim().equals(clean, ignoreCase = true) }
+            else -> 0
+        }
+        if (eventHits > 0) {
+            usages.add("Events sheet me $eventHits row(s) is code ko use kar rahi hain")
+        }
+
+        for (rule in remarks.customRules) {
+            val usedInRule = when (category.lowercase()) {
+                "flag" -> rule.flags.any { it.trim().equals(clean, ignoreCase = true) }
+                "type" -> rule.types.any { it.trim().equals(clean, ignoreCase = true) }
+                "side" -> rule.sides.any { it.trim().equals(clean, ignoreCase = true) }
+                else -> false
+            }
+            if (usedInRule) {
+                usages.add("Remark rule \"${rule.name}\" me use ho raha hai")
+            }
+        }
+
+        if (category.equals("type", ignoreCase = true)) {
+            for (col in customRegisterCols) {
+                if (col.types.any { it.trim().equals(clean, ignoreCase = true) } ||
+                    col.subtractTypes.any { it.trim().equals(clean, ignoreCase = true) }
+                ) {
+                    usages.add("Custom Register column \"${col.header}\" me use ho raha hai")
+                }
+            }
+        }
+
+        return usages
+    }
+
+    fun findPlaceholderUsages(
+        key: String,
+        remarks: RemarksTemplateConfig
+    ): List<String> {
+        val clean = key.trim()
+        if (clean.isEmpty()) return emptyList()
+        val target = "{$clean}".lowercase()
+        val usages = ArrayList<String>()
+        listOf(
+            "TR" to remarks.tr,
+            "BD" to remarks.bd,
+            "TRBD" to remarks.trbd,
+            "SD" to remarks.sd,
+            "RO" to remarks.ro,
+            "OP" to remarks.op,
+            "FR" to remarks.fr,
+            "TR+BD Merged" to remarks.trAndBdMerged
+        ).forEach { (name, tpl) ->
+            if (tpl.lowercase().contains(target)) {
+                usages.add("Remarks template ($name) me use ho raha hai")
+            }
+        }
+        remarks.customRules.forEach { rule ->
+            if (rule.template.lowercase().contains(target)) {
+                usages.add("Remark rule \"${rule.name}\" me use ho raha hai")
+            }
+        }
+        return usages
+    }
+
+    fun findRemarkRuleUsages(rule: RemarkCustomRule): List<String> {
+        val list = ArrayList<String>()
+        if (rule.enabled) {
+            list.add("Ye remark rule abhi ACTIVE hai — delete karne par matched events default remark phrasing par chale jayenge.")
+        }
+        if (rule.types.isNotEmpty()) {
+            list.add("Types filter: ${rule.types.joinToString(", ")}")
+        }
+        if (rule.cbList.isNotEmpty()) {
+            list.add("CB filter: ${rule.cbList.joinToString(", ")}")
+        }
+        return list
+    }
+
+    fun findHighlightRuleUsages(rule: HighlightRuleConfig, matchCount: Int = 0): List<String> {
+        val list = ArrayList<String>()
+        if (rule.enabled) {
+            list.add("Ye highlight rule abhi ACTIVE hai (${rule.conditions.size} shart)")
+        }
+        if (matchCount > 0) {
+            list.add("Abhi ke data me $matchCount row(s) is rule se highlight ho rahi hain")
+        }
+        if (rule.countAsError) {
+            list.add("\"Count as error\" chalu hai — hatane par error count badal sakta hai")
+        }
+        return list
+    }
+
+    fun findCustomRegColUsages(
+        col: CustomRegisterColumnConfig,
+        customTokens: List<CustomTokenConfig>,
+        templates: List<TextTemplateConfig>
+    ): List<String> {
+        val list = ArrayList<String>()
+        val refId = col.id.lowercase()
+        customTokens.forEach { tok ->
+            val s = tok.spec
+            if (s != null && s.source.equals(TokenSources.REGISTER, true) &&
+                (s.column.equals(refId, true) || s.column.equals("custom:$refId", true))
+            ) {
+                list.add("Token {${tok.key}} is column se juda hai")
+            }
+        }
+        templates.forEach { tpl ->
+            if (tpl.itemTemplate.lowercase().contains("{$refId}") ||
+                tpl.headerTemplate.lowercase().contains("{$refId}") ||
+                tpl.footerTemplate.lowercase().contains("{$refId}")
+            ) {
+                list.add("Text template \"${tpl.name}\" me {$refId} use ho raha hai")
+            }
+        }
+        return list
+    }
+
+    fun findTextTemplateUsages(
+        template: TextTemplateConfig,
+        customTabs: List<CustomTabConfig>,
+        isActive: Boolean
+    ): List<String> {
+        val list = ArrayList<String>()
+        if (isActive) {
+            list.add("Ye abhi active Text Report template hai")
+        }
+        customTabs.forEach { tab ->
+            tab.buttons.forEach { btn ->
+                if (btn.action == CustomTabActionType.OPEN_TEXT_REPORT && isActive) {
+                    list.add("Custom tab \"${tab.name}\" ka button \"${btn.label}\" active Text Report kholta hai")
+                }
+            }
+        }
+        return list
+    }
+
+    // ---------------- Regex Validation ----------------
+
+    fun validateCustomRegex(pattern: String, sampleInput: String = ""): ValidationFeedback {
+        val trimmed = pattern.trim()
+        if (trimmed.isEmpty()) {
+            return ValidationFeedback(previewText = "Koi regex set nahi hai", isSuccess = true)
+        }
+        return try {
+            val regex = Regex(trimmed)
+            val preview = if (sampleInput.isEmpty()) {
+                "Regex syntax bilkul sahi hai."
+            } else {
+                val ok = regex.matches(sampleInput)
+                if (ok) "Test \"$sampleInput\" → MATCH (Sahi hai)"
+                else "Test \"$sampleInput\" → MATCH NAHI hua (Error dikhayega)"
+            }
+            ValidationFeedback(previewText = preview, isSuccess = true)
+        } catch (e: Exception) {
+            val reason = e.message?.lineSequence()?.firstOrNull().orEmpty().ifBlank { "Invalid regular expression syntax" }
+            ValidationFeedback(
+                previewText = "",
+                isSuccess = false,
+                errors = listOf("Regex syntax galat hai: $reason")
+            )
+        }
+    }
+
+    // ---------------- Custom Register Column Preview & Errors ----------------
+
+    fun validateCustomRegisterColumn(
+        col: CustomRegisterColumnConfig,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext?
+    ): List<String> {
+        val errors = ArrayList<String>()
+        if (col.header.isBlank()) {
+            errors.add("Column header khali hai.")
+        }
+        when (col.operation) {
+            CustomRegOp.STATIC -> {
+                if (col.staticText.contains('{')) {
+                    val tokenMap = customTokens.associateBy { it.key.trim().lowercase() }
+                    val evalMap = if (tokenContext != null) TokenEngine.evaluateAllTokens(customTokens, tokenContext) else emptyMap()
+                    for (m in BRACED_KEY_REGEX.findAll(col.staticText)) {
+                        val k = m.groupValues[1].trim()
+                        val kLow = k.lowercase()
+                        val tok = tokenMap[kLow]
+                        if (tok == null) {
+                            errors.add("Static text me {$k} token nahi mila (delete ho chuka hai ya galat naam hai).")
+                        } else {
+                            val ev = evalMap[kLow]
+                            if (ev != null && (ev.status == TokenStatus.BROKEN || ev.status == TokenStatus.CYCLE)) {
+                                errors.add("Token {$k} kaam nahi kar raha: ${ev.reason}")
+                            }
+                        }
+                    }
+                }
+            }
+            CustomRegOp.SUBTRACT_TYPES -> {
+                if (col.types.isEmpty()) errors.add("Main 'Include types' khali hain — kuch ghatane ke liye kam se kam ek type chunein.")
+                if (col.subtractTypes.isEmpty()) errors.add("'Subtract types' khali hain — kaunse types ghatane hain wo chunein.")
+            }
+            else -> {
+                if (col.types.isEmpty()) errors.add("Kam se kam ek event type (ya ALL) chunein, warna result hamesha khali/0 aayega.")
+            }
+        }
+        return errors
+    }
+
+    fun previewCustomRegisterColumn(
+        col: CustomRegisterColumnConfig,
+        registerBlocks: List<RegisterBlock>,
+        feeders: List<FeederRow>,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext?
+    ): ValidationFeedback {
+        val errors = validateCustomRegisterColumn(col, customTokens, tokenContext).toMutableList()
+        if (tokenContext != null && !tokenContext.mode.equals("R", ignoreCase = true)) {
+            val preview = if (col.operation == CustomRegOp.STATIC && !col.staticText.contains('{')) {
+                col.staticText
+            } else {
+                "Mode E me Register band hai — Report (R) mode me live data dikhega."
+            }
+            return ValidationFeedback(previewText = preview, isSuccess = errors.isEmpty(), errors = errors)
+        }
+        val blocks = if (tokenContext != null) {
+            buildRegisterBlocks(
+                validEvents = tokenContext.parsedValidEvents,
+                feeders = feeders,
+                customColumns = listOf(col),
+                customTokens = customTokens,
+                tokenContext = tokenContext
+            )
+        } else {
+            registerBlocks
+        }
+        val firstBlock = blocks.firstOrNull { block ->
+            block.rows.any { !it.customValues[col.id].isNullOrBlank() }
+        } ?: blocks.firstOrNull()
+        val sampleVal = firstBlock?.rows?.firstNotNullOfOrNull { it.customValues[col.id]?.takeIf { v -> v.isNotBlank() } }
+            ?: firstBlock?.rows?.firstOrNull()?.customValues?.get(col.id)
+            ?: "—"
+        val previewLabel = if (firstBlock != null) {
+            "CB-${firstBlock.cbNo} (${firstBlock.feederName}): $sampleVal"
+        } else {
+            "Abhi Register me koi valid event row nahi hai (Sample value: $sampleVal)"
+        }
+        return ValidationFeedback(previewText = previewLabel, isSuccess = errors.isEmpty(), errors = errors)
+    }
+
+    // ---------------- Extra Column Preview & Errors ----------------
+
+    fun validateCalculatedSpec(
+        col: ExtraColumnConfig,
+        availableFieldKeysLower: Set<String>,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext?
+    ): List<String> {
+        val errors = ArrayList<String>()
+        val spec = col.calc
+        if (spec == null) {
+            errors.add("Calculated column ka formula settings set nahi hai.")
+            return errors
+        }
+        if (spec.colA.isBlank()) {
+            errors.add("Column A chuna nahi gaya.")
+        } else if (spec.colA.trim().lowercase() !in availableFieldKeysLower) {
+            errors.add("Column A (\"${spec.colA}\") ab maujood nahi hai (shayed delete ho gaya).")
+        }
+
+        when (spec.operandBMode) {
+            CalcOperandMode.COLUMN -> {
+                if (spec.colB.isBlank()) {
+                    errors.add("Column B chuna nahi gaya.")
+                } else if (spec.colB.trim().lowercase() !in availableFieldKeysLower) {
+                    errors.add("Column B (\"${spec.colB}\") ab maujood nahi hai (shayed delete ho gaya).")
+                }
+            }
+            CalcOperandMode.FIXED -> {
+                if (spec.op == CalcOp.DIV && spec.fixedB.trim().toDoubleOrNull()?.let { abs(it) < 1e-12 } == true) {
+                    errors.add("0 se divide (÷) nahi kar sakte.")
+                } else if ((spec.op == CalcOp.ADD || spec.op == CalcOp.SUB || spec.op == CalcOp.MUL || spec.op == CalcOp.DIV) &&
+                    spec.fixedB.isNotBlank() && spec.fixedB.trim().toDoubleOrNull() == null
+                ) {
+                    errors.add("Fixed value \"${spec.fixedB}\" number nahi hai (${spec.op.label} ke liye number chahiye).")
+                }
+            }
+            CalcOperandMode.TOKEN -> {
+                val rawKey = spec.tokenKeyB.trim().removePrefix("{").removeSuffix("}")
+                if (rawKey.isEmpty()) {
+                    errors.add("Token key khali hai.")
+                } else {
+                    val tok = customTokens.firstOrNull { it.key.equals(rawKey, ignoreCase = true) }
+                    if (tok == null) {
+                        errors.add("Token {$rawKey} nahi mila (delete ho gaya ya galat naam hai).")
+                    } else if (tokenContext != null) {
+                        val eval = TokenEngine.evaluateToken(tok, tokenContext, customTokens)
+                        if (eval.status == TokenStatus.BROKEN || eval.status == TokenStatus.CYCLE) {
+                            errors.add("Token {$rawKey} broken hai: ${eval.reason}")
+                        }
+                    }
+                }
+            }
+        }
+        return errors
+    }
+
+    fun previewExtraCalculatedColumn(
+        col: ExtraColumnConfig,
+        target: ExtraTarget,
+        events: List<EventRow>,
+        feeders: List<FeederRow>,
+        validationById: Map<String, ValidatedEvent>,
+        report33Rows: List<Report33Row>,
+        allExtraCols: List<ExtraColumnConfig>,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext?
+    ): ValidationFeedback {
+        val builtIns = when (target) {
+            ExtraTarget.EVENTS -> ExtraAndHighlightEngine.builtInFieldsForEvents()
+            ExtraTarget.FEEDERS -> ExtraAndHighlightEngine.builtInFieldsForFeeders()
+            ExtraTarget.REPORT33 -> ExtraAndHighlightEngine.builtInFieldsForReport33()
+        }
+        val knownFields = (builtIns.map { it.key.lowercase() } +
+            allExtraCols.filter { it.id != col.id }.flatMap { listOf(it.id.lowercase(), "extra:${it.id.lowercase()}") }).toSet()
+
+        if (col.kind != ExtraColKind.CALCULATED) {
+            if (col.kind == ExtraColKind.DROPDOWN && col.options.isEmpty()) {
+                return ValidationFeedback(
+                    previewText = "Dropdown options khali hain — neeche options add karein.",
+                    isSuccess = false,
+                    errors = listOf("Dropdown ke liye kam se kam ek option likhna zaroori hai.")
+                )
+            }
+            return ValidationFeedback(
+                previewText = "${col.label.ifBlank { "Column" }} (${col.kind.label}) table me dikhne ke liye taiyar hai.",
+                isSuccess = true
+            )
+        }
+
+        val errors = validateCalculatedSpec(col, knownFields, customTokens, tokenContext).toMutableList()
+
+        // Evaluate against first real non-blank row (or first row)
+        var rowLabel = "Sample row"
+        var fields: Map<String, String> = emptyMap()
+        var rowFeederId: String? = null
+        var rowCbNo: String? = null
+        val colsWithTarget = allExtraCols.filter { it.id != col.id } + col
+
+        when (target) {
+            ExtraTarget.EVENTS -> {
+                val sampleRow = events.firstOrNull { !it.isCompletelyBlank() } ?: events.firstOrNull()
+                if (sampleRow != null) {
+                    rowLabel = if (sampleRow.cbNo.isNotBlank()) "Event CB-${sampleRow.cbNo}" else "Row 1"
+                    val base = ExtraAndHighlightEngine.buildEventBaseFields(sampleRow, validationById[sampleRow.id])
+                    fields = ExtraAndHighlightEngine.evaluateExtraColumns(
+                        baseFields = base,
+                        extraCols = colsWithTarget.filter { it.id != col.id },
+                        rawCustomValues = sampleRow.customValues,
+                        customTokens = customTokens,
+                        tokenContext = tokenContext,
+                        rowCbNo = sampleRow.cbNo
+                    ).first
+                    rowCbNo = sampleRow.cbNo
+                }
+            }
+            ExtraTarget.FEEDERS -> {
+                val fd = feeders.firstOrNull()
+                if (fd != null) {
+                    rowLabel = "Feeder CB-${fd.cbNo} ${fd.name}"
+                    val base = ExtraAndHighlightEngine.buildFeederBaseFields(fd)
+                    fields = ExtraAndHighlightEngine.evaluateExtraColumns(
+                        baseFields = base,
+                        extraCols = colsWithTarget.filter { it.id != col.id },
+                        rawCustomValues = fd.customValues,
+                        customTokens = customTokens,
+                        tokenContext = tokenContext,
+                        rowFeederId = fd.id,
+                        rowCbNo = fd.cbNo
+                    ).first
+                    rowFeederId = fd.id
+                    rowCbNo = fd.cbNo
+                }
+            }
+            ExtraTarget.REPORT33 -> {
+                val r33 = report33Rows.firstOrNull()
+                if (r33 != null) {
+                    rowLabel = r33.feederDisplay
+                    val base = ExtraAndHighlightEngine.buildReport33BaseFields(r33)
+                    fields = ExtraAndHighlightEngine.evaluateExtraColumns(
+                        baseFields = base,
+                        extraCols = colsWithTarget.filter { it.id != col.id },
+                        rawCustomValues = r33.customValues,
+                        customTokens = customTokens,
+                        tokenContext = tokenContext,
+                        rowCbNo = r33.cbNo
+                    ).first
+                    rowCbNo = r33.cbNo
+                }
+            }
+        }
+
+        val spec = col.calc
+        val computed = if (spec != null && fields.isNotEmpty()) {
+            ExtraAndHighlightEngine.evaluateCalculatedColumn(col, fields, customTokens, tokenContext, rowFeederId, rowCbNo)
+        } else {
+            ""
+        }
+
+        // Check runtime sample errors (e.g. non-numeric math, TIME_DIFF end < start, div by 0)
+        if (errors.isEmpty() && spec != null && fields.isNotEmpty() && computed.isEmpty()) {
+            val valA = fields.entries.firstOrNull { it.key.equals(spec.colA, true) }?.value.orEmpty()
+            val valB = when (spec.operandBMode) {
+                CalcOperandMode.COLUMN -> fields.entries.firstOrNull { it.key.equals(spec.colB, true) }?.value.orEmpty()
+                CalcOperandMode.FIXED -> spec.fixedB
+                CalcOperandMode.TOKEN -> if (tokenContext != null && spec.tokenKeyB.isNotBlank()) {
+                    TokenEngine.interpolateWithTokens("{${spec.tokenKeyB.trim().removePrefix("{").removeSuffix("}")}}", customTokens, tokenContext, rowFeederId, rowCbNo)
+                } else ""
+            }
+            if (valA.isNotBlank() && valB.isNotBlank()) {
+                when (spec.op) {
+                    CalcOp.ADD, CalcOp.SUB, CalcOp.MUL, CalcOp.DIV -> {
+                        if (valA.trim().toDoubleOrNull() == null) errors.add("$rowLabel me \"${spec.colA}\" = \"$valA\" number nahi hai.")
+                        if (valB.trim().toDoubleOrNull() == null) errors.add("$rowLabel me doosri value \"$valB\" number nahi hai.")
+                        if (spec.op == CalcOp.DIV && valB.trim().toDoubleOrNull()?.let { abs(it) < 1e-12 } == true) {
+                            errors.add("$rowLabel me 0 se divide ho raha hai.")
+                        }
+                    }
+                    CalcOp.TIME_DIFF -> {
+                        errors.add("$rowLabel me \"$valA\" aur \"$valB\" HHMM format me nahi hain ya Tak < Se hai.")
+                    }
+                    CalcOp.JOIN -> {}
+                }
+            }
+        }
+
+        val preview = if (fields.isEmpty()) {
+            if (target == ExtraTarget.REPORT33) "Report (R) mode me 33 kV data par preview dikhega."
+            else "Abhi koi row nahi hai."
+        } else {
+            "$rowLabel → ${computed.ifEmpty { "(khali)" }}"
+        }
+        return ValidationFeedback(previewText = preview, isSuccess = errors.isEmpty(), errors = errors)
+    }
+
+    // ---------------- Highlight Rule Preview & Errors ----------------
+
+    fun validateHighlightRule(
+        rule: HighlightRuleConfig,
+        knownFieldKeysLower: Set<String>
+    ): List<String> {
+        val errors = ArrayList<String>()
+        if (rule.name.isBlank()) errors.add("Rule ka naam khali hai.")
+        if (rule.conditions.isEmpty()) {
+            errors.add("Kam se kam ek shart (condition) add karein.")
+            return errors
+        }
+        rule.conditions.forEachIndexed { idx, cond ->
+            val n = idx + 1
+            if (cond.field.isBlank()) {
+                errors.add("Shart #$n me column chuna nahi gaya.")
+            } else if (cond.field.trim().lowercase() !in knownFieldKeysLower) {
+                errors.add("Shart #$n ka column \"${cond.field}\" delete ho chuka hai ya galat hai.")
+            }
+            when (cond.op) {
+                HighlightOp.GT, HighlightOp.LT -> {
+                    val v = cond.value.trim()
+                    if (v.isEmpty()) errors.add("Shart #$n me ${cond.op.label} ke liye number ya HHMM likhein.")
+                    else if (v.toDoubleOrNull() == null && !(v.length == 4 && v.all { it.isDigit() })) {
+                        errors.add("Shart #$n ki value \"$v\" number ya 4-digit HHMM nahi hai.")
+                    }
+                }
+                HighlightOp.CONTAINS -> {
+                    if (cond.value.isBlank()) errors.add("Shart #$n me 'contains' ke liye text likhein.")
+                }
+                else -> {}
+            }
+        }
+        return errors
+    }
+
+    fun previewHighlightRule(
+        rule: HighlightRuleConfig,
+        target: ExtraTarget,
+        events: List<EventRow>,
+        feeders: List<FeederRow>,
+        validationById: Map<String, ValidatedEvent>,
+        report33Rows: List<Report33Row>,
+        extraCols: List<ExtraColumnConfig>,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext?
+    ): ValidationFeedback {
+        val builtIns = when (target) {
+            ExtraTarget.EVENTS -> ExtraAndHighlightEngine.builtInFieldsForEvents()
+            ExtraTarget.FEEDERS -> ExtraAndHighlightEngine.builtInFieldsForFeeders()
+            ExtraTarget.REPORT33 -> ExtraAndHighlightEngine.builtInFieldsForReport33()
+        }
+        val knownFields = ExtraAndHighlightEngine.allFields(builtIns, extraCols).map { it.key.lowercase() }.toSet()
+        val errors = validateHighlightRule(rule, knownFields)
+        if (errors.isNotEmpty()) {
+            return ValidationFeedback(previewText = "", isSuccess = false, errors = errors)
+        }
+
+        val ruleForEval = rule.copy(enabled = true)
+        var total = 0
+        var matched = 0
+        var firstMatchLabel = ""
+
+        when (target) {
+            ExtraTarget.EVENTS -> {
+                val activeRows = events.filter { !it.isCompletelyBlank() || it.hasCustomValues() }
+                total = activeRows.size
+                for (row in activeRows) {
+                    val fields = ExtraAndHighlightEngine.computeEventExtraValues(
+                        row = row,
+                        validation = validationById[row.id],
+                        extraCols = extraCols,
+                        customTokens = customTokens,
+                        tokenContext = tokenContext
+                    ).first
+                    if (ExtraAndHighlightEngine.evaluateHighlightRules(listOf(ruleForEval), fields, allowCountAsError = true) != null) {
+                        matched++
+                        if (firstMatchLabel.isEmpty()) firstMatchLabel = "CB-${row.cbNo.ifBlank { "?" }} (${row.type})"
+                    }
+                }
+            }
+            ExtraTarget.FEEDERS -> {
+                total = feeders.size
+                for (fd in feeders) {
+                    val fields = ExtraAndHighlightEngine.computeFeederExtraValues(
+                        feeder = fd,
+                        extraCols = extraCols,
+                        customTokens = customTokens,
+                        tokenContext = tokenContext
+                    ).first
+                    if (ExtraAndHighlightEngine.evaluateHighlightRules(listOf(ruleForEval), fields, allowCountAsError = false) != null) {
+                        matched++
+                        if (firstMatchLabel.isEmpty()) firstMatchLabel = "CB-${fd.cbNo} ${fd.name}"
+                    }
+                }
+            }
+            ExtraTarget.REPORT33 -> {
+                total = report33Rows.size
+                for (r33 in report33Rows) {
+                    val fields = ExtraAndHighlightEngine.computeReport33ExtraValues(
+                        row = r33,
+                        rawCellsForCb = r33.customValues,
+                        extraCols = extraCols,
+                        customTokens = customTokens,
+                        tokenContext = tokenContext
+                    ).first
+                    if (ExtraAndHighlightEngine.evaluateHighlightRules(listOf(ruleForEval), fields, allowCountAsError = false) != null) {
+                        matched++
+                        if (firstMatchLabel.isEmpty()) firstMatchLabel = r33.feederDisplay
+                    }
+                }
+            }
+        }
+
+        val stateTag = if (!rule.enabled) " (Rule abhi OFF hai)" else ""
+        val preview = when {
+            total == 0 -> if (target == ExtraTarget.REPORT33) "Report (R) mode me rows match count dikhega$stateTag" else "Abhi sheet me koi row nahi hai$stateTag"
+            matched == 0 -> "Abhi ke $total row(s) me se 0 match hue$stateTag"
+            else -> "$matched / $total row(s) match hue · Jaise: $firstMatchLabel$stateTag"
+        }
+        return ValidationFeedback(previewText = preview, isSuccess = true)
+    }
+
+    // ---------------- Text Template Validation & Live Preview ----------------
+
+    fun validPlaceholdersForSource(source: String): Set<String> = when (source.trim().lowercase()) {
+        "register" -> setOf(
+            "rowindex", "date", "totalrows", "cbno", "feedername", "heading", "note",
+            "tripse", "triptak", "tripdur", "bdse", "bdtak", "bddur", "bdflag",
+            "sdse", "sdtak", "sddur", "sdreason", "rose", "rotak", "rodur", "rotype",
+            "totalwithro", "totalwithoutro", "usefulsupply"
+        )
+        "events" -> setOf(
+            "rowindex", "date", "totalrows", "cbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur"
+        )
+        "feeders" -> setOf(
+            "rowindex", "date", "totalrows", "cbno", "kv", "name", "hidein33kv", "isjackbus"
+        )
+        else -> setOf(
+            "rowindex", "date", "totalrows", "cbno", "substation", "feederdisplay",
+            "scheduledsupply", "actualsupply", "compensated", "reason", "remarks"
+        )
+    }
+
+    fun validateTextTemplateIssues(
+        template: TextTemplateConfig,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext
+    ): List<String> {
+        val errors = ArrayList<String>()
+        val src = template.source.trim().lowercase().ifEmpty { "report33" }
+        val builtInsForSrc = validPlaceholdersForSource(src)
+        val tokenMap = customTokens.associateBy { it.key.trim().lowercase() }
+
+        // Check token errors (BROKEN / CYCLE / MODE_E) via TokenEngine
+        val rawCombined = listOf(template.headerTemplate, template.itemTemplate, template.footerTemplate)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        val exportIssues = TokenEngine.validateBeforeExport(listOf(rawCombined), customTokens, tokenContext)
+        for (iss in exportIssues) {
+            errors.add(iss.message)
+        }
+
+        // Check header / footer allowed placeholders (only date, totalRows, or valid token)
+        val rootKeys = setOf("date", "totalrows")
+        val headerFooterText = template.headerTemplate + "\n" + template.footerTemplate
+        val cleanHf = headerFooterText.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
+        for (m in BRACED_KEY_REGEX.findAll(cleanHf)) {
+            val rawKey = m.groupValues[1].trim()
+            val low = rawKey.lowercase()
+            if (low !in rootKeys && low !in tokenMap) {
+                errors.add("Header/Footer me {$rawKey} nahi chalega (yahan sirf {date}, {totalRows} ya custom token use karein).")
+            }
+        }
+
+        // Check itemTemplate unknown placeholders
+        val cleanItem = template.itemTemplate.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
+        val seenUnknown = HashSet<String>()
+        for (m in BRACED_KEY_REGEX.findAll(cleanItem)) {
+            val rawKey = m.groupValues[1].trim()
+            val low = rawKey.lowercase()
+            if (low !in builtInsForSrc && low !in tokenMap && seenUnknown.add(low)) {
+                errors.add("Item line me {$rawKey} \"$src\" source ke liye available nahi hai aur koi saved token bhi nahi hai.")
+            }
+        }
+        return errors.distinct()
+    }
+
+    fun previewTextTemplate(
+        template: TextTemplateConfig,
+        date: String,
+        context: TokenEvalContext,
+        customTokens: List<CustomTokenConfig>
+    ): ValidationFeedback {
+        val errors = validateTextTemplateIssues(template, customTokens, context)
+        val rendered = generateTextReportForSource(template, date, context, customTokens)
+        val previewSnippet = rendered.ifBlank {
+            if (!context.mode.equals("R", true) && (template.source.equals("report33", true) || template.source.equals("register", true))) {
+                "Mode E me report data khali hai — Report (R) mode me poora preview dikhega."
+            } else {
+                "(Abhi koi output line nahi bani)"
+            }
+        }
+        return ValidationFeedback(
+            previewText = previewSnippet,
+            isSuccess = errors.isEmpty(),
+            errors = errors
+        )
+    }
+
+    // ---------------- Custom Tab Validation & Live Preview ----------------
+
+    fun validateCustomTab(
+        tab: CustomTabConfig,
+        allTabIdsLower: Set<String>,
+        allTextTemplateIdsLower: Set<String>,
+        tokenByKey: Map<String, CustomTokenConfig>,
+        tokenEvals: Map<String, TokenEvalResult>
+    ): List<String> {
+        val errors = ArrayList<String>()
+        if (tab.name.isBlank()) errors.add("Tab ka naam khali hai.")
+        val colKeysLower = mutableSetOf("rowid")
+        for (col in tab.columns) {
+            if (col.kind == ExtraColKind.CALCULATED) {
+                val spec = col.calc
+                if (spec == null) {
+                    errors.add("Column \"${col.label}\" calculated hai par formula set nahi hai.")
+                } else {
+                    if (spec.colA.isBlank() || spec.colA.trim().lowercase() !in colKeysLower) {
+                        errors.add("Column \"${col.label}\" me Column A (\"${spec.colA.ifBlank { "khali" }}\") missing hai.")
+                    }
+                    when (spec.operandBMode) {
+                        CalcOperandMode.COLUMN -> {
+                            if (spec.colB.isBlank() || spec.colB.trim().lowercase() !in colKeysLower) {
+                                errors.add("Column \"${col.label}\" me Column B (\"${spec.colB.ifBlank { "khali" }}\") missing hai.")
+                            }
+                        }
+                        CalcOperandMode.TOKEN -> {
+                            val k = spec.tokenKeyB.trim().removePrefix("{").removeSuffix("}").lowercase()
+                            if (k.isEmpty() || k !in tokenByKey) {
+                                errors.add("Column \"${col.label}\" me token {$k} nahi mila.")
+                            } else {
+                                val ev = tokenEvals[k]
+                                if (ev != null && (ev.status == TokenStatus.BROKEN || ev.status == TokenStatus.CYCLE)) {
+                                    errors.add("Column \"${col.label}\" ka token {$k} broken hai: ${ev.reason}")
+                                }
+                            }
+                        }
+                        CalcOperandMode.FIXED -> {}
+                    }
+                }
+            }
+            colKeysLower.add(col.id.lowercase())
+            colKeysLower.add("extra:${col.id.lowercase()}")
+        }
+
+        for (hl in tab.highlightRules) {
+            errors.addAll(validateHighlightRule(hl, colKeysLower))
+        }
+
+        val pureColIdsLower = tab.columns.map { it.id.lowercase() }.toSet()
+        for (btn in tab.buttons) {
+            when (btn.action) {
+                CustomTabActionType.OPEN_TAB -> {
+                    if (btn.targetTabId.isBlank() || btn.targetTabId.trim().lowercase() !in allTabIdsLower) {
+                        errors.add("Button \"${btn.label}\" jis tab ko kholta hai (\"${btn.targetTabId}\") wo delete ho chuka hai.")
+                    }
+                }
+                CustomTabActionType.FILL_COLUMN -> {
+                    if (btn.targetColumnId.isBlank() || btn.targetColumnId.trim().lowercase() !in pureColIdsLower) {
+                        errors.add("Button \"${btn.label}\" jis column ko bharta hai wo ab is tab me nahi hai.")
+                    }
+                }
+                CustomTabActionType.OPEN_TEXT_REPORT -> {
+                    if (allTextTemplateIdsLower.isEmpty()) {
+                        errors.add("Button \"${btn.label}\" Text Report kholta hai par koi text template nahi hai.")
+                    }
+                }
+                else -> {}
+            }
+        }
+        return errors.distinct()
+    }
+
+    fun inspectCustomTab(
+        tab: CustomTabConfig,
+        rows: List<CustomTabRow>,
+        allTabs: List<CustomTabConfig>,
+        textTemplates: List<TextTemplateConfig>,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext?
+    ): ValidationFeedback {
+        val tokenByKey = customTokens.associateBy { it.key.trim().lowercase() }
+        val tokenEvals = if (tokenContext != null && customTokens.isNotEmpty()) {
+            TokenEngine.evaluateAllTokens(customTokens, tokenContext)
+        } else emptyMap()
+        val tabIds = allTabs.map { it.id.lowercase() }.toSet() + setOf("events", "reports", "feeders")
+        val tplIds = textTemplates.map { it.id.lowercase() }.toSet()
+
+        val errors = validateCustomTab(tab, tabIds, tplIds, tokenByKey, tokenEvals)
+        val evaluated = CustomTabEngine.evaluateTabRows(tab, rows.take(1), customTokens, tokenContext).firstOrNull()
+        val rowPreview = if (tab.columns.isEmpty()) {
+            "Abhi is tab me koi column nahi hai."
+        } else if (evaluated != null) {
+            tab.columns.take(4).joinToString(" | ") { col ->
+                val v = evaluated.displayCells[col.id].orEmpty().ifBlank { "—" }
+                "${col.label}: $v"
+            }
+        } else {
+            "Columns: ${tab.columns.joinToString(", ") { it.label }} (${tab.defaultRows}/${tab.maxRows} rows)"
+        }
+        return ValidationFeedback(previewText = rowPreview, isSuccess = errors.isEmpty(), errors = errors)
+    }
+
+    // ---------------- Token Static / Fallback Brace Validation ----------------
+
+    fun validateTokenExtras(
+        candidateKey: String,
+        existingTokens: List<CustomTokenConfig>,
+        editingTokenId: String?,
+        staticText: String,
+        fallbackText: String,
+        tokenContext: TokenEvalContext
+    ): List<String> {
+        val errors = ArrayList<String>()
+        val trimmedKey = candidateKey.trim()
+        if (trimmedKey.isEmpty()) {
+            errors.add("Token ka naam khali nahi ho sakta.")
+        } else if (!VALID_TOKEN_KEY_REGEX.matches(trimmedKey)) {
+            errors.add("Token naam me sirf English letters, digits aur '_' chalega (pehle digit nahi).")
+        } else if (existingTokens.any { it.id != editingTokenId && it.key.equals(trimmedKey, ignoreCase = true) }) {
+            errors.add("'{$trimmedKey}' naam ka token pehle se bana hai.")
+        }
+
+        val tokenMap = existingTokens.associateBy { it.key.trim().lowercase() }
+        val evalMap = TokenEngine.evaluateAllTokens(existingTokens, tokenContext)
+        val textToCheck = listOf(staticText, fallbackText).filter { it.contains('{') }.joinToString(" ")
+        for (m in BRACED_KEY_REGEX.findAll(textToCheck)) {
+            val ref = m.groupValues[1].trim()
+            val refLow = ref.lowercase()
+            if (refLow == trimmedKey.lowercase()) {
+                errors.add("{$ref} khud ko reference kar raha hai (self-cycle loop banega).")
+            } else {
+                val target = tokenMap[refLow]
+                if (target == null) {
+                    errors.add("Andar likha token {$ref} abhi maujood nahi hai.")
+                } else {
+                    val ev = evalMap[refLow]
+                    if (ev != null && (ev.status == TokenStatus.BROKEN || ev.status == TokenStatus.CYCLE)) {
+                        errors.add("Andar likha token {$ref} broken hai: ${ev.reason}")
+                    }
+                }
+            }
+        }
+        return errors.distinct()
+    }
+}

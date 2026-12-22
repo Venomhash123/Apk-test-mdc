@@ -4,17 +4,22 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +40,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.config.DefaultConfig
+import com.example.core.model.EventRow
+import com.example.core.model.FeederRow
 import com.example.core.model.TableLayoutConfig
 import com.example.ui.theme.LocalToolkitColors
 
@@ -59,12 +66,53 @@ private val FEEDERS_LAYOUT_COLS = listOf(
     "delete" to "Delete"
 )
 
+private fun computeBestFitWidths(
+    isEvents: Boolean,
+    fontSp: Float,
+    events: List<EventRow>,
+    feeders: List<FeederRow>
+): Map<String, Int> {
+    val charPx = (fontSp * 0.65f).coerceAtLeast(6f)
+    fun fit(samples: List<String>, minDp: Int, maxDp: Int): Int {
+        val maxLen = samples.maxOfOrNull { it.length } ?: 0
+        return (maxLen * charPx + 20f).toInt().coerceIn(minDp, maxDp)
+    }
+    return if (isEvents) {
+        mapOf(
+            "cbNo" to fit(events.map { it.cbNo } + "CB no.", 48, 120),
+            "se" to fit(events.map { it.se } + "Se (hhmm)", 62, 110),
+            "flag" to fit(events.map { it.flag } + "Flag", 54, 140),
+            "tak" to fit(events.map { it.tak } + "Tak", 62, 110),
+            "type" to fit(events.map { it.type } + "Type", 54, 110),
+            "side" to fit(events.map { it.side } + "Side", 48, 96),
+            "jackBusCb" to fit(events.map { it.jackBusCb } + "JB CB", 56, 110),
+            "check" to 148,
+            "actions" to 64
+        )
+    } else {
+        mapOf(
+            "cbNo" to fit(feeders.map { it.cbNo } + "CB no.", 46, 110),
+            "kv" to fit(feeders.map { it.kv } + "kV (11/33/132)", 64, 110),
+            "name" to fit(feeders.map { it.name } + "Feeder Name", 90, 220),
+            "hideIn33kV" to 88,
+            "isJackBus" to 66,
+            "delete" to 34
+        )
+    }
+}
+
 @Composable
 fun TableLayoutEditor(
     eventsLayout: TableLayoutConfig,
     feedersLayout: TableLayoutConfig,
     onUpdateEventsLayout: (TableLayoutConfig) -> Unit,
-    onUpdateFeedersLayout: (TableLayoutConfig) -> Unit
+    onUpdateFeedersLayout: (TableLayoutConfig) -> Unit,
+    events: List<EventRow> = emptyList(),
+    feeders: List<FeederRow> = emptyList(),
+    eventsDefaultRows: Int = 12,
+    eventsMaxRows: Int = 150,
+    feedersMaxRows: Int = 30,
+    onUpdateRowLimits: (defaultRows: Int, maxEvents: Int, maxFeeders: Int) -> Unit = { _, _, _ -> }
 ) {
     val extra = LocalToolkitColors.current
     var editingEvents by remember { mutableStateOf(true) }
@@ -124,18 +172,41 @@ fun TableLayoutEditor(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = layout.rowHeightDp <= 0,
+                            onClick = {
+                                onUpdate(
+                                    layout.copy(rowHeightDp = if (layout.rowHeightDp <= 0) 34 else 0)
+                                )
+                            },
+                            label = { Text("Auto height", fontSize = 10.5.sp) },
+                            modifier = Modifier.testTag("cust_layout_auto_height_chip")
+                        )
+                        Text(
+                            text = if (layout.rowHeightDp <= 0) "Text ke hisaab se badhegi" else "${layout.rowHeightDp} dp fixed",
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = layout.rowHeightDp.toString(),
+                            value = if (layout.rowHeightDp <= 0) "" else layout.rowHeightDp.toString(),
                             onValueChange = { raw ->
                                 val parsed = raw.filter { it.isDigit() }.toIntOrNull()
                                 if (parsed != null) {
-                                    onUpdate(layout.copy(rowHeightDp = parsed.coerceIn(22, 96)))
+                                    val nextH = if (parsed == 0) 0 else parsed.coerceIn(22, 96)
+                                    onUpdate(layout.copy(rowHeightDp = nextH))
                                 } else if (raw.isEmpty()) {
-                                    onUpdate(layout.copy(rowHeightDp = 34))
+                                    onUpdate(layout.copy(rowHeightDp = 0))
                                 }
                             },
-                            label = { Text("Row height (dp)") },
+                            label = { Text("Row height (0=Auto)") },
+                            placeholder = { Text("Auto") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f)
@@ -161,7 +232,7 @@ fun TableLayoutEditor(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Wrap cell text", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Text("Lamba text 2 lines me dikhega", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Lamba text multiple lines me dikhega", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = layout.wrapText,
@@ -169,16 +240,131 @@ fun TableLayoutEditor(
                             modifier = Modifier.testTag("cust_layout_wrap_switch")
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val widths = computeBestFitWidths(editingEvents, layout.fontSizeSp, events, feeders)
+                                onUpdate(layout.copy(columnWidths = widths))
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cust_layout_best_fit")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Best fit", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onUpdateEventsLayout(
+                                    eventsLayout.copy(
+                                        rowHeightDp = layout.rowHeightDp,
+                                        fontSizeSp = layout.fontSizeSp,
+                                        wrapText = layout.wrapText
+                                    )
+                                )
+                                onUpdateFeedersLayout(
+                                    feedersLayout.copy(
+                                        rowHeightDp = layout.rowHeightDp,
+                                        fontSizeSp = layout.fontSizeSp,
+                                        wrapText = layout.wrapText
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .testTag("cust_layout_apply_all")
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Sab par lagayein", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Row Limits Card (#8)
+        item {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Row Limits (Clear & Max)",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = eventsDefaultRows.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter { it.isDigit() }.toIntOrNull()
+                                if (parsed != null) {
+                                    onUpdateRowLimits(parsed.coerceIn(1, eventsMaxRows), eventsMaxRows, feedersMaxRows)
+                                }
+                            },
+                            label = { Text("Default Ev", fontSize = 10.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cust_limit_default_events")
+                        )
+                        OutlinedTextField(
+                            value = eventsMaxRows.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter { it.isDigit() }.toIntOrNull()
+                                if (parsed != null) {
+                                    val clampedMax = parsed.coerceIn(1, 500)
+                                    onUpdateRowLimits(eventsDefaultRows.coerceIn(1, clampedMax), clampedMax, feedersMaxRows)
+                                }
+                            },
+                            label = { Text("Max Ev (1..500)", fontSize = 10.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cust_limit_max_events")
+                        )
+                        OutlinedTextField(
+                            value = feedersMaxRows.toString(),
+                            onValueChange = { raw ->
+                                val parsed = raw.filter { it.isDigit() }.toIntOrNull()
+                                if (parsed != null) {
+                                    onUpdateRowLimits(eventsDefaultRows, eventsMaxRows, parsed.coerceIn(1, 100))
+                                }
+                            },
+                            label = { Text("Max Fd (1..100)", fontSize = 10.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cust_limit_max_feeders")
+                        )
+                    }
                 }
             }
         }
 
         item {
+            HorizontalDivider(color = extra.gridBorder)
             Text(
                 text = "Column widths (dp, 0 = auto)",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
             )
         }
 

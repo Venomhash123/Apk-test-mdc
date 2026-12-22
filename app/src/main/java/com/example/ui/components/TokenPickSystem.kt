@@ -603,6 +603,20 @@ fun TokenCreateDialog(
             (source == TokenSources.EVENTS && (column.equals("duration", true) || pick == TokenPick.DURATION))
         )
 
+    val extraTokenErrors = remember(keyText, staticValue, fallback, fallbackText, source, existingTokens, tokenContext, initialToken?.id) {
+        com.example.core.engine.HealthInspector.validateTokenExtras(
+            candidateKey = keyText,
+            existingTokens = existingTokens,
+            editingTokenId = initialToken?.id,
+            staticText = if (source == TokenSources.STATIC) staticValue else "",
+            fallbackText = if (fallback == TokenFallback.CUSTOM) fallbackText else "",
+            tokenContext = tokenContext
+        )
+    }
+    val hasPreviewIssue = previewResult.status == TokenStatus.BROKEN ||
+        previewResult.status == TokenStatus.CYCLE ||
+        extraTokenErrors.isNotEmpty()
+
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -639,17 +653,17 @@ fun TokenCreateDialog(
                 // Live preview banner
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (previewResult.status == TokenStatus.BROKEN || previewResult.status == TokenStatus.CYCLE) {
+                    color = if (hasPreviewIssue) {
                         extra.errorRowBg
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    border = BorderStroke(1.dp, extra.gridBorder),
+                    border = BorderStroke(1.dp, if (hasPreviewIssue) MaterialTheme.colorScheme.error else extra.gridBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = pickedAddress?.displayLabel ?: previewResult.sourceLabel,
@@ -671,7 +685,7 @@ fun TokenCreateDialog(
                                 fontFamily = JetBrainsMonoFont,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (previewResult.status == TokenStatus.OK) {
+                                color = if (!hasPreviewIssue && previewResult.status == TokenStatus.OK) {
                                     extra.validBadgeText
                                 } else {
                                     MaterialTheme.colorScheme.error
@@ -681,6 +695,13 @@ fun TokenCreateDialog(
                         if (previewResult.reason.isNotBlank()) {
                             Text(
                                 text = previewResult.reason,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        extraTokenErrors.forEach { err ->
+                            Text(
+                                text = "• $err",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.error
                             )

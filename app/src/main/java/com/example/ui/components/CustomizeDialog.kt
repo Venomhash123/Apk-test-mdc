@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,7 +33,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.core.engine.CustomizeFixTarget
+import com.example.core.engine.HealthInspector
 import com.example.core.engine.TokenEvalContext
+import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTabConfig
@@ -42,15 +46,18 @@ import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.ExtraTarget
 import com.example.core.model.FeederRow
 import com.example.core.model.HighlightRuleConfig
+import com.example.core.model.HistoryEntry
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
+import com.example.ui.ToolkitUiState
 import com.example.ui.theme.LocalToolkitColors
 
 private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val tag: String) {
+    HEALTH(null, "Health", "cust_tab_health"),
     DROPDOWNS(R.string.cust_tab_dropdowns, "", "cust_tab_dropdowns"),
     RULES(R.string.cust_tab_rules, "", "cust_tab_rules"),
     REMARKS(R.string.cust_tab_remarks, "", "cust_tab_remarks"),
@@ -61,14 +68,33 @@ private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val ta
     HIGHLIGHTS(null, "Highlights", "cust_tab_highlights"),
     LAYOUT(null, "Layout", "cust_tab_layout"),
     TOKENS(null, "Tokens", "cust_tab_tokens"),
-    CUSTOM_TABS(null, "My Tabs", "cust_tab_custom_tabs")
+    CUSTOM_TABS(null, "My Tabs", "cust_tab_custom_tabs"),
+    HISTORY(null, "History & Backup", "cust_tab_history");
+
+    companion object {
+        fun fromFixTarget(target: CustomizeFixTarget): CustomizeTab = when (target) {
+            CustomizeFixTarget.HEALTH -> HEALTH
+            CustomizeFixTarget.DROPDOWNS -> DROPDOWNS
+            CustomizeFixTarget.RULES -> RULES
+            CustomizeFixTarget.REMARKS -> REMARKS
+            CustomizeFixTarget.TEXT_TEMPLATE -> TEXT_TEMPLATE
+            CustomizeFixTarget.HEADERS -> HEADERS
+            CustomizeFixTarget.REG_COLS -> REG_COLS
+            CustomizeFixTarget.EXTRA_COLS -> EXTRA_COLS
+            CustomizeFixTarget.HIGHLIGHTS -> HIGHLIGHTS
+            CustomizeFixTarget.LAYOUT -> LAYOUT
+            CustomizeFixTarget.TOKENS -> TOKENS
+            CustomizeFixTarget.CUSTOM_TABS -> CUSTOM_TABS
+            CustomizeFixTarget.HISTORY -> HISTORY
+        }
+    }
 }
 
 @Composable
 fun CustomizeDialog(
-    config: ToolkitConfig,
-    feeders: List<FeederRow>,
+    state: ToolkitUiState,
     tokenContext: TokenEvalContext,
+    initialTarget: CustomizeFixTarget = CustomizeFixTarget.DROPDOWNS,
     initialOpenTokensTab: Boolean = false,
     onStartScreenPick: (reselectTokenId: String?) -> Unit,
     onSaveToken: (CustomTokenConfig) -> String?,
@@ -84,19 +110,36 @@ fun CustomizeDialog(
     onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit = {},
     onUpdateEventsLayout: (TableLayoutConfig) -> Unit = {},
     onUpdateFeedersLayout: (TableLayoutConfig) -> Unit = {},
+    onUpdateRowLimits: (defaultRows: Int, maxEvents: Int, maxFeeders: Int) -> Unit = { _, _, _ -> },
     onUpdateExtraColumns: (ExtraTarget, List<ExtraColumnConfig>) -> Unit = { _, _ -> },
     onUpdateHighlightRules: (ExtraTarget, List<HighlightRuleConfig>) -> Unit = { _, _ -> },
     onUpdateCustomTabs: (List<CustomTabConfig>) -> Unit = {},
+    onSaveHistory: () -> Unit = {},
+    onLoadHistory: (HistoryEntry) -> Unit = {},
+    onDeleteHistory: (String) -> Unit = {},
+    onClearAllHistory: () -> Unit = {},
+    onToggleAskSaveHistory: (Boolean) -> Unit = {},
+    onBuildBackupJson: suspend () -> String = { "{}" },
+    backupFileName: String = "toolkit-backup.json",
+    onParseBackupJson: suspend (String) -> Result<BackupPreview> = { Result.failure(IllegalStateException("Not configured")) },
+    onApplyBackup: (BackupPreview) -> Unit = {},
     onResetToDefaults: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val extra = LocalToolkitColors.current
-    var activeTab by remember(initialOpenTokensTab) {
-        mutableStateOf(if (initialOpenTokensTab) CustomizeTab.TOKENS else CustomizeTab.DROPDOWNS)
+    val config = state.config
+    val feeders = state.feeders
+    var activeTab by remember(initialOpenTokensTab, initialTarget) {
+        mutableStateOf(
+            if (initialOpenTokensTab) CustomizeTab.TOKENS else CustomizeTab.fromFixTarget(initialTarget)
+        )
     }
     var showResetConfirm by remember { mutableStateOf(false) }
     val resetDoneMsg = stringResource(R.string.msg_config_reset)
+    val healthIssues = remember(config, state.events, tokenContext) {
+        HealthInspector.inspectAll(config, state.events, tokenContext)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -133,13 +176,23 @@ fun CustomizeDialog(
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     CustomizeTab.entries.forEach { tab ->
+                        val title = when (tab) {
+                            CustomizeTab.HEALTH -> if (healthIssues.isEmpty()) "Health" else "Health (${healthIssues.size})"
+                            CustomizeTab.HISTORY -> if (state.history.isEmpty()) "History & Backup" else "History (${state.history.size})"
+                            else -> tab.labelRes?.let { stringResource(it) } ?: tab.rawLabel
+                        }
                         Tab(
                             selected = activeTab == tab,
                             onClick = { activeTab = tab },
                             text = {
                                 Text(
-                                    text = tab.labelRes?.let { stringResource(it) } ?: tab.rawLabel,
+                                    text = title,
                                     fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (tab == CustomizeTab.HEALTH && healthIssues.isNotEmpty() && activeTab != tab) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                     maxLines = 1
                                 )
                             },
@@ -150,8 +203,15 @@ fun CustomizeDialog(
                 HorizontalDivider(color = extra.gridBorder)
 
                 when (activeTab) {
+                    CustomizeTab.HEALTH -> HealthInspectorTab(
+                        issues = healthIssues,
+                        onJumpToFix = { target -> activeTab = CustomizeTab.fromFixTarget(target) }
+                    )
                     CustomizeTab.DROPDOWNS -> DropdownsEditor(
                         dropdowns = config.dropdowns,
+                        events = state.events,
+                        remarks = config.remarksTemplates,
+                        customRegisterCols = config.customRegisterColumns,
                         onUpdate = onUpdateDropdowns
                     )
                     CustomizeTab.RULES -> ColumnRulesEditor(
@@ -160,17 +220,21 @@ fun CustomizeDialog(
                     )
                     CustomizeTab.REMARKS -> RemarksTemplatesEditor(
                         templates = config.remarksTemplates,
+                        onUpdate = onUpdateRemarksTemplates,
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
-                        onUpdate = onUpdateRemarksTemplates
+                        dropdowns = config.dropdowns,
+                        feeders = feeders
                     )
                     CustomizeTab.TEXT_TEMPLATE -> TextTemplateEditor(
                         template = config.activeTextTemplate(),
+                        onUpdate = onUpdateTextTemplate,
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
                         templates = config.effectiveTextTemplates(),
                         activeTemplateId = config.activeTextTemplate().id,
-                        onUpdate = onUpdateTextTemplate,
+                        date = state.date,
+                        customTabs = config.customTabs,
                         onUpdateTemplates = onUpdateTextTemplates
                     )
                     CustomizeTab.HEADERS -> Report33HeadersEditor(
@@ -183,6 +247,9 @@ fun CustomizeDialog(
                         columns = config.customRegisterColumns,
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
+                        registerBlocks = state.registerBlocks,
+                        feeders = feeders,
+                        textTemplates = config.effectiveTextTemplates(),
                         onUpdate = onUpdateCustomRegisterColumns
                     )
                     CustomizeTab.EXTRA_COLS -> ExtraColumnsEditor(
@@ -193,6 +260,11 @@ fun CustomizeDialog(
                         feedersRules = config.feedersHighlightRules,
                         report33Rules = config.report33HighlightRules,
                         customTokens = config.customTokens,
+                        events = state.events,
+                        feeders = feeders,
+                        validationById = state.validationById,
+                        report33Rows = state.report33Rows,
+                        tokenContext = tokenContext,
                         onUpdateColumns = onUpdateExtraColumns
                     )
                     CustomizeTab.HIGHLIGHTS -> HighlightRulesEditor(
@@ -202,13 +274,25 @@ fun CustomizeDialog(
                         eventsExtraCols = config.eventsExtraColumns,
                         feedersExtraCols = config.feedersExtraColumns,
                         report33ExtraCols = config.report33ExtraColumns,
+                        events = state.events,
+                        feeders = feeders,
+                        validationById = state.validationById,
+                        report33Rows = state.report33Rows,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext,
                         onUpdateRules = onUpdateHighlightRules
                     )
                     CustomizeTab.LAYOUT -> TableLayoutEditor(
                         eventsLayout = config.eventsLayout,
                         feedersLayout = config.feedersLayout,
                         onUpdateEventsLayout = onUpdateEventsLayout,
-                        onUpdateFeedersLayout = onUpdateFeedersLayout
+                        onUpdateFeedersLayout = onUpdateFeedersLayout,
+                        events = state.events,
+                        feeders = feeders,
+                        eventsDefaultRows = config.eventsDefaultRows,
+                        eventsMaxRows = config.eventsMaxRows,
+                        feedersMaxRows = config.feedersMaxRows,
+                        onUpdateRowLimits = onUpdateRowLimits
                     )
                     CustomizeTab.TOKENS -> TokensEditor(
                         tokens = config.customTokens,
@@ -223,7 +307,22 @@ fun CustomizeDialog(
                         tabs = config.customTabs,
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
+                        customTabData = state.customTabData,
+                        textTemplates = config.effectiveTextTemplates(),
                         onUpdateTabs = onUpdateCustomTabs
+                    )
+                    CustomizeTab.HISTORY -> HistoryBackupContent(
+                        state = state,
+                        onSaveCurrentDate = onSaveHistory,
+                        onLoadHistory = onLoadHistory,
+                        onDeleteHistory = onDeleteHistory,
+                        onClearAllHistory = onClearAllHistory,
+                        onToggleAskSaveHistory = onToggleAskSaveHistory,
+                        onBuildBackupJson = onBuildBackupJson,
+                        backupFileName = backupFileName,
+                        onParseBackupJson = onParseBackupJson,
+                        onApplyBackup = onApplyBackup,
+                        onActionCompleted = onDismiss
                     )
                 }
             }

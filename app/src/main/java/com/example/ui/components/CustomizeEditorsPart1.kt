@@ -44,24 +44,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.BorderStroke
 import com.example.R
+import com.example.core.config.DefaultConfig
+import com.example.core.engine.HealthInspector
 import com.example.core.model.ColumnAllowedMode
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EventColumnKey
+import com.example.core.model.EventRow
+import com.example.core.model.RemarksTemplateConfig
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 
-private enum class DropdownGroup { FLAG, TYPE, SIDE }
+private enum class DropdownGroup(val key: String) { FLAG("flag"), TYPE("type"), SIDE("side") }
 
 @Composable
 fun DropdownsEditor(
     dropdowns: DropdownConfig,
+    events: List<EventRow> = emptyList(),
+    remarks: RemarksTemplateConfig = DefaultConfig.defaultRemarksTemplates(),
+    customRegisterCols: List<CustomRegisterColumnConfig> = emptyList(),
     onUpdate: (DropdownConfig) -> Unit
 ) {
     val extra = LocalToolkitColors.current
     var selectedGroup by remember { mutableStateOf(DropdownGroup.FLAG) }
+    var pendingDelete by remember { mutableStateOf<Triple<Int, DropdownOptionItem, List<String>>?>(null) }
 
     val items = when (selectedGroup) {
         DropdownGroup.FLAG -> dropdowns.flag
@@ -154,9 +163,14 @@ fun DropdownsEditor(
                         )
                         IconButton(
                             onClick = {
-                                val next = items.toMutableList()
-                                next.removeAt(idx)
-                                updateCurrentList(next)
+                                val usages = HealthInspector.findDropdownCodeUsages(
+                                    category = selectedGroup.key,
+                                    code = item.code,
+                                    events = events,
+                                    remarks = remarks,
+                                    customRegisterCols = customRegisterCols
+                                )
+                                pendingDelete = Triple(idx, item, usages)
                             },
                             modifier = Modifier.testTag("cust_dd_del_$idx")
                         ) {
@@ -187,6 +201,30 @@ fun DropdownsEditor(
             Text(stringResource(R.string.btn_add_item))
         }
     }
+
+    pendingDelete?.let { (idx, item, usages) ->
+        val codeLabel = item.code.ifBlank { "(khali)" }
+        val msg = if (usages.isEmpty()) {
+            "Code \"$codeLabel\" ko dropdown list se delete karein?"
+        } else {
+            "Code \"$codeLabel\" abhi yahan use ho raha hai:\n• ${usages.joinToString("\n• ")}\nDelete karne par ye code invalid ya missing dikhega. Phir bhi delete karein?"
+        }
+        ConfirmActionDialog(
+            title = "Dropdown code delete karein?",
+            message = msg,
+            confirmLabel = stringResource(R.string.action_delete),
+            isDestructive = true,
+            onConfirm = {
+                pendingDelete = null
+                if (idx in items.indices) {
+                    val next = items.toMutableList()
+                    next.removeAt(idx)
+                    updateCurrentList(next)
+                }
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
 }
 
 @Composable
@@ -198,6 +236,7 @@ fun ColumnRulesEditor(
     val allRules = rules.orderedList()
     var selectedKey by remember { mutableStateOf(EventColumnKey.CB_NO) }
     val activeRule = rules.get(selectedKey)
+    var sampleInput by remember(selectedKey) { mutableStateOf("") }
 
     fun saveRule(updated: ColumnRuleConfig) {
         val next = when (updated.key) {
@@ -368,15 +407,48 @@ fun ColumnRulesEditor(
             }
 
             item {
-                OutlinedTextField(
-                    value = activeRule.customRegex,
-                    onValueChange = { saveRule(activeRule.copy(customRegex = it)) },
-                    label = { Text(stringResource(R.string.label_custom_regex)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cust_rule_regex")
-                )
+                val regexFeedback = remember(activeRule.customRegex, sampleInput, activeRule.allowedMode, activeRule.minLength, activeRule.maxLength) {
+                    val fb = HealthInspector.validateCustomRegex(activeRule.customRegex, sampleInput)
+                    val extraErrs = mutableListOf<String>()
+                    extraErrs.addAll(fb.errors)
+                    if (activeRule.maxLength > 0 && activeRule.minLength > activeRule.maxLength) {
+                        extraErrs.add("Min len (${activeRule.minLength}) Max len (${activeRule.maxLength}) se bada nahi ho sakta.")
+                    }
+                    if (activeRule.allowedMode == ColumnAllowedMode.REGEX && activeRule.customRegex.isBlank()) {
+                        extraErrs.add("Allowed Mode 'REGEX' chuna hai par Custom Regex khali hai.")
+                    }
+                    fb.copy(
+                        isSuccess = extraErrs.isEmpty(),
+                        errors = extraErrs
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = activeRule.customRegex,
+                        onValueChange = { saveRule(activeRule.copy(customRegex = it)) },
+                        label = { Text(stringResource(R.string.label_custom_regex)) },
+                        singleLine = true,
+                        isError = regexFeedback.errors.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cust_rule_regex")
+                    )
+                    if (activeRule.customRegex.isNotBlank() || regexFeedback.errors.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = sampleInput,
+                            onValueChange = { sampleInput = it },
+                            label = { Text("Sample text se regex test karein (optional)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cust_rule_regex_sample")
+                        )
+                        LivePreviewFeedbackCard(
+                            feedback = regexFeedback,
+                            title = "Regex Live Check"
+                        )
+                    }
+                }
             }
 
             item {

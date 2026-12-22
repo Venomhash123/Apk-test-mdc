@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.CustomTabEngine
 import com.example.core.engine.ExtraAndHighlightEngine
+import com.example.core.engine.HealthInspector
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CalcOp
 import com.example.core.model.CalcOperandMode
@@ -67,6 +68,7 @@ import com.example.core.model.CustomTabButtonColor
 import com.example.core.model.CustomTabButtonConfig
 import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTabIcon
+import com.example.core.model.CustomTabRow
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.ExtraColCalcSpec
 import com.example.core.model.ExtraColKind
@@ -76,6 +78,7 @@ import com.example.core.model.HighlightCondition
 import com.example.core.model.HighlightJoin
 import com.example.core.model.HighlightOp
 import com.example.core.model.HighlightRuleConfig
+import com.example.core.model.TextTemplateConfig
 import com.example.ui.theme.LocalToolkitColors
 
 fun customTabIconVector(icon: CustomTabIcon): ImageVector = when (icon) {
@@ -114,6 +117,8 @@ fun CustomTabsEditor(
     tabs: List<CustomTabConfig>,
     customTokens: List<CustomTokenConfig>,
     tokenContext: TokenEvalContext,
+    customTabData: Map<String, List<CustomTabRow>> = emptyMap(),
+    textTemplates: List<TextTemplateConfig> = emptyList(),
     onUpdateTabs: (List<CustomTabConfig>) -> Unit
 ) {
     val extra = LocalToolkitColors.current
@@ -121,6 +126,8 @@ fun CustomTabsEditor(
     var activeSection by remember { mutableStateOf(CustomTabSection.GENERAL) }
     var pendingDeleteTab by remember { mutableStateOf<Pair<CustomTabConfig, List<CustomTokenConfig>>?>(null) }
     var pendingDeleteCol by remember { mutableStateOf<Triple<CustomTabConfig, ExtraColumnConfig, List<String>>?>(null) }
+    var pendingDeleteRule by remember { mutableStateOf<Pair<CustomTabConfig, HighlightRuleConfig>?>(null) }
+    var pendingDeleteButton by remember { mutableStateOf<Pair<CustomTabConfig, CustomTabButtonConfig>?>(null) }
 
     fun updateTab(tabId: String, transform: (CustomTabConfig) -> CustomTabConfig) {
         onUpdateTabs(tabs.map { if (it.id == tabId) transform(it) else it })
@@ -250,12 +257,7 @@ fun CustomTabsEditor(
                         IconButton(
                             onClick = {
                                 val usedTokens = CustomTabEngine.findTokensUsingTab(tab.id, customTokens)
-                                if (usedTokens.isNotEmpty()) {
-                                    pendingDeleteTab = tab to usedTokens
-                                } else {
-                                    onUpdateTabs(tabs.filterNot { it.id == tab.id })
-                                    if (expandedTabId == tab.id) expandedTabId = null
-                                }
+                                pendingDeleteTab = tab to usedTokens
                             }
                         ) {
                             Icon(
@@ -268,6 +270,20 @@ fun CustomTabsEditor(
                     }
 
                     if (isExpanded) {
+                        val tabFeedback = remember(tab, customTabData, tabs, textTemplates, customTokens, tokenContext) {
+                            HealthInspector.inspectCustomTab(
+                                tab = tab,
+                                rows = customTabData[tab.id].orEmpty(),
+                                allTabs = tabs,
+                                textTemplates = textTemplates,
+                                customTokens = customTokens,
+                                tokenContext = tokenContext
+                            )
+                        }
+                        LivePreviewFeedbackCard(
+                            feedback = tabFeedback,
+                            title = "Tab Live Preview"
+                        )
                         HorizontalDivider(color = extra.gridBorder)
                         Row(
                             modifier = Modifier
@@ -311,23 +327,21 @@ fun CustomTabsEditor(
                                             usages.add("Highlight rule: ${r.name}")
                                         }
                                     }
-                                    if (usages.isNotEmpty()) {
-                                        pendingDeleteCol = Triple(tab, col, usages)
-                                    } else {
-                                        updateTab(tab.id) { t -> t.copy(columns = t.columns.filterNot { it.id == col.id }) }
-                                    }
+                                    pendingDeleteCol = Triple(tab, col, usages)
                                 }
                             )
                             CustomTabSection.HIGHLIGHTS -> CustomTabHighlightsSection(
                                 tab = tab,
-                                onUpdateRules = { rules -> updateTab(tab.id) { it.copy(highlightRules = rules) } }
+                                onUpdateRules = { rules -> updateTab(tab.id) { it.copy(highlightRules = rules) } },
+                                onRequestDeleteRule = { r -> pendingDeleteRule = tab to r }
                             )
                             CustomTabSection.BUTTONS -> CustomTabButtonsSection(
                                 tab = tab,
                                 allTabs = tabs,
                                 customTokens = customTokens,
                                 tokenContext = tokenContext,
-                                onUpdateButtons = { btns -> updateTab(tab.id) { it.copy(buttons = btns) } }
+                                onUpdateButtons = { btns -> updateTab(tab.id) { it.copy(buttons = btns) } },
+                                onRequestDeleteButton = { b -> pendingDeleteButton = tab to b }
                             )
                         }
                     }
@@ -337,9 +351,15 @@ fun CustomTabsEditor(
     }
 
     pendingDeleteTab?.let { (tab, toks) ->
+        val rowCount = customTabData[tab.id].orEmpty().count { !it.isBlank() }
+        val warn = buildString {
+            if (rowCount > 0) append("Is tab me $rowCount bhari hui row(s) hain. ")
+            if (toks.isNotEmpty()) append("Yeh tab ${toks.size} token me use ho raha hai: ${toks.joinToString { "{${it.key}}" }}. ")
+            append("Delete karne par iska saara data aur jude tokens hat/break ho jayenge.")
+        }
         ConfirmActionDialog(
             title = "Tab \"${tab.name}\" delete karein?",
-            message = "Yeh tab ${toks.size} token me use ho raha hai: ${toks.joinToString { "{${it.key}}" }}. Delete karne se wo token Broken dikhenge.",
+            message = warn,
             confirmLabel = "Delete",
             isDestructive = true,
             onConfirm = {
@@ -352,9 +372,14 @@ fun CustomTabsEditor(
     }
 
     pendingDeleteCol?.let { (tab, col, uses) ->
+        val msg = if (uses.isEmpty()) {
+            "Column \"${col.label}\" ko \"${tab.name}\" se delete karein?"
+        } else {
+            "Yeh column yahan use ho raha hai:\n${uses.joinToString("\n") { "• $it" }}"
+        }
         ConfirmActionDialog(
             title = "Column \"${col.label}\" delete karein?",
-            message = "Yeh column yahan use ho raha hai:\n${uses.joinToString("\n") { "• $it" }}",
+            message = msg,
             confirmLabel = "Delete",
             isDestructive = true,
             onConfirm = {
@@ -362,6 +387,34 @@ fun CustomTabsEditor(
                 updateTab(tab.id) { t -> t.copy(columns = t.columns.filterNot { it.id == col.id }) }
             },
             onDismiss = { pendingDeleteCol = null }
+        )
+    }
+
+    pendingDeleteRule?.let { (tab, rule) ->
+        ConfirmActionDialog(
+            title = "Highlight rule delete karein?",
+            message = "Tab \"${tab.name}\" se rule \"${rule.name}\" delete karein?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDeleteRule = null
+                updateTab(tab.id) { t -> t.copy(highlightRules = t.highlightRules.filterNot { it.id == rule.id }) }
+            },
+            onDismiss = { pendingDeleteRule = null }
+        )
+    }
+
+    pendingDeleteButton?.let { (tab, btn) ->
+        ConfirmActionDialog(
+            title = "Button delete karein?",
+            message = "Tab \"${tab.name}\" se button \"${btn.label}\" delete karein?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDeleteButton = null
+                updateTab(tab.id) { t -> t.copy(buttons = t.buttons.filterNot { it.id == btn.id }) }
+            },
+            onDismiss = { pendingDeleteButton = null }
         )
     }
 }
@@ -566,7 +619,8 @@ private fun CustomTabColumnsSection(
 @Composable
 private fun CustomTabHighlightsSection(
     tab: CustomTabConfig,
-    onUpdateRules: (List<HighlightRuleConfig>) -> Unit
+    onUpdateRules: (List<HighlightRuleConfig>) -> Unit,
+    onRequestDeleteRule: (HighlightRuleConfig) -> Unit
 ) {
     val extra = LocalToolkitColors.current
     val fields = tab.columns.map { ExtraAndHighlightEngine.FieldOption(it.id, it.label) }
@@ -591,7 +645,7 @@ private fun CustomTabHighlightsSection(
                             checked = rule.enabled,
                             onCheckedChange = { en -> onUpdateRules(tab.highlightRules.map { if (it.id == rule.id) it.copy(enabled = en) else it }) }
                         )
-                        IconButton(onClick = { onUpdateRules(tab.highlightRules.filterNot { it.id == rule.id }) }) {
+                        IconButton(onClick = { onRequestDeleteRule(rule) }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete rule", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -683,7 +737,8 @@ private fun CustomTabButtonsSection(
     allTabs: List<CustomTabConfig>,
     customTokens: List<CustomTokenConfig>,
     tokenContext: TokenEvalContext,
-    onUpdateButtons: (List<CustomTabButtonConfig>) -> Unit
+    onUpdateButtons: (List<CustomTabButtonConfig>) -> Unit,
+    onRequestDeleteButton: (CustomTabButtonConfig) -> Unit
 ) {
     val extra = LocalToolkitColors.current
     val editableCols = tab.columns
@@ -713,7 +768,7 @@ private fun CustomTabButtonsSection(
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { onUpdateButtons(tab.buttons.filterNot { it.id == btn.id }) }) {
+                        IconButton(onClick = { onRequestDeleteButton(btn) }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete button", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                         }
                     }

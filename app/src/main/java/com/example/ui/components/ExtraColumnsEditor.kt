@@ -45,14 +45,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.ExtraAndHighlightEngine
+import com.example.core.engine.HealthInspector
+import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CalcOp
 import com.example.core.model.CalcOperandMode
 import com.example.core.model.CustomTokenConfig
+import com.example.core.model.EventRow
 import com.example.core.model.ExtraColCalcSpec
 import com.example.core.model.ExtraColKind
 import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.ExtraTarget
+import com.example.core.model.FeederRow
 import com.example.core.model.HighlightRuleConfig
+import com.example.core.model.Report33Row
+import com.example.core.model.ValidatedEvent
 import com.example.ui.theme.LocalToolkitColors
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -65,6 +71,11 @@ fun ExtraColumnsEditor(
     feedersRules: List<HighlightRuleConfig>,
     report33Rules: List<HighlightRuleConfig>,
     customTokens: List<CustomTokenConfig>,
+    events: List<EventRow> = emptyList(),
+    feeders: List<FeederRow> = emptyList(),
+    validationById: Map<String, ValidatedEvent> = emptyMap(),
+    report33Rows: List<Report33Row> = emptyList(),
+    tokenContext: TokenEvalContext? = null,
     onUpdateColumns: (ExtraTarget, List<ExtraColumnConfig>) -> Unit
 ) {
     val extra = LocalToolkitColors.current
@@ -273,6 +284,46 @@ fun ExtraColumnsEditor(
                     }
 
                     if (expanded) {
+                        val xcolFeedback = remember(
+                            col, target, columns, events, feeders, validationById, report33Rows, customTokens, tokenContext
+                        ) {
+                            when (col.kind) {
+                                ExtraColKind.CALCULATED -> HealthInspector.previewExtraCalculatedColumn(
+                                    col = col,
+                                    target = target,
+                                    events = events,
+                                    feeders = feeders,
+                                    validationById = validationById,
+                                    report33Rows = report33Rows,
+                                    allExtraCols = columns,
+                                    customTokens = customTokens,
+                                    tokenContext = tokenContext
+                                )
+                                ExtraColKind.DROPDOWN -> {
+                                    val errs = buildList {
+                                        if (col.label.isBlank()) add("Column naam khali hai.")
+                                        if (col.options.isEmpty()) add("Dropdown options khali hain — comma se kam se kam 1 option likhein.")
+                                    }
+                                    com.example.core.engine.ValidationFeedback(
+                                        previewText = if (col.options.isEmpty()) "Koi option nahi" else "Options: ${col.options.joinToString(", ")}",
+                                        isSuccess = errs.isEmpty(),
+                                        errors = errs
+                                    )
+                                }
+                                else -> {
+                                    val errs = if (col.label.isBlank()) listOf("Column naam khali hai.") else emptyList()
+                                    com.example.core.engine.ValidationFeedback(
+                                        previewText = "${col.kind.label} column ready (${if (col.visible) "Visible" else "Hidden"})",
+                                        isSuccess = errs.isEmpty(),
+                                        errors = errs
+                                    )
+                                }
+                            }
+                        }
+                        LivePreviewFeedbackCard(
+                            feedback = xcolFeedback,
+                            title = "Live Column Preview"
+                        )
                         fun updateThis(newCol: ExtraColumnConfig) {
                             onUpdateColumns(target, columns.map { if (it.id == col.id) newCol else it })
                         }

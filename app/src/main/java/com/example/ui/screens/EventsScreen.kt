@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -161,10 +162,12 @@ fun EventsScreen(
     val checkW = (checkBase * sheetS).dp
     val actionsW = (actionsBase * sheetS).dp
     val headerH = (26f * sheetS).dp
-    val rowH = (evLayout.rowHeightDp.coerceIn(22, 96).toFloat() * sheetS).dp
+    val isAutoRowH = evLayout.rowHeightDp <= 0
+    val fixedRowH = (evLayout.rowHeightDp.coerceIn(22, 96).toFloat() * sheetS).dp
     val headerFontSp = (8f * sheetS).sp
-    val cellFontSp = (evLayout.fontSizeSp.coerceIn(7f, 18f) * sheetS).sp
-    val cellMaxLines = if (evLayout.wrapText) 2 else 1
+    val baseCellFont = evLayout.fontSizeSp.coerceIn(7f, 18f)
+    val cellFontSp = (baseCellFont * sheetS).sp
+    val cellMaxLines = if (isAutoRowH) 4 else if (evLayout.wrapText) 2 else 1
     val visibleExtraCols = remember(state.config.eventsExtraColumns) {
         state.config.eventsExtraColumns.filter { it.visible }
     }
@@ -237,6 +240,10 @@ fun EventsScreen(
     fun focusEditKey(key: String?) {
         activeEditKey = key
         if (key == null) focusManager.clearFocus()
+    }
+
+    BackHandler(enabled = activeEditKey != null) {
+        focusEditKey(null)
     }
 
     fun nextEditableTarget(rowIndex: Int, currentCol: EventColumnKey): String? {
@@ -621,6 +628,41 @@ fun EventsScreen(
                         val isValid = validation != null && validation.isValid
                         val hl = state.eventHighlights[row.id]
                         val extraMap = state.eventExtraValues[row.id] ?: row.customValues
+
+                        val rowH = remember(
+                            isAutoRowH,
+                            fixedRowH,
+                            sheetS,
+                            baseCellFont,
+                            row.cbNo,
+                            row.flag,
+                            row.type,
+                            validation?.checkMessage,
+                            hl?.message,
+                            extraMap,
+                            visibleExtraCols
+                        ) {
+                            if (!isAutoRowH) fixedRowH
+                            else {
+                                var maxL = 1
+                                fun checkLines(txt: String, colW: Float, fSize: Float = baseCellFont) {
+                                    if (txt.isBlank()) return
+                                    val cpl = ((colW - 10f) / (fSize * 0.60f)).toInt().coerceAtLeast(4)
+                                    val explicit = txt.count { it == '\n' } + 1
+                                    val wrapped = ((txt.length + cpl - 1) / cpl).coerceAtLeast(1)
+                                    maxL = maxOf(maxL, explicit, wrapped).coerceIn(1, 4)
+                                }
+                                checkLines(row.cbNo, cbBase)
+                                checkLines(row.flag, flagBase)
+                                checkLines(row.type, typeBase)
+                                checkLines(validation?.checkMessage.orEmpty(), checkBase, 8f)
+                                checkLines(hl?.message.orEmpty(), checkBase, 8f)
+                                visibleExtraCols.forEach { col ->
+                                    checkLines(extraMap[col.id] ?: row.customValues[col.id].orEmpty(), 76f)
+                                }
+                                ((18f + maxL * (baseCellFont * 1.45f)).coerceIn(32f, 108f) * sheetS).dp
+                            }
+                        }
 
                         val rowBg = when {
                             hl != null -> highlightRowBgColor(hl.color)

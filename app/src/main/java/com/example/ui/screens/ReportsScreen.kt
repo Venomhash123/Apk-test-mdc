@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FitScreen
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -126,8 +125,8 @@ fun ReportsScreen(
     onCheckTextExportIssuesForTemplate: (String) -> List<TokenIssue> = { onCheckTextExportIssues() },
     onCheckExportIssues: (List<String>) -> List<TokenIssue>,
     onOpenTokensFix: () -> Unit,
+    onOpenRemarksFix: () -> Unit = {},
     onSaveHistory: () -> Unit,
-    onOpenHistoryBackup: () -> Unit,
     onReport33CustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
     onZoomChange: (Float) -> Unit
 ) {
@@ -355,38 +354,6 @@ fun ReportsScreen(
                     }
 
                     CompactActionButton(
-                        onClick = onOpenHistoryBackup,
-                        bgColor = MaterialTheme.colorScheme.surfaceVariant,
-                        borderColor = extra.gridBorder,
-                        height = btnH,
-                        cornerRadius = btnCorner,
-                        horizontalPadding = (8f * appS).dp,
-                        modifier = Modifier.testTag("history_backup_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.History,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(btnIcon)
-                        )
-                        PickableValue(
-                            address = TokenDataAddress(
-                                source = TokenSources.META,
-                                column = "historyCount",
-                                displayLabel = "History count",
-                                liveValue = state.history.size.toString()
-                            )
-                        ) {
-                            Text(
-                                text = stringResource(R.string.btn_history_count, state.history.size),
-                                fontSize = btnFont,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-
-                    CompactActionButton(
                         onClick = { onZoomChange(fitZoom) },
                         bgColor = MaterialTheme.colorScheme.surfaceVariant,
                         borderColor = extra.gridBorder,
@@ -498,6 +465,10 @@ fun ReportsScreen(
             onOpenTokensFix = {
                 showExcelDialog = false
                 onOpenTokensFix()
+            },
+            onOpenRemarksFix = {
+                showExcelDialog = false
+                onOpenRemarksFix()
             },
             onExcelActionCompleted = {
                 if (state.askSaveHistory) {

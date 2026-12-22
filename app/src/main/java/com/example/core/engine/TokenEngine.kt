@@ -309,7 +309,27 @@ object TokenEngine {
         try {
             // Static text token
             if (spec == null || spec.source.equals(TokenSources.STATIC, ignoreCase = true)) {
-                val expanded = expandNestedTokens(token.value, context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                var cycleReason: String? = null
+                val expanded = expandNestedTokens(
+                    text = token.value,
+                    context = context,
+                    allTokensByKey = allTokensByKey,
+                    rowFeederId = rowFeederId,
+                    rowCbNo = rowCbNo,
+                    visiting = visiting,
+                    onCycle = { reason -> if (cycleReason == null) cycleReason = reason }
+                )
+                val detectedCycle = cycleReason
+                if (detectedCycle != null) {
+                    return TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.CYCLE,
+                        displayValue = "Cycle error",
+                        resolvedValue = "",
+                        reason = detectedCycle.ifBlank { "Circular reference mila (${token.key})" },
+                        sourceLabel = label
+                    )
+                }
                 return TokenEvalResult(
                     token = token,
                     status = TokenStatus.OK,
@@ -878,12 +898,17 @@ object TokenEngine {
         allTokensByKey: Map<String, CustomTokenConfig>,
         rowFeederId: String?,
         rowCbNo: String?,
-        visiting: MutableSet<String>
+        visiting: MutableSet<String>,
+        onCycle: ((String) -> Unit)? = null
     ): String {
         if (text.isEmpty() || !text.contains('{')) return text
         return TOKEN_REF_REGEX.replace(text) { match ->
             val target = allTokensByKey[match.groupValues[1].lowercase()] ?: return@replace match.value
-            evaluateToken(target, context, allTokensByKey, rowFeederId, rowCbNo, visiting).resolvedValue
+            val res = evaluateToken(target, context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+            if (res.status == TokenStatus.CYCLE) {
+                onCycle?.invoke(res.reason)
+            }
+            res.resolvedValue
         }
     }
 

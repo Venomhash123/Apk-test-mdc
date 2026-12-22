@@ -12,6 +12,8 @@ import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
 import com.example.core.model.ToolkitConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -45,15 +47,17 @@ fun currentIsoTimestamp(): String {
 class ToolkitStorage(context: Context) {
     private val stateFile = File(context.applicationContext.filesDir, "toolkit_state_v1.json")
     private val tempFile = File(context.applicationContext.filesDir, "toolkit_state_v1.tmp")
+    private val ioMutex = Mutex()
 
     suspend fun load(): PersistedToolkitState = withContext(Dispatchers.IO) {
-        if (!stateFile.exists()) {
-            return@withContext PersistedToolkitState()
-        }
+        ioMutex.withLock {
+            if (!stateFile.exists()) {
+                return@withLock PersistedToolkitState()
+            }
         try {
             val raw = stateFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
-            if (raw.isBlank()) return@withContext PersistedToolkitState()
-            val root = PureJson.parse(raw).asObj() ?: return@withContext PersistedToolkitState()
+            if (raw.isBlank()) return@withLock PersistedToolkitState()
+            val root = PureJson.parse(raw).asObj() ?: return@withLock PersistedToolkitState()
             val zoom = root.entries["zoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
             val appZoom = root.entries["appZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
             val sheetZoom = root.entries["sheetZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(zoom) } ?: zoom
@@ -84,7 +88,7 @@ class ToolkitStorage(context: Context) {
             // Use preserved backup object if previously imported so unknown web-app keys stay intact
             val preservedStr = root.entries["preservedBackupRawJson"]?.asStr()
             val decoded = BackupCodec.importBackup(PureJson.stringify(JsonVal.Obj(normalizedObj))).getOrNull()
-                ?: return@withContext PersistedToolkitState()
+                ?: return@withLock PersistedToolkitState()
 
             val payload = decoded.payload
             val cleanedPreserved = if (!preservedStr.isNullOrBlank()) {
@@ -112,40 +116,43 @@ class ToolkitStorage(context: Context) {
         } catch (_: Exception) {
             PersistedToolkitState()
         }
+        }
     }
 
     suspend fun save(state: PersistedToolkitState) = withContext(Dispatchers.IO) {
-        try {
-            val payload = BackupPayload(
-                exportedAt = currentIsoTimestamp(),
-                date = "",
-                mode = state.mode,
-                isDarkTheme = state.isDarkTheme,
-                events = state.events,
-                feeders = state.feeders,
-                config = state.config,
-                history = state.history,
-                askSaveHistory = state.askSaveHistory,
-                preservedRawJson = state.preservedBackupRawJson,
-                report33CustomCells = state.report33CustomCells,
-                customTabData = state.customTabData
-            )
-            val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
-            val obj = PureJson.parse(baseJson).asObj() ?: return@withContext
-            obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
-            obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
-            obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
-            obj.entries["zoomTarget"] = JsonVal.Str(state.zoomTarget)
-            obj.entries["preservedBackupRawJson"] = JsonVal.Str(state.preservedBackupRawJson)
+        ioMutex.withLock {
+            try {
+                val payload = BackupPayload(
+                    exportedAt = currentIsoTimestamp(),
+                    date = "",
+                    mode = state.mode,
+                    isDarkTheme = state.isDarkTheme,
+                    events = state.events,
+                    feeders = state.feeders,
+                    config = state.config,
+                    history = state.history,
+                    askSaveHistory = state.askSaveHistory,
+                    preservedRawJson = state.preservedBackupRawJson,
+                    report33CustomCells = state.report33CustomCells,
+                    customTabData = state.customTabData
+                )
+                val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
+                val obj = PureJson.parse(baseJson).asObj() ?: return@withLock
+                obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+                obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
+                obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+                obj.entries["zoomTarget"] = JsonVal.Str(state.zoomTarget)
+                obj.entries["preservedBackupRawJson"] = JsonVal.Str(state.preservedBackupRawJson)
 
-            val bytes = PureJson.stringify(obj).toByteArray(Charsets.UTF_8)
-            tempFile.writeBytes(bytes)
-            if (!tempFile.renameTo(stateFile)) {
-                stateFile.writeBytes(bytes)
-                tempFile.delete()
+                val bytes = PureJson.stringify(obj).toByteArray(Charsets.UTF_8)
+                tempFile.writeBytes(bytes)
+                if (!tempFile.renameTo(stateFile)) {
+                    stateFile.writeBytes(bytes)
+                    tempFile.delete()
+                }
+            } catch (_: Exception) {
+                // Keep UI responsive even if disk write fails temporarily
             }
-        } catch (_: Exception) {
-            // Keep UI responsive even if disk write fails temporarily
         }
     }
 }

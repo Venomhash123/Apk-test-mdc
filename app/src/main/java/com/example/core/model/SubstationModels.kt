@@ -112,7 +112,8 @@ data class RemarksTemplateConfig(
     val trAndBdMerged: String,
     val separator: String,
     val customRules: List<RemarkCustomRule> = emptyList(),
-    val customPlaceholders: List<RemarkCustomPlaceholder> = emptyList()
+    val customPlaceholders: List<RemarkCustomPlaceholder> = emptyList(),
+    val hiddenPlaceholders: List<String> = emptyList()
 )
 
 data class TextTemplateConfig(

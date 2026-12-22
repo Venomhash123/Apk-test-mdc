@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
@@ -100,6 +101,7 @@ fun ExcelFillDialog(
     tokenContext: TokenEvalContext? = null,
     onCheckExportIssues: (List<String>) -> List<TokenIssue> = { emptyList() },
     onOpenTokensFix: () -> Unit = {},
+    onOpenRemarksFix: () -> Unit = {},
     onExcelActionCompleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -776,51 +778,113 @@ fun ExcelFillDialog(
                         }
                     }
 
-                    // Matched preview rows
+                    // Matched preview rows (4-column table: CB | Row | Template Name | App Name)
                     if (curAnalysis != null) {
                         item {
                             HorizontalDivider(color = extra.gridBorder)
-                            Text(
-                                text = stringResource(R.string.label_excel_preview, curAnalysis.matchedRows.size),
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(top = 6.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.label_excel_preview, curAnalysis.matchedRows.size),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenRemarksFix,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("excel_edit_remarks_button")
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Remarks wording edit karein", fontSize = 10.5.sp)
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, extra.gridBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("CB", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.55f))
+                                    Text("Row", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.55f))
+                                    Text("Template Name", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.45f))
+                                    Text("App Name", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.45f))
+                                }
+                            }
                         }
                         items(curAnalysis.matchedRows, key = { "${it.cbNo}-${it.sheetRowNum}" }) { row ->
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(1.dp, extra.gridBorder),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Row ${row.sheetRowNum} · ${row.templateFeederText}",
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = row.actualSupply,
+                                            text = row.cbNo,
                                             fontFamily = JetBrainsMonoFont,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.5.sp,
-                                            color = MaterialTheme.colorScheme.primary
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(0.55f)
+                                        )
+                                        Text(
+                                            text = "${row.sheetRowNum}",
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontSize = 10.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(0.55f)
+                                        )
+                                        Text(
+                                            text = row.templateFeederText.ifBlank { "—" },
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1.45f)
+                                        )
+                                        Text(
+                                            text = row.appFeederName.ifBlank { "—" },
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1.45f)
                                         )
                                     }
-                                    if (row.reason.isNotBlank() || row.remarks.isNotBlank()) {
+                                    val detailParts = buildList {
+                                        if (row.actualSupply.isNotBlank()) add("Actual: ${row.actualSupply}")
+                                        if (row.reason.isNotBlank()) add("Reason: ${row.reason}")
+                                        if (row.remarks.isNotBlank()) add("Remarks: ${row.remarks}")
+                                    }
+                                    if (detailParts.isNotEmpty()) {
                                         Text(
-                                            text = listOf(row.reason, row.remarks).filter { it.isNotBlank() }.joinToString(" · "),
-                                            fontSize = 10.5.sp,
+                                            text = detailParts.joinToString(" · "),
+                                            fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis

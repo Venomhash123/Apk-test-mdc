@@ -35,8 +35,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.core.config.DefaultConfig
+import com.example.core.engine.BUILTIN_REMARK_PLACEHOLDERS
+import com.example.core.engine.HealthInspector
 import com.example.core.engine.TokenEvalContext
+import com.example.core.engine.ValidationFeedback
+import com.example.core.engine.previewRemarkPhrase
+import com.example.core.engine.validateRemarkTemplate
+import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTokenConfig
+import com.example.core.model.DropdownConfig
+import com.example.core.model.FeederRow
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
@@ -62,39 +83,262 @@ private val SKIP_OPS = listOf(
     "contains" to "contains"
 )
 
+private enum class RemarkFieldTarget(val label: String) {
+    TR("TR"),
+    BD("BD"),
+    TRBD("TRBD"),
+    SD("SD"),
+    RO("RO"),
+    OP("OP"),
+    FR("FR"),
+    MERGED("TR+BD")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RemarksTemplatesEditor(
     templates: RemarksTemplateConfig,
     onUpdate: (RemarksTemplateConfig) -> Unit,
     customTokens: List<CustomTokenConfig> = emptyList(),
-    tokenContext: TokenEvalContext? = null
+    tokenContext: TokenEvalContext? = null,
+    dropdowns: DropdownConfig = DefaultConfig.defaultDropdowns(),
+    feeders: List<FeederRow> = emptyList()
 ) {
     val extra = LocalToolkitColors.current
+    var activeTarget by remember { mutableStateOf(RemarkFieldTarget.TR) }
+    var sampleType by remember { mutableStateOf("TR") }
+    var sampleFlag by remember { mutableStateOf(dropdowns.flag.firstOrNull()?.code ?: "oc") }
+    var sampleSide by remember { mutableStateOf(dropdowns.side.firstOrNull()?.code ?: "D") }
+    var sampleDurMin by remember { mutableStateOf("30") }
+    var sampleCb by remember { mutableStateOf(feeders.firstOrNull { it.kv.trim() == "33" }?.cbNo ?: "1") }
+
+    val preview = remember(templates, dropdowns, feeders, customTokens, tokenContext, sampleType, sampleFlag, sampleSide, sampleDurMin, sampleCb) {
+        previewRemarkPhrase(
+            sampleTypeCode = sampleType,
+            sampleFlag = sampleFlag,
+            sampleSide = sampleSide,
+            sampleDurationMin = sampleDurMin.toIntOrNull() ?: 30,
+            sampleCbNo = sampleCb,
+            remarksTemplates = templates,
+            dropdowns = dropdowns,
+            feeders = feeders,
+            customTokens = customTokens,
+            tokenContext = tokenContext
+        )
+    }
+    val hiddenSet = remember(templates.hiddenPlaceholders) {
+        templates.hiddenPlaceholders.map { it.trim().lowercase() }.toSet()
+    }
+
+    fun insertPlaceholderIntoActive(key: String) {
+        val ref = "{$key}"
+        val next = when (activeTarget) {
+            RemarkFieldTarget.TR -> templates.copy(tr = appendSpacer(templates.tr, ref))
+            RemarkFieldTarget.BD -> templates.copy(bd = appendSpacer(templates.bd, ref))
+            RemarkFieldTarget.TRBD -> templates.copy(trbd = appendSpacer(templates.trbd, ref))
+            RemarkFieldTarget.SD -> templates.copy(sd = appendSpacer(templates.sd, ref))
+            RemarkFieldTarget.RO -> templates.copy(ro = appendSpacer(templates.ro, ref))
+            RemarkFieldTarget.OP -> templates.copy(op = appendSpacer(templates.op, ref))
+            RemarkFieldTarget.FR -> templates.copy(fr = appendSpacer(templates.fr, ref))
+            RemarkFieldTarget.MERGED -> templates.copy(trAndBdMerged = appendSpacer(templates.trAndBdMerged, ref))
+        }
+        onUpdate(next)
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 220.dp, max = 380.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Interactive Live Preview Card
         item {
-            Text(
-                text = stringResource(R.string.hint_remarks_placeholders),
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 10.5.sp,
-                lineHeight = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 4.dp)
-            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Interactive Remark Preview",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        listOf("TR", "BD", "TRBD", "SD", "RO", "OP", "FR").forEach { t ->
+                            FilterChip(
+                                selected = sampleType.equals(t, true),
+                                onClick = { sampleType = t },
+                                label = { Text(t, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = sampleFlag,
+                            onValueChange = { sampleFlag = it },
+                            label = { Text("Flag", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = sampleSide,
+                            onValueChange = { sampleSide = it },
+                            label = { Text("Side", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                        OutlinedTextField(
+                            value = sampleDurMin,
+                            onValueChange = { sampleDurMin = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Min", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.8f)
+                        )
+                        OutlinedTextField(
+                            value = sampleCb,
+                            onValueChange = { sampleCb = it },
+                            label = { Text("CB", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.7f)
+                        )
+                    }
+                    LivePreviewFeedbackCard(
+                        feedback = ValidationFeedback(
+                            previewText = "${preview.output.ifBlank { "(khali)" }}\nSource: ${preview.usedRuleName ?: preview.templateSource}",
+                            isSuccess = preview.issues.isEmpty(),
+                            errors = preview.issues.map { it.reason }
+                        ),
+                        title = "Output Preview"
+                    )
+                }
+            }
         }
-        item { TemplateFieldWithToken("TR", templates.tr, "cust_rt_tr", customTokens, tokenContext, true) { onUpdate(templates.copy(tr = it)) } }
-        item { TemplateFieldWithToken("BD", templates.bd, "cust_rt_bd", customTokens, tokenContext, true) { onUpdate(templates.copy(bd = it)) } }
-        item { TemplateFieldWithToken("TRBD", templates.trbd, "cust_rt_trbd", customTokens, tokenContext, true) { onUpdate(templates.copy(trbd = it)) } }
-        item { TemplateFieldWithToken("SD", templates.sd, "cust_rt_sd", customTokens, tokenContext, true) { onUpdate(templates.copy(sd = it)) } }
-        item { TemplateFieldWithToken("RO", templates.ro, "cust_rt_ro", customTokens, tokenContext, true) { onUpdate(templates.copy(ro = it)) } }
-        item { TemplateFieldWithToken("OP", templates.op, "cust_rt_op", customTokens, tokenContext, true) { onUpdate(templates.copy(op = it)) } }
-        item { TemplateFieldWithToken("FR", templates.fr, "cust_rt_fr", customTokens, tokenContext, true) { onUpdate(templates.copy(fr = it)) } }
+
+        // Clickable & hideable Available Placeholders
         item {
-            TemplateFieldWithToken("TR + BD Merged", templates.trAndBdMerged, "cust_rt_merged", customTokens, tokenContext, true) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Placeholders (Tap karke \"${activeTarget.label}\" me daalein)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        RemarkFieldTarget.entries.forEach { tgt ->
+                            FilterChip(
+                                selected = activeTarget == tgt,
+                                onClick = { activeTarget = tgt },
+                                label = { Text(tgt.label, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        BUILTIN_REMARK_PLACEHOLDERS.filterNot { it.lowercase() in hiddenSet }.forEach { key ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, extra.gridBorder)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 7.dp, end = 3.dp, top = 3.dp, bottom = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "{$key}",
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clickable { insertPlaceholderIntoActive(key) }
+                                            .padding(end = 4.dp)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hide $key",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(13.dp)
+                                            .clickable {
+                                                onUpdate(templates.copy(hiddenPlaceholders = templates.hiddenPlaceholders + key))
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                        templates.customPlaceholders.filter { it.key.isNotBlank() }.forEach { cp ->
+                            val cleanKey = cp.key.trim()
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier.clickable { insertPlaceholderIntoActive(cleanKey) }
+                            ) {
+                                Text(
+                                    text = "{$cleanKey}",
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (templates.hiddenPlaceholders.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Chhupe hue: ${templates.hiddenPlaceholders.joinToString { "{$it}" }}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onUpdate(templates.copy(hiddenPlaceholders = emptyList())) }) {
+                                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("Sab dikhayein", fontSize = 10.5.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { TemplateFieldWithToken("TR", templates.tr, "cust_rt_tr", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.TR }) { onUpdate(templates.copy(tr = it)) } }
+        item { TemplateFieldWithToken("BD", templates.bd, "cust_rt_bd", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.BD }) { onUpdate(templates.copy(bd = it)) } }
+        item { TemplateFieldWithToken("TRBD", templates.trbd, "cust_rt_trbd", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.TRBD }) { onUpdate(templates.copy(trbd = it)) } }
+        item { TemplateFieldWithToken("SD", templates.sd, "cust_rt_sd", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.SD }) { onUpdate(templates.copy(sd = it)) } }
+        item { TemplateFieldWithToken("RO", templates.ro, "cust_rt_ro", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.RO }) { onUpdate(templates.copy(ro = it)) } }
+        item { TemplateFieldWithToken("OP", templates.op, "cust_rt_op", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.OP }) { onUpdate(templates.copy(op = it)) } }
+        item { TemplateFieldWithToken("FR", templates.fr, "cust_rt_fr", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.FR }) { onUpdate(templates.copy(fr = it)) } }
+        item {
+            TemplateFieldWithToken("TR + BD Merged", templates.trAndBdMerged, "cust_rt_merged", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.MERGED }) {
                 onUpdate(templates.copy(trAndBdMerged = it))
             }
         }
@@ -115,26 +359,45 @@ fun RemarksTemplatesEditor(
     }
 }
 
+private fun appendSpacer(cur: String, ref: String): String =
+    if (cur.isBlank()) ref else "$cur $ref"
+
 @Composable
 private fun TemplateFieldWithToken(
     label: String,
     value: String,
     tag: String,
+    templates: RemarksTemplateConfig,
     customTokens: List<CustomTokenConfig>,
     tokenContext: TokenEvalContext?,
     disallowReasonRemarks: Boolean,
+    onFocused: () -> Unit = {},
     onChange: (String) -> Unit
 ) {
+    val fieldIssues = remember(value, templates.customPlaceholders, customTokens, tokenContext) {
+        validateRemarkTemplate(value, templates, customTokens, tokenContext)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         OutlinedTextField(
             value = value,
-            onValueChange = onChange,
+            onValueChange = {
+                onFocused()
+                onChange(it)
+            },
             label = { Text(label) },
+            isError = fieldIssues.isNotEmpty(),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(tag)
         )
+        fieldIssues.forEach { iss ->
+            Text(
+                text = "⚠ ${iss.reason}",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
         if (tokenContext != null && customTokens.isNotEmpty()) {
             InsertTokenButton(
                 tokens = customTokens,
@@ -172,11 +435,14 @@ fun TextTemplateEditor(
     tokenContext: TokenEvalContext? = null,
     templates: List<TextTemplateConfig> = listOf(template),
     activeTemplateId: String = template.id,
+    date: String = "",
+    customTabs: List<CustomTabConfig> = emptyList(),
     onUpdateTemplates: ((List<TextTemplateConfig>, String) -> Unit)? = null
 ) {
     val list = if (templates.isNotEmpty()) templates else listOf(template)
     val active = list.firstOrNull { it.id == activeTemplateId } ?: list.first()
     val extra = LocalToolkitColors.current
+    var pendingDeleteTpl by remember { mutableStateOf<Pair<TextTemplateConfig, List<String>>?>(null) }
 
     fun commitActive(updated: TextTemplateConfig) {
         if (onUpdateTemplates != null) {
@@ -241,10 +507,12 @@ fun TextTemplateEditor(
                         }
                         OutlinedButton(
                             onClick = {
-                                val remaining = list.filterNot { it.id == active.id }
-                                if (remaining.isNotEmpty()) {
-                                    onUpdateTemplates(remaining, remaining.first().id)
-                                }
+                                val usages = HealthInspector.findTextTemplateUsages(
+                                    template = active,
+                                    customTabs = customTabs,
+                                    isActive = active.id == activeTemplateId
+                                )
+                                pendingDeleteTpl = active to usages
                             },
                             enabled = list.size > 1,
                             modifier = Modifier.testTag("cust_txt_delete")
@@ -254,6 +522,23 @@ fun TextTemplateEditor(
                         }
                     }
                 }
+            }
+        }
+
+        if (tokenContext != null) {
+            item {
+                val txtFeedback = remember(active, date, tokenContext, customTokens) {
+                    HealthInspector.previewTextTemplate(
+                        template = active,
+                        date = date,
+                        context = tokenContext,
+                        customTokens = customTokens
+                    )
+                }
+                LivePreviewFeedbackCard(
+                    feedback = txtFeedback,
+                    title = "Live Text Report Preview"
+                )
             }
         }
 
@@ -431,6 +716,28 @@ fun TextTemplateEditor(
                 }
             }
         }
+    }
+
+    pendingDeleteTpl?.let { (tpl, usages) ->
+        val msg = if (usages.isEmpty()) {
+            "Template \"${tpl.name.ifBlank { tpl.id }}\" ko delete karein?"
+        } else {
+            "Template \"${tpl.name.ifBlank { tpl.id }}\" abhi use me hai:\n• ${usages.joinToString("\n• ")}\nDelete karne par active text format badal jayega. Phir bhi delete karein?"
+        }
+        ConfirmActionDialog(
+            title = "Text Template delete karein?",
+            message = msg,
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDeleteTpl = null
+                val remaining = list.filterNot { it.id == tpl.id }
+                if (remaining.isNotEmpty() && onUpdateTemplates != null) {
+                    onUpdateTemplates(remaining, remaining.first().id)
+                }
+            },
+            onDismiss = { pendingDeleteTpl = null }
+        )
     }
 }
 

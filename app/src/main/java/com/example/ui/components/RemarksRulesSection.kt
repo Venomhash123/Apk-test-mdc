@@ -38,7 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.engine.HealthInspector
 import com.example.core.engine.TokenEvalContext
+import com.example.core.engine.ValidationFeedback
+import com.example.core.engine.validateRemarkTemplate
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.RemarkCustomPlaceholder
 import com.example.core.model.RemarkCustomRule
@@ -58,6 +61,8 @@ fun RemarksCustomRulesSection(
 ) {
     val extra = LocalToolkitColors.current
     var expandedRuleId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteRule by remember { mutableStateOf<Pair<RemarkCustomRule, List<String>>?>(null) }
+    var pendingDeletePlaceholder by remember { mutableStateOf<Triple<Int, RemarkCustomPlaceholder, List<String>>?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -165,8 +170,8 @@ fun RemarksCustomRulesSection(
                         }
                         IconButton(
                             onClick = {
-                                onUpdate(templates.copy(customRules = templates.customRules.filterNot { it.id == rule.id }))
-                                if (expandedRuleId == rule.id) expandedRuleId = null
+                                val usages = HealthInspector.findRemarkRuleUsages(rule)
+                                pendingDeleteRule = rule to usages
                             }
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete rule", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
@@ -174,6 +179,20 @@ fun RemarksCustomRulesSection(
                     }
 
                     if (expanded) {
+                        val ruleErrors = remember(rule.template, templates.customPlaceholders, customTokens, tokenContext) {
+                            buildList {
+                                if (rule.template.isBlank()) add("Template khali hai — is rule se koi text nahi banega.")
+                                addAll(validateRemarkTemplate(rule.template, templates, customTokens, tokenContext).map { it.reason })
+                            }
+                        }
+                        LivePreviewFeedbackCard(
+                            feedback = ValidationFeedback(
+                                previewText = rule.template.ifBlank { "(Khali)" },
+                                isSuccess = ruleErrors.isEmpty(),
+                                errors = ruleErrors
+                            ),
+                            title = "Rule Template Check"
+                        )
                         OutlinedTextField(
                             value = rule.name,
                             onValueChange = { v ->
@@ -342,14 +361,56 @@ fun RemarksCustomRulesSection(
                 )
                 IconButton(
                     onClick = {
-                        val next = templates.customPlaceholders.toMutableList()
-                        next.removeAt(idx)
-                        onUpdate(templates.copy(customPlaceholders = next))
+                        val usages = HealthInspector.findPlaceholderUsages(ph.key, templates)
+                        pendingDeletePlaceholder = Triple(idx, ph, usages)
                     }
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete placeholder", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                 }
             }
         }
+    }
+
+    pendingDeleteRule?.let { (rule, usages) ->
+        val msg = if (usages.isEmpty()) {
+            "Remark rule \"${rule.name}\" ko delete karein?"
+        } else {
+            "\"${rule.name}\" abhi set hai:\n• ${usages.joinToString("\n• ")}\nPhir bhi delete karein?"
+        }
+        ConfirmActionDialog(
+            title = "Remark rule delete karein?",
+            message = msg,
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDeleteRule = null
+                onUpdate(templates.copy(customRules = templates.customRules.filterNot { it.id == rule.id }))
+                if (expandedRuleId == rule.id) expandedRuleId = null
+            },
+            onDismiss = { pendingDeleteRule = null }
+        )
+    }
+
+    pendingDeletePlaceholder?.let { (idx, ph, usages) ->
+        val msg = if (usages.isEmpty()) {
+            "Custom placeholder {${ph.key}} ko delete karein?"
+        } else {
+            "{${ph.key}} in jagah use ho raha hai:\n• ${usages.joinToString("\n• ")}\nDelete karne par wahan unknown placeholder error aayega. Phir bhi delete karein?"
+        }
+        ConfirmActionDialog(
+            title = "Placeholder delete karein?",
+            message = msg,
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDeletePlaceholder = null
+                if (idx in templates.customPlaceholders.indices) {
+                    val next = templates.customPlaceholders.toMutableList()
+                    next.removeAt(idx)
+                    onUpdate(templates.copy(customPlaceholders = next))
+                }
+            },
+            onDismiss = { pendingDeletePlaceholder = null }
+        )
     }
 }

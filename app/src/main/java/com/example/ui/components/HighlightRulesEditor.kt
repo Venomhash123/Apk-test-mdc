@@ -48,13 +48,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.ExtraAndHighlightEngine
+import com.example.core.engine.HealthInspector
+import com.example.core.engine.TokenEvalContext
+import com.example.core.model.CustomTokenConfig
+import com.example.core.model.EventRow
 import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.ExtraTarget
+import com.example.core.model.FeederRow
 import com.example.core.model.HighlightColor
 import com.example.core.model.HighlightCondition
 import com.example.core.model.HighlightJoin
 import com.example.core.model.HighlightOp
 import com.example.core.model.HighlightRuleConfig
+import com.example.core.model.Report33Row
+import com.example.core.model.ValidatedEvent
 import com.example.ui.theme.LocalToolkitColors
 
 @Composable
@@ -81,11 +88,18 @@ fun HighlightRulesEditor(
     eventsExtraCols: List<ExtraColumnConfig>,
     feedersExtraCols: List<ExtraColumnConfig>,
     report33ExtraCols: List<ExtraColumnConfig>,
+    events: List<EventRow> = emptyList(),
+    feeders: List<FeederRow> = emptyList(),
+    validationById: Map<String, ValidatedEvent> = emptyMap(),
+    report33Rows: List<Report33Row> = emptyList(),
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null,
     onUpdateRules: (ExtraTarget, List<HighlightRuleConfig>) -> Unit
 ) {
     val extra = LocalToolkitColors.current
     var target by remember { mutableStateOf(ExtraTarget.EVENTS) }
     var expandedId by remember { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<Pair<HighlightRuleConfig, List<String>>?>(null) }
 
     val rules = when (target) {
         ExtraTarget.EVENTS -> eventsRules
@@ -261,7 +275,10 @@ fun HighlightRulesEditor(
                             Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                         }
                         IconButton(
-                            onClick = { onUpdateRules(target, rules.filterNot { it.id == rule.id }) }
+                            onClick = {
+                                val usages = HealthInspector.findHighlightRuleUsages(rule)
+                                pendingDelete = rule to usages
+                            }
                         ) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
@@ -273,6 +290,25 @@ fun HighlightRulesEditor(
                     }
 
                     if (expanded) {
+                        val hlFeedback = remember(
+                            rule, target, extraCols, events, feeders, validationById, report33Rows, customTokens, tokenContext
+                        ) {
+                            HealthInspector.previewHighlightRule(
+                                rule = rule,
+                                target = target,
+                                extraCols = extraCols,
+                                events = events,
+                                feeders = feeders,
+                                validationById = validationById,
+                                report33Rows = report33Rows,
+                                customTokens = customTokens,
+                                tokenContext = tokenContext
+                            )
+                        }
+                        LivePreviewFeedbackCard(
+                            feedback = hlFeedback,
+                            title = "Live Match Preview"
+                        )
                         fun updateThis(newRule: HighlightRuleConfig) {
                             onUpdateRules(target, rules.map { if (it.id == rule.id) newRule else it })
                         }
@@ -451,5 +487,25 @@ fun HighlightRulesEditor(
                 }
             }
         }
+    }
+
+    pendingDelete?.let { (rule, usages) ->
+        val msg = if (usages.isEmpty()) {
+            "Highlight rule \"${rule.name}\" ko delete karein?"
+        } else {
+            "\"${rule.name}\" abhi lagoo hai:\n• ${usages.joinToString("\n• ")}\nPhir bhi delete karein?"
+        }
+        ConfirmActionDialog(
+            title = "Highlight rule delete karein?",
+            message = msg,
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDelete = null
+                onUpdateRules(target, rules.filterNot { it.id == rule.id })
+                if (expandedId == rule.id) expandedId = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
     }
 }

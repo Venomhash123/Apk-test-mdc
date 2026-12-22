@@ -45,15 +45,18 @@ import com.example.data.ExcelTemplateStore
 import com.example.data.PersistedToolkitState
 import com.example.data.ToolkitStorage
 import com.example.data.currentIsoTimestamp
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -124,10 +127,10 @@ fun getTodayMmDdYyyy(): String {
     return formatter.format(Date())
 }
 
-@OptIn(FlowPreview::class)
 class ToolkitViewModel(application: Application) : AndroidViewModel(application) {
     private val storage = ToolkitStorage(application)
     private val templateStore = ExcelTemplateStore(application)
+    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _uiState = MutableStateFlow(ToolkitUiState())
     val uiState: StateFlow<ToolkitUiState> = _uiState.asStateFlow()
@@ -209,34 +212,53 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun ToolkitUiState.toPersisted(): PersistedToolkitState = PersistedToolkitState(
+        mode = mode,
+        isDarkTheme = isDarkTheme,
+        zoomScale = sheetZoomScale,
+        appZoomScale = appZoomScale,
+        sheetZoomScale = sheetZoomScale,
+        zoomTarget = zoomTarget.name,
+        events = events,
+        feeders = feeders,
+        config = config,
+        history = history,
+        askSaveHistory = askSaveHistory,
+        preservedBackupRawJson = preservedBackupRawJson,
+        report33CustomCells = report33CustomCells,
+        customTabData = customTabData
+    )
+
     private fun observeForPersistence() {
         viewModelScope.launch {
             _uiState
-                .map { state ->
-                    PersistedToolkitState(
-                        mode = state.mode,
-                        isDarkTheme = state.isDarkTheme,
-                        zoomScale = state.sheetZoomScale,
-                        appZoomScale = state.appZoomScale,
-                        sheetZoomScale = state.sheetZoomScale,
-                        zoomTarget = state.zoomTarget.name,
-                        events = state.events,
-                        feeders = state.feeders,
-                        config = state.config,
-                        history = state.history,
-                        askSaveHistory = state.askSaveHistory,
-                        preservedBackupRawJson = state.preservedBackupRawJson,
-                        report33CustomCells = state.report33CustomCells,
-                        customTabData = state.customTabData
-                    )
-                }
+                .filter { it.isLoaded }
+                .map { it.toPersisted() }
                 .distinctUntilChanged()
                 .drop(1)
-                .debounce(250L)
-                .collectLatest { persisted ->
-                    storage.save(persisted)
+                .conflate()
+                .collect { persisted ->
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        storage.save(persisted)
+                    }
                 }
         }
+    }
+
+    fun flushSaveNow() {
+        val snapshot = _uiState.value
+        if (!snapshot.isLoaded) return
+        val persisted = snapshot.toPersisted()
+        flushScope.launch {
+            withContext(NonCancellable) {
+                storage.save(persisted)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        flushSaveNow()
+        super.onCleared()
     }
 
     fun selectTab(tab: MainTab) {
@@ -707,6 +729,30 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
     fun updateFeedersLayout(layout: TableLayoutConfig) {
         _uiState.update { state ->
             state.copy(config = state.config.copy(feedersLayout = layout))
+        }
+    }
+
+    fun updateRowLimits(defaultRows: Int, maxEvents: Int, maxFeeders: Int) {
+        val safeMaxEv = maxEvents.coerceIn(1, 500)
+        val safeDefEv = defaultRows.coerceIn(1, safeMaxEv)
+        val safeMaxFd = maxFeeders.coerceIn(1, 100)
+        _uiState.update { state ->
+            val currentEv = state.events
+            val adjustedEvents = when {
+                currentEv.size > safeMaxEv -> currentEv.take(safeMaxEv)
+                currentEv.size < safeDefEv -> currentEv + List(safeDefEv - currentEv.size) { i ->
+                    DefaultConfig.createEmptyEventRow(currentEv.size + i)
+                }
+                else -> currentEv
+            }
+            state.copy(
+                events = adjustedEvents,
+                config = state.config.copy(
+                    eventsDefaultRows = safeDefEv,
+                    eventsMaxRows = safeMaxEv,
+                    feedersMaxRows = safeMaxFd
+                )
+            )
         }
     }
 

@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,8 +74,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.engine.CustomizeFixTarget
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
@@ -96,7 +101,6 @@ import com.example.ui.ToolkitUiState
 import com.example.ui.ToolkitViewModel
 import com.example.ui.ZoomTarget
 import com.example.ui.components.CustomizeDialog
-import com.example.ui.components.HistoryBackupDialog
 import com.example.ui.components.LocalTokenPickController
 import com.example.ui.components.TokenCreateDialog
 import com.example.ui.components.TokenDataAddress
@@ -123,6 +127,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: ToolkitViewModel = viewModel()
             val state by vm.uiState.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner, vm) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_STOP) {
+                        vm.flushSaveNow()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                }
+            }
 
             ToolkitTheme(darkTheme = state.isDarkTheme) {
                 ToolkitApp(
@@ -171,6 +188,7 @@ class MainActivity : ComponentActivity() {
                     onUpdateCustomRegisterColumns = vm::updateCustomRegisterColumns,
                     onUpdateEventsLayout = vm::updateEventsLayout,
                     onUpdateFeedersLayout = vm::updateFeedersLayout,
+                    onUpdateRowLimits = vm::updateRowLimits,
                     onEventCustomCellChange = vm::updateEventCustomCell,
                     onFeederCustomCellChange = vm::updateFeederCustomCell,
                     onReport33CustomCellChange = vm::updateReport33CustomCell,
@@ -245,6 +263,7 @@ private fun ToolkitApp(
     onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit,
     onUpdateEventsLayout: (TableLayoutConfig) -> Unit,
     onUpdateFeedersLayout: (TableLayoutConfig) -> Unit,
+    onUpdateRowLimits: (Int, Int, Int) -> Unit,
     onEventCustomCellChange: (String, String, String) -> Unit,
     onFeederCustomCellChange: (String, String, String) -> Unit,
     onReport33CustomCellChange: (String, String, String) -> Unit,
@@ -270,17 +289,27 @@ private fun ToolkitApp(
     var pickedAddress by remember { mutableStateOf<TokenDataAddress?>(null) }
     var reselectTargetToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
     var showCustomizeDialog by remember { mutableStateOf(false) }
-    var openCustomizeOnTokens by remember { mutableStateOf(false) }
-    var showHistoryDialog by remember { mutableStateOf(false) }
+    var customizeInitialTarget by remember { mutableStateOf(CustomizeFixTarget.DROPDOWNS) }
     var customTabTextReportPreview by remember { mutableStateOf<String?>(null) }
 
-    if (pickController.isPicking) {
-        BackHandler {
+    when {
+        pickController.isPicking -> BackHandler {
             pickController.cancel()
             reselectTargetToken = null
         }
-    } else if (state.activeCustomTabId != null || state.activeTab != MainTab.EVENTS) {
-        BackHandler { onSelectTab(MainTab.EVENTS) }
+        pickedAddress != null -> BackHandler {
+            pickedAddress = null
+            reselectTargetToken = null
+        }
+        customTabTextReportPreview != null -> BackHandler {
+            customTabTextReportPreview = null
+        }
+        showCustomizeDialog -> BackHandler {
+            showCustomizeDialog = false
+        }
+        state.activeCustomTabId != null || state.activeTab != MainTab.EVENTS -> BackHandler {
+            onSelectTab(MainTab.EVENTS)
+        }
     }
 
     val extra = LocalToolkitColors.current
@@ -321,7 +350,7 @@ private fun ToolkitApp(
                                 onZoomIn = onZoomIn,
                                 onToggleTheme = onToggleTheme,
                                 onOpenCustomize = {
-                                    openCustomizeOnTokens = false
+                                    customizeInitialTarget = CustomizeFixTarget.DROPDOWNS
                                     showCustomizeDialog = true
                                 }
                             )
@@ -451,11 +480,14 @@ private fun ToolkitApp(
                                         onCheckTextExportIssuesForTemplate = onCheckTextExportIssuesForTemplate,
                                         onCheckExportIssues = onCheckExportIssues,
                                         onOpenTokensFix = {
-                                            openCustomizeOnTokens = true
+                                            customizeInitialTarget = CustomizeFixTarget.TOKENS
+                                            showCustomizeDialog = true
+                                        },
+                                        onOpenRemarksFix = {
+                                            customizeInitialTarget = CustomizeFixTarget.REMARKS
                                             showCustomizeDialog = true
                                         },
                                         onSaveHistory = onSaveHistory,
-                                        onOpenHistoryBackup = { showHistoryDialog = true },
                                         onReport33CustomCellChange = onReport33CustomCellChange,
                                         onZoomChange = onSheetZoomChange
                                     )
@@ -479,28 +511,11 @@ private fun ToolkitApp(
         }
     }
 
-    if (showHistoryDialog) {
-        HistoryBackupDialog(
-            state = state,
-            onSaveCurrentDate = onSaveHistory,
-            onLoadHistory = onLoadHistory,
-            onDeleteHistory = onDeleteHistory,
-            onClearAllHistory = onClearAllHistory,
-            onToggleAskSaveHistory = onToggleAskSaveHistory,
-            onBuildBackupJson = onBuildBackupJson,
-            backupFileName = backupFileName,
-            onParseBackupJson = onParseBackupJson,
-            onApplyBackup = onApplyBackup,
-            onDismiss = { showHistoryDialog = false }
-        )
-    }
-
     if (showCustomizeDialog) {
         CustomizeDialog(
-            config = state.config,
-            feeders = state.feeders,
+            state = state,
             tokenContext = tokenContext,
-            initialOpenTokensTab = openCustomizeOnTokens,
+            initialTarget = customizeInitialTarget,
             onStartScreenPick = { reselectId ->
                 reselectTargetToken = state.config.customTokens.firstOrNull { it.id == reselectId }
                 showCustomizeDialog = false
@@ -521,9 +536,19 @@ private fun ToolkitApp(
             onUpdateCustomRegisterColumns = onUpdateCustomRegisterColumns,
             onUpdateEventsLayout = onUpdateEventsLayout,
             onUpdateFeedersLayout = onUpdateFeedersLayout,
+            onUpdateRowLimits = onUpdateRowLimits,
             onUpdateExtraColumns = onUpdateExtraColumns,
             onUpdateHighlightRules = onUpdateHighlightRules,
             onUpdateCustomTabs = onUpdateCustomTabs,
+            onSaveHistory = onSaveHistory,
+            onLoadHistory = onLoadHistory,
+            onDeleteHistory = onDeleteHistory,
+            onClearAllHistory = onClearAllHistory,
+            onToggleAskSaveHistory = onToggleAskSaveHistory,
+            onBuildBackupJson = onBuildBackupJson,
+            backupFileName = backupFileName,
+            onParseBackupJson = onParseBackupJson,
+            onApplyBackup = onApplyBackup,
             onResetToDefaults = onResetCustomization,
             onDismiss = { showCustomizeDialog = false }
         )
@@ -539,7 +564,7 @@ private fun ToolkitApp(
             onCheckIssuesForTemplate = onCheckTextExportIssuesForTemplate,
             onOpenTokensFix = {
                 customTabTextReportPreview = null
-                openCustomizeOnTokens = true
+                customizeInitialTarget = CustomizeFixTarget.TOKENS
                 showCustomizeDialog = true
             },
             onReportActionCompleted = {},

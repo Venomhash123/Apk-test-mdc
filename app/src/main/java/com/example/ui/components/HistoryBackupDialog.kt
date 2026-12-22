@@ -1,12 +1,14 @@
 package com.example.ui.components
 
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -53,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import com.example.R
 import com.example.core.model.BackupPreview
 import com.example.core.model.HistoryEntry
@@ -62,6 +66,7 @@ import com.example.ui.theme.LocalToolkitColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun HistoryBackupDialog(
@@ -76,6 +81,71 @@ fun HistoryBackupDialog(
     onParseBackupJson: suspend (String) -> Result<BackupPreview>,
     onApplyBackup: (BackupPreview) -> Unit,
     onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 580.dp)
+            .padding(horizontal = 14.dp, vertical = 20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = stringResource(R.string.dialog_history_backup_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        },
+        text = {
+            HistoryBackupContent(
+                state = state,
+                onSaveCurrentDate = onSaveCurrentDate,
+                onLoadHistory = onLoadHistory,
+                onDeleteHistory = onDeleteHistory,
+                onClearAllHistory = onClearAllHistory,
+                onToggleAskSaveHistory = onToggleAskSaveHistory,
+                onBuildBackupJson = onBuildBackupJson,
+                backupFileName = backupFileName,
+                onParseBackupJson = onParseBackupJson,
+                onApplyBackup = onApplyBackup,
+                onActionCompleted = onDismiss
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("history_dialog_close")
+            ) {
+                Text(stringResource(R.string.action_close))
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HistoryBackupContent(
+    state: ToolkitUiState,
+    onSaveCurrentDate: () -> Unit,
+    onLoadHistory: (HistoryEntry) -> Unit,
+    onDeleteHistory: (String) -> Unit,
+    onClearAllHistory: () -> Unit,
+    onToggleAskSaveHistory: (Boolean) -> Unit,
+    onBuildBackupJson: suspend () -> String,
+    backupFileName: String,
+    onParseBackupJson: suspend (String) -> Result<BackupPreview>,
+    onApplyBackup: (BackupPreview) -> Unit,
+    onActionCompleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -115,7 +185,36 @@ fun HistoryBackupDialog(
         }
     }
 
-    // Use */* so Android 7.0 does not grey out .json files in the system picker (per B11)
+    fun shareBackupJson() {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = onBuildBackupJson()
+                    val dir = File(context.cacheDir, "backups").apply { mkdirs() }
+                    val safeName = backupFileName.trim().ifEmpty { "toolkit-backup.json" }
+                        .let { if (it.endsWith(".json", ignoreCase = true)) it else "$it.json" }
+                    val file = File(dir, safeName)
+                    file.writeText(json, Charsets.UTF_8)
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }
+            }
+            res.fold(
+                onSuccess = { uri ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share Full Backup"))
+                },
+                onFailure = {
+                    Toast.makeText(context, saveFailedMsg, Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+
+    // Use */* so Android 7.0 does not grey out .json files in the system picker
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -153,122 +252,120 @@ fun HistoryBackupDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .widthIn(max = 580.dp)
-            .padding(horizontal = 14.dp, vertical = 20.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .heightIn(min = 220.dp, max = 380.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Full Backup Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.History,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = stringResource(R.string.dialog_history_backup_title),
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Full Backup Card
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, extra.gridBorder),
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Text(
+                        text = stringResource(R.string.section_backup),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.section_backup),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = { exportLauncher.launch(backupFileName) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("export_backup_button")
                         ) {
-                            Button(
-                                onClick = { exportLauncher.launch(backupFileName) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("export_backup_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.btn_export_backup),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_export_backup),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                            OutlinedButton(
-                                onClick = { importLauncher.launch(arrayOf("*/*")) },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("import_backup_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.UploadFile,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.btn_import_backup),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                        OutlinedButton(
+                            onClick = { shareBackupJson() },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("share_backup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_share),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("*/*")) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("import_backup_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_import_backup),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
+            }
+        }
 
-                // Ask to save history switch
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.switch_ask_save_history),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = state.askSaveHistory,
-                        onCheckedChange = onToggleAskSaveHistory,
-                        modifier = Modifier.testTag("ask_save_history_switch")
-                    )
-                }
+        // Ask to save history switch
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.switch_ask_save_history),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = state.askSaveHistory,
+                    onCheckedChange = onToggleAskSaveHistory,
+                    modifier = Modifier.testTag("ask_save_history_switch")
+                )
+            }
+        }
 
-                HorizontalDivider(color = extra.gridBorder)
+        item { HorizontalDivider(color = extra.gridBorder) }
 
-                // History Header + Save Current + Clear All
+        // History Header + Save Current + Clear All
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -320,116 +417,103 @@ fun HistoryBackupDialog(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.btn_save_current_date, state.date))
                 }
+            }
+        }
 
-                if (state.history.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.history_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    LazyColumn(
+        if (state.history.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.history_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+        } else {
+            items(
+                items = state.history,
+                key = { it.id }
+            ) { entry ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, extra.gridBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(
-                            items = state.history,
-                            key = { it.id }
-                        ) { entry ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, extra.gridBorder),
-                                modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Text(
+                                    text = entry.date,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = if (entry.mode == "R") extra.validBadgeBg
+                                    else MaterialTheme.colorScheme.primaryContainer
                                 ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = entry.date,
-                                                fontFamily = JetBrainsMonoFont,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = if (entry.mode == "R") extra.validBadgeBg
-                                                else MaterialTheme.colorScheme.primaryContainer
-                                            ) {
-                                                Text(
-                                                    text = entry.mode,
-                                                    fontFamily = JetBrainsMonoFont,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    color = if (entry.mode == "R") extra.validBadgeText
-                                                    else MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = "Events: ${entry.eventCount} · Valid: ${entry.validEventCount}",
-                                            fontFamily = JetBrainsMonoFont,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (entry.savedAt.isNotBlank()) {
-                                            Text(
-                                                text = entry.savedAt.replace("T", " ").removeSuffix("Z").take(16),
-                                                fontSize = 10.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                                            )
-                                        }
-                                    }
-
-                                    TextButton(
-                                        onClick = { pendingLoad = entry },
-                                        modifier = Modifier.testTag("history_load_${entry.date}")
-                                    ) {
-                                        Text(stringResource(R.string.btn_load), fontWeight = FontWeight.SemiBold)
-                                    }
-                                    IconButton(
-                                        onClick = { pendingDelete = entry },
-                                        modifier = Modifier.testTag("history_delete_${entry.date}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = stringResource(R.string.action_delete),
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = entry.mode,
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        color = if (entry.mode == "R") extra.validBadgeText
+                                        else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
+                            Text(
+                                text = "Events: ${entry.eventCount} · Valid: ${entry.validEventCount}",
+                                fontFamily = JetBrainsMonoFont,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (entry.savedAt.isNotBlank()) {
+                                Text(
+                                    text = entry.savedAt.replace("T", " ").removeSuffix("Z").take(16),
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { pendingLoad = entry },
+                            modifier = Modifier.testTag("history_load_${entry.date}")
+                        ) {
+                            Text(stringResource(R.string.btn_load), fontWeight = FontWeight.SemiBold)
+                        }
+                        IconButton(
+                            onClick = { pendingDelete = entry },
+                            modifier = Modifier.testTag("history_delete_${entry.date}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.action_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("history_dialog_close")
-            ) {
-                Text(stringResource(R.string.action_close))
-            }
         }
-    )
+    }
 
     pendingLoad?.let { entry ->
         ConfirmActionDialog(
@@ -445,7 +529,7 @@ fun HistoryBackupDialog(
                     context.getString(R.string.msg_history_loaded, entry.date),
                     Toast.LENGTH_SHORT
                 ).show()
-                onDismiss()
+                onActionCompleted()
             },
             onDismiss = { pendingLoad = null }
         )
@@ -496,7 +580,7 @@ fun HistoryBackupDialog(
                 pendingImport = null
                 onApplyBackup(preview)
                 Toast.makeText(context, importedMsg, Toast.LENGTH_SHORT).show()
-                onDismiss()
+                onActionCompleted()
             },
             onDismiss = { pendingImport = null }
         )

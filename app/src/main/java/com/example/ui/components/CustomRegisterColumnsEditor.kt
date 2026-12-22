@@ -41,11 +41,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.engine.HealthInspector
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CustomRegOp
 import com.example.core.model.CustomRegScope
 import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
+import com.example.core.model.FeederRow
+import com.example.core.model.RegisterBlock
+import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenFormat
 import com.example.ui.theme.LocalToolkitColors
 
@@ -62,10 +66,14 @@ fun CustomRegisterColumnsEditor(
     columns: List<CustomRegisterColumnConfig>,
     customTokens: List<CustomTokenConfig>,
     tokenContext: TokenEvalContext?,
+    registerBlocks: List<RegisterBlock> = emptyList(),
+    feeders: List<FeederRow> = emptyList(),
+    textTemplates: List<TextTemplateConfig> = emptyList(),
     onUpdate: (List<CustomRegisterColumnConfig>) -> Unit
 ) {
     val extra = LocalToolkitColors.current
     var expandedId by remember { mutableStateOf<String?>(null) }
+    var pendingDelete by remember { mutableStateOf<Pair<CustomRegisterColumnConfig, List<String>>?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -190,8 +198,8 @@ fun CustomRegisterColumnsEditor(
                         }
                         IconButton(
                             onClick = {
-                                onUpdate(columns.filterNot { it.id == col.id })
-                                if (expandedId == col.id) expandedId = null
+                                val usages = HealthInspector.findCustomRegColUsages(col, customTokens, textTemplates)
+                                pendingDelete = col to usages
                             }
                         ) {
                             Icon(
@@ -204,6 +212,19 @@ fun CustomRegisterColumnsEditor(
                     }
 
                     if (isExpanded) {
+                        val regFeedback = remember(col, registerBlocks, feeders, customTokens, tokenContext) {
+                            HealthInspector.previewCustomRegisterColumn(
+                                col = col,
+                                registerBlocks = registerBlocks,
+                                feeders = feeders,
+                                customTokens = customTokens,
+                                tokenContext = tokenContext
+                            )
+                        }
+                        LivePreviewFeedbackCard(
+                            feedback = regFeedback,
+                            title = "Live Column Preview"
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = col.header,
@@ -365,6 +386,26 @@ fun CustomRegisterColumnsEditor(
                 }
             }
         }
+    }
+
+    pendingDelete?.let { (col, usages) ->
+        val msg = if (usages.isEmpty()) {
+            "Register column \"${col.header}\" ko delete karein?"
+        } else {
+            "\"${col.header}\" yahan use ho raha hai:\n• ${usages.joinToString("\n• ")}\nDelete karne par wahan value nahi aayegi. Phir bhi delete karein?"
+        }
+        ConfirmActionDialog(
+            title = "Register column delete karein?",
+            message = msg,
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                pendingDelete = null
+                onUpdate(columns.filterNot { it.id == col.id })
+                if (expandedId == col.id) expandedId = null
+            },
+            onDismiss = { pendingDelete = null }
+        )
     }
 }
 

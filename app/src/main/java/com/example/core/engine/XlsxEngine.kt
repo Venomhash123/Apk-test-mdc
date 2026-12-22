@@ -56,6 +56,7 @@ data class PreviewRowItem(
     val cbNo: String,
     val sheetRowNum: Int,
     val templateFeederText: String,
+    val appFeederName: String = "",
     val actualSupply: String,
     val reason: String,
     val remarks: String
@@ -398,6 +399,7 @@ object XlsxEngine {
                         cbNo = aEntry.cbNo,
                         sheetRowNum = sRow.rowNum,
                         templateFeederText = sRow.feederCellText,
+                        appFeederName = aEntry.feederName,
                         actualSupply = aEntry.actualSupply,
                         reason = aEntry.reason,
                         remarks = aEntry.remarks

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +52,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -102,7 +104,13 @@ fun FeedersScreen(
     val sheetS = scale.sheet
     val hairline = rememberHairlineDp()
     val hScroll = rememberScrollState()
+    val focusManager = LocalFocusManager.current
     var activeEditKey by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = activeEditKey != null) {
+        activeEditKey = null
+        focusManager.clearFocus()
+    }
 
     var showResetDialog by remember { mutableStateOf(false) }
     var pendingDeleteFeeder by remember { mutableStateOf<FeederRow?>(null) }
@@ -124,10 +132,12 @@ fun FeedersScreen(
     val jbW = (jbBase * sheetS).dp
     val delW = (delBase * sheetS).dp
     val headerH = (28f * sheetS).dp
-    val rowH = (fdLayout.rowHeightDp.coerceIn(22, 96).toFloat() * sheetS).dp
+    val isAutoRowH = fdLayout.rowHeightDp <= 0
+    val fixedRowH = (fdLayout.rowHeightDp.coerceIn(22, 96).toFloat() * sheetS).dp
     val headerFontSp = (8f * sheetS).sp
-    val cellFontSp = (fdLayout.fontSizeSp.coerceIn(7f, 18f) * sheetS).sp
-    val cellMaxLines = if (fdLayout.wrapText) 2 else 1
+    val baseCellFont = fdLayout.fontSizeSp.coerceIn(7f, 18f)
+    val cellFontSp = (baseCellFont * sheetS).sp
+    val cellMaxLines = if (isAutoRowH) 4 else if (fdLayout.wrapText) 2 else 1
     val visibleExtraCols = remember(state.config.feedersExtraColumns) {
         state.config.feedersExtraColumns.filter { it.visible }
     }
@@ -356,6 +366,36 @@ fun FeedersScreen(
                         val isJackBus = feeder.isJackBus.trim().equals("Y", ignoreCase = true)
                         val hl = state.feederHighlights[feeder.id]
                         val extraMap = state.feederExtraValues[feeder.id] ?: feeder.customValues
+                        val rowH = remember(
+                            isAutoRowH,
+                            fixedRowH,
+                            sheetS,
+                            baseCellFont,
+                            feeder.cbNo,
+                            feeder.name,
+                            hl?.message,
+                            extraMap,
+                            visibleExtraCols
+                        ) {
+                            if (!isAutoRowH) fixedRowH
+                            else {
+                                var maxL = 1
+                                fun checkLines(txt: String, colW: Float, fSize: Float = baseCellFont) {
+                                    if (txt.isBlank()) return
+                                    val cpl = ((colW - 10f) / (fSize * 0.60f)).toInt().coerceAtLeast(4)
+                                    val explicit = txt.count { it == '\n' } + 1
+                                    val wrapped = ((txt.length + cpl - 1) / cpl).coerceAtLeast(1)
+                                    maxL = maxOf(maxL, explicit, wrapped).coerceIn(1, 4)
+                                }
+                                checkLines(feeder.cbNo, cbBase)
+                                checkLines(feeder.name, nameBase)
+                                checkLines(hl?.message.orEmpty(), 110f, 8f)
+                                visibleExtraCols.forEach { col ->
+                                    checkLines(extraMap[col.id] ?: feeder.customValues[col.id].orEmpty(), 76f)
+                                }
+                                ((18f + maxL * (baseCellFont * 1.45f)).coerceIn(32f, 108f) * sheetS).dp
+                            }
+                        }
                         val rowBg = when {
                             hl != null -> highlightRowBgColor(hl.color)
                             isJackBus -> extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.45f else 0.55f)

@@ -159,6 +159,187 @@ private fun buildRemarkPhrase(
     )
 }
 
+val BUILTIN_REMARK_PLACEHOLDERS = listOf(
+    "{range}", "{se}", "{tak}", "{dur}",
+    "{flag}", "{flagFull}",
+    "{side}", "{sideEnd}",
+    "{type}", "{typeFull}",
+    "{cb}", "{feeder}", "{kv}"
+)
+
+private val REMARK_BUILT_IN_KEYS_LOWER = setOf(
+    "range", "se", "tak", "dur", "flagfull", "flag",
+    "sideend", "side", "typefull", "type", "cb", "feeder", "kv"
+)
+
+private val BRACED_KEY_REGEX = Regex("\\{([^{}]+)\\}")
+
+data class RemarkValidationIssue(
+    val key: String,
+    val reason: String
+)
+
+data class RemarkPreviewResult(
+    val output: String,
+    val usedRuleName: String?,
+    val templateSource: String,
+    val issues: List<RemarkValidationIssue>
+)
+
+fun validateRemarkTemplate(
+    template: String,
+    remarksTemplates: RemarksTemplateConfig,
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null
+): List<RemarkValidationIssue> {
+    if (template.isBlank()) return emptyList()
+    val customPhKeys = remarksTemplates.customPlaceholders.map { it.key.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    val tokenByKey = customTokens.associateBy { it.key.trim().lowercase() }
+    val evalMap = if (tokenContext != null && customTokens.isNotEmpty()) {
+        TokenEngine.evaluateAllTokens(customTokens, tokenContext)
+    } else {
+        emptyMap()
+    }
+    val out = ArrayList<RemarkValidationIssue>()
+    val seen = HashSet<String>()
+    for (m in BRACED_KEY_REGEX.findAll(template)) {
+        val rawKey = m.groupValues[1].trim()
+        val low = rawKey.lowercase()
+        if (!seen.add(low)) continue
+        if (low in REMARK_BUILT_IN_KEYS_LOWER || low in customPhKeys) continue
+        val tok = tokenByKey[low]
+        if (tok == null) {
+            out.add(
+                RemarkValidationIssue(
+                    key = rawKey,
+                    reason = "{$rawKey} built-in placeholder, custom placeholder, ya saved token nahi hai."
+                )
+            )
+        } else if (TokenEngine.isReasonOrRemarksToken(tok)) {
+            out.add(
+                RemarkValidationIssue(
+                    key = rawKey,
+                    reason = "{$rawKey} Reason/Remarks se juda token hai; Remarks me iska upyog loop banata hai."
+                )
+            )
+        } else {
+            val ev = evalMap[low]
+            if (ev != null && (ev.status == com.example.core.model.TokenStatus.BROKEN || ev.status == com.example.core.model.TokenStatus.CYCLE)) {
+                out.add(
+                    RemarkValidationIssue(
+                        key = rawKey,
+                        reason = ev.reason.ifBlank { "{$rawKey} token toot chuka hai (broken/cycle)." }
+                    )
+                )
+            }
+        }
+    }
+    return out
+}
+
+fun previewRemarkPhrase(
+    sampleTypeCode: String,
+    sampleFlag: String,
+    sampleSide: String,
+    sampleDurationMin: Int,
+    sampleCbNo: String,
+    remarksTemplates: RemarksTemplateConfig,
+    dropdowns: DropdownConfig,
+    feeders: List<FeederRow>,
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null,
+    explicitTemplate: String? = null
+): RemarkPreviewResult {
+    val dur = sampleDurationMin.coerceIn(1, 1440)
+    val seMin = 600 // 10:00
+    val takMin = (seMin + dur).coerceAtMost(1440)
+    val seHHMM = minutesToHHMM(seMin)
+    val takHHMM = minutesToHHMM(takMin)
+    val typeUpper = sampleTypeCode.trim().uppercase().ifEmpty { "TR" }
+    val normalizedType = EventTypeCode.entries.firstOrNull { it.name.equals(typeUpper, true) } ?: EventTypeCode.TR
+    val customType = if (EventTypeCode.entries.any { it.name.equals(typeUpper, true) }) null else typeUpper
+    val sideObj = when (sampleSide.trim().uppercase()) {
+        "T" -> SideCode.T
+        "D" -> SideCode.D
+        else -> SideCode.NONE
+    }
+    val feeder = feeders.firstOrNull { compareCb(it.cbNo, sampleCbNo) == 0 }
+        ?: feeders.firstOrNull { it.kv.trim() == "33" }
+        ?: feeders.firstOrNull()
+    val cb = sampleCbNo.trim().ifEmpty { feeder?.cbNo ?: "1" }
+    val fName = feeder?.name?.trim().orEmpty().ifEmpty { "Feeder $cb" }
+    val kv = feeder?.kv?.trim().orEmpty().ifEmpty { "33" }
+
+    val dummyEvent = ParsedValidEvent(
+        id = "preview",
+        entryIndex = 0,
+        cbNo = cb,
+        normalizedType = normalizedType,
+        customTypeCode = customType,
+        seMin = seMin,
+        takMin = takMin,
+        seHHMM = seHHMM,
+        takHHMM = takHHMM,
+        flag = sampleFlag.trim(),
+        side = sideObj,
+        rawSide = sampleSide.trim(),
+        resolvedJbCb = null
+    )
+
+    val matchedRule = if (explicitTemplate == null) {
+        remarksTemplates.customRules.firstOrNull { matchesCustomRemarkRule(it, dummyEvent, typeUpper) }
+    } else null
+
+    val tpl = explicitTemplate ?: matchedRule?.template ?: when (typeUpper) {
+        "TR" -> remarksTemplates.tr
+        "BD" -> remarksTemplates.bd
+        "TRBD" -> remarksTemplates.trbd
+        "SD" -> remarksTemplates.sd
+        "RO" -> remarksTemplates.ro
+        "OP" -> remarksTemplates.op
+        "FR" -> remarksTemplates.fr
+        "TR+BD", "MERGED" -> remarksTemplates.trAndBdMerged
+        else -> "{range} ${typeUpper.lowercase()} {sideEnd}"
+    }
+
+    val issues = validateRemarkTemplate(tpl, remarksTemplates, customTokens, tokenContext)
+    val tokenizedTpl = if (tokenContext != null && customTokens.isNotEmpty() && tpl.contains('{')) {
+        TokenEngine.interpolateWithTokens(
+            template = tpl,
+            tokens = customTokens,
+            context = tokenContext,
+            rowFeederId = feeder?.id,
+            rowCbNo = cb,
+            builtInKeysLower = REMARK_BUILT_IN_KEYS_LOWER,
+            blockReasonOrRemarks = true
+        )
+    } else {
+        tpl
+    }
+    val formatted = formatRemarkTemplate(
+        template = tokenizedTpl,
+        seHHMM = seHHMM,
+        takHHMM = takHHMM,
+        seMin = seMin,
+        takMin = takMin,
+        flag = sampleFlag.trim(),
+        side = sideObj,
+        rawSide = sampleSide.trim(),
+        typeCode = typeUpper,
+        cbNo = cb,
+        feederName = fName,
+        kv = kv,
+        dropdowns = dropdowns,
+        customPlaceholders = remarksTemplates.customPlaceholders
+    )
+    return RemarkPreviewResult(
+        output = formatted,
+        usedRuleName = matchedRule?.name,
+        templateSource = matchedRule?.let { "Custom Rule: ${it.name}" } ?: if (explicitTemplate != null) "Edited Template" else "Default ($typeUpper)",
+        issues = issues
+    )
+}
+
 fun build33KvReport(
     validEvents: List<ParsedValidEvent>,
     feeders: List<FeederRow>,
