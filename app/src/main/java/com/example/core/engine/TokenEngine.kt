@@ -394,12 +394,16 @@ object TokenEngine {
 
         return when (src) {
             TokenSources.FEEDERS -> {
-                val raw = when (col) {
-                    "cbno" -> feeder.cbNo.trim()
-                    "kv" -> feeder.kv.trim()
-                    "name" -> feeder.name.trim()
-                    "hidein33kv" -> feeder.hideIn33kV.trim()
-                    "isjackbus" -> feeder.isJackBus.trim()
+                val raw = when {
+                    col == "cbno" -> feeder.cbNo.trim()
+                    col == "kv" -> feeder.kv.trim()
+                    col == "name" -> feeder.name.trim()
+                    col == "hidein33kv" -> feeder.hideIn33kV.trim()
+                    col == "isjackbus" -> feeder.isJackBus.trim()
+                    col.startsWith("extra:") -> {
+                        val cid = spec.column.substringAfter(":")
+                        feeder.customValues.entries.firstOrNull { it.key.equals(cid, ignoreCase = true) }?.value.orEmpty().trim()
+                    }
                     else -> return broken(token, spec, label, "Unknown feeder column: ${spec.column}")
                 }
                 if (raw.isEmpty()) missing(token, spec, label, "Value khali hai", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
@@ -438,14 +442,18 @@ object TokenEngine {
                         rowCbNo,
                         visiting
                     )
-                val raw = when (col) {
-                    "substation" -> row.substation
-                    "feederdisplay" -> row.feederDisplay
-                    "scheduledsupply" -> row.scheduledSupply
-                    "actualsupply" -> row.actualSupply
-                    "compensated" -> row.compensated
-                    "reason" -> row.reason
-                    "remarks" -> row.remarks
+                val raw = when {
+                    col == "substation" -> row.substation
+                    col == "feederdisplay" -> row.feederDisplay
+                    col == "scheduledsupply" -> row.scheduledSupply
+                    col == "actualsupply" -> row.actualSupply
+                    col == "compensated" -> row.compensated
+                    col == "reason" -> row.reason
+                    col == "remarks" -> row.remarks
+                    col.startsWith("extra:") -> {
+                        val cid = spec.column.substringAfter(":")
+                        row.customValues.entries.firstOrNull { it.key.equals(cid, ignoreCase = true) }?.value.orEmpty().trim()
+                    }
                     else -> return broken(token, spec, label, "Unknown 33 kV column: ${spec.column}")
                 }
                 if (raw.isEmpty()) {

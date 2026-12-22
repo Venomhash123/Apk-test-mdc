@@ -37,7 +37,10 @@ import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
+import com.example.core.model.ExtraColumnConfig
+import com.example.core.model.ExtraTarget
 import com.example.core.model.FeederRow
+import com.example.core.model.HighlightRuleConfig
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
@@ -53,6 +56,8 @@ private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val ta
     TEXT_TEMPLATE(R.string.cust_tab_text, "", "cust_tab_text"),
     HEADERS(R.string.cust_tab_headers, "", "cust_tab_headers"),
     REG_COLS(null, "Reg Cols", "cust_tab_reg_cols"),
+    EXTRA_COLS(null, "Extra Cols", "cust_tab_extra_cols"),
+    HIGHLIGHTS(null, "Highlights", "cust_tab_highlights"),
     LAYOUT(null, "Layout", "cust_tab_layout"),
     TOKENS(null, "Tokens", "cust_tab_tokens")
 }
@@ -77,6 +82,8 @@ fun CustomizeDialog(
     onUpdateCustomRegisterColumns: (List<CustomRegisterColumnConfig>) -> Unit = {},
     onUpdateEventsLayout: (TableLayoutConfig) -> Unit = {},
     onUpdateFeedersLayout: (TableLayoutConfig) -> Unit = {},
+    onUpdateExtraColumns: (ExtraTarget, List<ExtraColumnConfig>) -> Unit = { _, _ -> },
+    onUpdateHighlightRules: (ExtraTarget, List<HighlightRuleConfig>) -> Unit = { _, _ -> },
     onResetToDefaults: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -174,6 +181,25 @@ fun CustomizeDialog(
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
                         onUpdate = onUpdateCustomRegisterColumns
+                    )
+                    CustomizeTab.EXTRA_COLS -> ExtraColumnsEditor(
+                        eventsColumns = config.eventsExtraColumns,
+                        feedersColumns = config.feedersExtraColumns,
+                        report33Columns = config.report33ExtraColumns,
+                        eventsRules = config.eventsHighlightRules,
+                        feedersRules = config.feedersHighlightRules,
+                        report33Rules = config.report33HighlightRules,
+                        customTokens = config.customTokens,
+                        onUpdateColumns = onUpdateExtraColumns
+                    )
+                    CustomizeTab.HIGHLIGHTS -> HighlightRulesEditor(
+                        eventsRules = config.eventsHighlightRules,
+                        feedersRules = config.feedersHighlightRules,
+                        report33Rules = config.report33HighlightRules,
+                        eventsExtraCols = config.eventsExtraColumns,
+                        feedersExtraCols = config.feedersExtraColumns,
+                        report33ExtraCols = config.report33ExtraColumns,
+                        onUpdateRules = onUpdateHighlightRules
                     )
                     CustomizeTab.LAYOUT -> TableLayoutEditor(
                         eventsLayout = config.eventsLayout,

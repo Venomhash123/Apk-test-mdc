@@ -242,9 +242,10 @@ object PdfReportGenerator {
         rows: List<Report33Row>,
         headers: List<Report33HeaderConfig>,
         output: OutputStream,
-        titleOverride: String = ""
+        titleOverride: String = "",
+        extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList()
     ) {
-        val cols = PdfLayoutModel.computeReport33PdfColumns(headers, tableW)
+        val cols = PdfLayoutModel.computeReport33PdfColumns(headers, tableW, extraColumns)
         val titleBlockH = 38f
         val headerH = 28f
         val maxContentY = pageH - marginBottom - 14f
@@ -394,12 +395,13 @@ object PdfReportGenerator {
         date: String,
         rows: List<Report33Row>,
         headers: List<Report33HeaderConfig>,
-        titleOverride: String = ""
+        titleOverride: String = "",
+        extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList()
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.report33PdfFileName(date))
         FileOutputStream(file).use { out ->
-            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride)
+            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride, extraColumns = extraColumns)
         }
         return file
     }
@@ -501,14 +503,15 @@ object PdfReportGenerator {
         }
     }
 
-    private fun report33CellValue(row: Report33Row, colId: String): String = when (colId) {
-        "substation" -> row.substation
-        "feederDisplay" -> row.feederDisplay
-        "scheduledSupply" -> row.scheduledSupply
-        "actualSupply" -> row.actualSupply
-        "compensated" -> row.compensated
-        "reason" -> row.reason
-        "remarks" -> row.remarks
+    private fun report33CellValue(row: Report33Row, colId: String): String = when {
+        colId == "substation" -> row.substation
+        colId == "feederDisplay" -> row.feederDisplay
+        colId == "scheduledSupply" -> row.scheduledSupply
+        colId == "actualSupply" -> row.actualSupply
+        colId == "compensated" -> row.compensated
+        colId == "reason" -> row.reason
+        colId == "remarks" -> row.remarks
+        colId.startsWith("extra:") -> row.customValues[colId.removePrefix("extra:")].orEmpty()
         else -> ""
     }
 

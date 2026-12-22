@@ -185,6 +185,150 @@ data class TableLayoutConfig(
     val wrapText: Boolean = false
 )
 
+enum class ExtraTarget(val raw: String, val label: String) {
+    EVENTS("events", "Events"),
+    FEEDERS("feeders", "Feeders"),
+    REPORT33("report33", "33 kV Report");
+
+    companion object {
+        fun fromRaw(raw: String?): ExtraTarget =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: EVENTS
+    }
+}
+
+enum class ExtraColKind(val raw: String, val label: String) {
+    TEXT("text", "Text"),
+    NUMBER("number", "Number"),
+    TIME("time", "Time (HHMM)"),
+    DROPDOWN("dropdown", "Dropdown"),
+    CHECKBOX("checkbox", "Checkbox (Y/N)"),
+    CALCULATED("calculated", "Calculated");
+
+    companion object {
+        fun fromRaw(raw: String?): ExtraColKind =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: TEXT
+    }
+}
+
+enum class CalcOp(val raw: String, val label: String) {
+    ADD("+", "+ Add"),
+    SUB("-", "− Subtract"),
+    MUL("*", "× Multiply"),
+    DIV("/", "÷ Divide"),
+    TIME_DIFF("time_diff", "Time diff"),
+    JOIN("join", "Join text");
+
+    companion object {
+        fun fromRaw(raw: String?): CalcOp = when (raw?.trim()?.lowercase()) {
+            "+", "add" -> ADD
+            "-", "sub", "subtract" -> SUB
+            "*", "x", "mul", "multiply" -> MUL
+            "/", "div", "divide" -> DIV
+            "time_diff", "timediff", "time difference" -> TIME_DIFF
+            "join", "join_text", "concat" -> JOIN
+            else -> ADD
+        }
+    }
+}
+
+enum class CalcOperandMode(val raw: String, val label: String) {
+    COLUMN("column", "Column B"),
+    FIXED("fixed", "Fixed value"),
+    TOKEN("token", "Token");
+
+    companion object {
+        fun fromRaw(raw: String?): CalcOperandMode =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: COLUMN
+    }
+}
+
+data class ExtraColCalcSpec(
+    val colA: String = "",
+    val op: CalcOp = CalcOp.ADD,
+    val operandBMode: CalcOperandMode = CalcOperandMode.COLUMN,
+    val colB: String = "",
+    val fixedB: String = "",
+    val tokenKeyB: String = "",
+    val separator: String = " "
+)
+
+data class ExtraColumnConfig(
+    val id: String,
+    val label: String,
+    val kind: ExtraColKind = ExtraColKind.TEXT,
+    val options: List<String> = emptyList(),
+    val calc: ExtraColCalcSpec? = null,
+    val visible: Boolean = true
+)
+
+enum class HighlightColor(val raw: String, val label: String) {
+    RED("red", "Red"),
+    AMBER("amber", "Amber"),
+    GREEN("green", "Green"),
+    BLUE("blue", "Blue");
+
+    companion object {
+        fun fromRaw(raw: String?): HighlightColor =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: AMBER
+    }
+}
+
+enum class HighlightJoin(val raw: String, val label: String) {
+    AND("AND", "AND (sab match)"),
+    OR("OR", "OR (koi bhi)");
+
+    companion object {
+        fun fromRaw(raw: String?): HighlightJoin =
+            if (raw?.trim().equals("OR", ignoreCase = true)) OR else AND
+    }
+}
+
+enum class HighlightOp(val raw: String, val label: String) {
+    EQ("=", "="),
+    NEQ("!=", "not ="),
+    GT(">", ">"),
+    LT("<", "<"),
+    CONTAINS("contains", "contains"),
+    EMPTY("empty", "empty"),
+    NOT_EMPTY("not_empty", "not empty");
+
+    companion object {
+        fun fromRaw(raw: String?): HighlightOp = when (raw?.trim()?.lowercase()) {
+            "=", "==", "eq" -> EQ
+            "!=", "<>", "neq", "not =", "not=" -> NEQ
+            ">", "gt" -> GT
+            "<", "lt" -> LT
+            "contains", "includes" -> CONTAINS
+            "empty", "blank" -> EMPTY
+            "not_empty", "notempty", "not empty" -> NOT_EMPTY
+            else -> EQ
+        }
+    }
+}
+
+data class HighlightCondition(
+    val field: String = "",
+    val op: HighlightOp = HighlightOp.EQ,
+    val value: String = ""
+)
+
+data class HighlightRuleConfig(
+    val id: String,
+    val name: String,
+    val enabled: Boolean = true,
+    val join: HighlightJoin = HighlightJoin.AND,
+    val conditions: List<HighlightCondition> = emptyList(),
+    val message: String = "",
+    val color: HighlightColor = HighlightColor.AMBER,
+    val countAsError: Boolean = false
+)
+
+data class HighlightResult(
+    val color: HighlightColor,
+    val message: String,
+    val countAsError: Boolean = false
+)
+
 enum class TokenScope(val raw: String) {
     SINGLE("single"),
     ROW("row"),
@@ -309,7 +453,13 @@ data class ToolkitConfig(
     val textTemplates: List<TextTemplateConfig> = emptyList(),
     val activeTextTemplateId: String = "",
     val eventsLayout: TableLayoutConfig = TableLayoutConfig(),
-    val feedersLayout: TableLayoutConfig = TableLayoutConfig()
+    val feedersLayout: TableLayoutConfig = TableLayoutConfig(),
+    val eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+    val feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+    val report33ExtraColumns: List<ExtraColumnConfig> = emptyList(),
+    val eventsHighlightRules: List<HighlightRuleConfig> = emptyList(),
+    val feedersHighlightRules: List<HighlightRuleConfig> = emptyList(),
+    val report33HighlightRules: List<HighlightRuleConfig> = emptyList()
 ) {
     fun effectiveTextTemplates(): List<TextTemplateConfig> =
         if (textTemplates.isNotEmpty()) textTemplates else listOf(textTemplate)
@@ -330,7 +480,8 @@ data class FeederRow(
     val kv: String,
     val name: String,
     val hideIn33kV: String,
-    val isJackBus: String
+    val isJackBus: String,
+    val customValues: Map<String, String> = emptyMap()
 )
 
 data class EventRow(
@@ -341,7 +492,8 @@ data class EventRow(
     val tak: String = "",
     val type: String = "",
     val side: String = "",
-    val jackBusCb: String = ""
+    val jackBusCb: String = "",
+    val customValues: Map<String, String> = emptyMap()
 ) {
     fun isCompletelyBlank(): Boolean =
         cbNo.isBlank() &&
@@ -351,6 +503,8 @@ data class EventRow(
             type.isBlank() &&
             side.isBlank() &&
             jackBusCb.isBlank()
+
+    fun hasCustomValues(): Boolean = customValues.values.any { it.isNotBlank() }
 }
 
 data class Interval(
@@ -461,7 +615,8 @@ data class Report33Row(
     val actualSupply: String,
     val compensated: String,
     val reason: String,
-    val remarks: String
+    val remarks: String,
+    val customValues: Map<String, String> = emptyMap()
 )
 
 data class WorkbookOutput(
@@ -470,7 +625,12 @@ data class WorkbookOutput(
     val registerBlocks: List<RegisterBlock>,
     val report33Rows: List<Report33Row>,
     val validCount: Int,
-    val errorCount: Int
+    val errorCount: Int,
+    val eventHighlights: Map<String, HighlightResult> = emptyMap(),
+    val feederHighlights: Map<String, HighlightResult> = emptyMap(),
+    val report33Highlights: Map<String, HighlightResult> = emptyMap(),
+    val eventExtraValues: Map<String, Map<String, String>> = emptyMap(),
+    val feederExtraValues: Map<String, Map<String, String>> = emptyMap()
 )
 
 data class HistoryEntry(
@@ -482,7 +642,8 @@ data class HistoryEntry(
     val validEventCount: Int,
     val events: List<EventRow>,
     val feeders: List<FeederRow>,
-    val extraJson: Map<String, String> = emptyMap()
+    val extraJson: Map<String, String> = emptyMap(),
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap()
 )
 
 data class BackupPayload(
@@ -495,7 +656,8 @@ data class BackupPayload(
     val config: ToolkitConfig,
     val history: List<HistoryEntry>,
     val askSaveHistory: Boolean,
-    val preservedRawJson: String = "{}"
+    val preservedRawJson: String = "{}",
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap()
 )
 
 data class BackupPreview(

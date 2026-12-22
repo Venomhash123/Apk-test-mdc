@@ -2,6 +2,7 @@ package com.example.core.engine
 
 import com.example.core.config.DefaultConfig
 import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.RegisterBlock
 import com.example.core.model.RegisterHeaderConfig
@@ -89,7 +90,8 @@ object PdfLayoutModel {
      */
     fun computeReport33PdfColumns(
         headers: List<Report33HeaderConfig>,
-        availableWidth: Float = PRINTABLE_WIDTH_PT
+        availableWidth: Float = PRINTABLE_WIDTH_PT,
+        extraColumns: List<ExtraColumnConfig> = emptyList()
     ): List<Report33ColumnSpec> {
         val baseWeights = mapOf(
             "substation" to 82f,
@@ -101,7 +103,7 @@ object PdfLayoutModel {
             "remarks" to 276f
         )
 
-        val visible = headers.filter { it.visible && baseWeights.containsKey(it.id) }
+        val visibleBuiltIn = headers.filter { it.visible && baseWeights.containsKey(it.id) }
             .ifEmpty { headers.filter { baseWeights.containsKey(it.id) } }
             .ifEmpty {
                 listOf(
@@ -115,22 +117,31 @@ object PdfLayoutModel {
                 )
             }
 
-        val totalWeight = visible.sumOf { (baseWeights[it.id] ?: 80f).toDouble() }.toFloat()
+        val combined = ArrayList<Pair<String, Pair<String, Float>>>()
+        for (h in visibleBuiltIn) {
+            combined.add(h.id to (h.label.ifBlank { h.id } to (baseWeights[h.id] ?: 80f)))
+        }
+        for (c in extraColumns) {
+            if (!c.visible) continue
+            combined.add("extra:${c.id}" to (c.label.ifBlank { c.id } to 68f))
+        }
+
+        val totalWeight = combined.sumOf { it.second.second.toDouble() }.toFloat()
         if (totalWeight <= 0f) return emptyList()
 
-        return visible.mapIndexed { idx, h ->
-            val rawW = (baseWeights[h.id] ?: 80f) / totalWeight * availableWidth
-            val finalW = if (idx == visible.lastIndex) {
-                val prevSum = visible.dropLast(1).sumOf {
-                    ((baseWeights[it.id] ?: 80f) / totalWeight * availableWidth).toDouble()
+        return combined.mapIndexed { idx, (id, labelAndW) ->
+            val rawW = labelAndW.second / totalWeight * availableWidth
+            val finalW = if (idx == combined.lastIndex) {
+                val prevSum = combined.dropLast(1).sumOf {
+                    (it.second.second / totalWeight * availableWidth).toDouble()
                 }.toFloat()
                 availableWidth - prevSum
             } else {
                 rawW
             }
             Report33ColumnSpec(
-                id = h.id,
-                label = h.label.ifBlank { h.id },
+                id = id,
+                label = labelAndW.first,
                 widthPt = finalW
             )
         }

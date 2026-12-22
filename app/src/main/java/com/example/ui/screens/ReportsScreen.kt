@@ -102,6 +102,9 @@ import com.example.ui.components.PickableValue
 import com.example.ui.components.PreExportWarningDialog
 import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.pinchToZoom
+import com.example.ui.components.ExtraColumnTableCell
+import com.example.ui.components.highlightAccentColor
+import com.example.ui.components.highlightRowBgColor
 import com.example.ui.components.rememberHairlineDp
 import com.example.ui.components.syncedHorizontalOffset
 import com.example.ui.theme.ColHeaderTone
@@ -125,6 +128,7 @@ fun ReportsScreen(
     onOpenTokensFix: () -> Unit,
     onSaveHistory: () -> Unit,
     onOpenHistoryBackup: () -> Unit,
+    onReport33CustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
     onZoomChange: (Float) -> Unit
 ) {
     val extra = LocalToolkitColors.current
@@ -176,6 +180,9 @@ fun ReportsScreen(
             if (map["compensated"]?.visible ?: true) sum += 66f
             if (map["reason"]?.visible ?: true) sum += 96f
             if (map["remarks"]?.visible ?: true) sum += 190f
+            val extraCount = state.config.report33ExtraColumns.count { it.visible }
+            sum += extraCount * 76f
+            if (state.report33Highlights.values.any { it.message.isNotBlank() }) sum += 110f
             sum.coerceAtLeast(102f)
         }
     }
@@ -430,6 +437,10 @@ fun ReportsScreen(
                         rows = state.report33Rows,
                         feeders = state.feeders,
                         headers = state.config.report33Headers,
+                        extraColumns = state.config.report33ExtraColumns,
+                        rawCustomCells = state.report33CustomCells,
+                        highlights = state.report33Highlights,
+                        onCustomCellChange = onReport33CustomCellChange,
                         appS = appS,
                         sheetS = sheetS,
                         rawSheetZoom = state.sheetZoomScale,
@@ -1385,6 +1396,10 @@ private fun Report33TableView(
     rows: List<Report33Row>,
     feeders: List<FeederRow>,
     headers: List<Report33HeaderConfig>,
+    extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList(),
+    rawCustomCells: Map<String, Map<String, String>> = emptyMap(),
+    highlights: Map<String, com.example.core.model.HighlightResult> = emptyMap(),
+    onCustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
     appS: Float,
     sheetS: Float,
     rawSheetZoom: Float,
@@ -1392,6 +1407,9 @@ private fun Report33TableView(
 ) {
     val extra = LocalToolkitColors.current
     val hairline = rememberHairlineDp()
+    var activeEditKey by remember { mutableStateOf<String?>(null) }
+    val visibleExtraCols = remember(extraColumns) { extraColumns.filter { it.visible } }
+    val hasHlNote = highlights.values.any { it.message.isNotBlank() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         ReportCardHeader(
@@ -1434,6 +1452,8 @@ private fun Report33TableView(
         val compW = (66f * sheetS).dp
         val reasonW = (96f * sheetS).dp
         val remarksW = (190f * sheetS).dp
+        val extraColW = (76f * sheetS).dp
+        val hlNoteW = (110f * sheetS).dp
         val hdrH = (30f * sheetS).dp
         val minRowH = (30f * sheetS).dp
         val hdrFont = (8f * sheetS).sp
@@ -1489,6 +1509,14 @@ private fun Report33TableView(
                 if (showRemarks) PickableValue(TokenDataAddress(TokenSources.REPORT33, "remarks", displayLabel = "33 kV Report > Remarks", isColumnHeader = true)) {
                     RegSingleTallHeader(headerLabels["remarks"]?.ifBlank { "Remarks" } ?: "Remarks", remarksW, hdrH, hdrFont, extra.colCheck, hairline, alignStart = true)
                 }
+                visibleExtraCols.forEach { col ->
+                    PickableValue(TokenDataAddress(TokenSources.REPORT33, "extra:${col.id}", displayLabel = "33 kV Report > ${col.label}", isColumnHeader = true)) {
+                        RegSingleTallHeader(col.label, extraColW, hdrH, hdrFont, extra.colSe, hairline, alignStart = true)
+                    }
+                }
+                if (hasHlNote) {
+                    RegSingleTallHeader("Note", hlNoteW, hdrH, hdrFont, extra.colFlag, hairline, alignStart = true)
+                }
             }
         }
 
@@ -1514,15 +1542,17 @@ private fun Report33TableView(
             ) { _, row ->
                 val isFull = row.actualSupply == "24"
                 val isZero = row.actualSupply == "0"
+                val hl = highlights[row.cbNo]
                 val matchedFeeder = feeders.firstOrNull { compareCb(it.cbNo, row.cbNo) == 0 }
                 val feederId = matchedFeeder?.id.orEmpty()
                 val feederName = matchedFeeder?.name?.takeIf { it.isNotBlank() } ?: row.feederDisplay.ifBlank { "CB-${row.cbNo}" }
+                val rowBg = if (hl != null) highlightRowBgColor(hl.color) else MaterialTheme.colorScheme.surface
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = minRowH)
-                        .background(MaterialTheme.colorScheme.surface),
+                        .background(rowBg),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (showSub) {
@@ -1606,6 +1636,49 @@ private fun Report33TableView(
                                             fontSize = cellFont,
                                             lineHeight = (cellFont.value + 3f).sp,
                                             color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            visibleExtraCols.forEach { col ->
+                                val rawVal = rawCustomCells[row.cbNo]?.get(col.id).orEmpty()
+                                val displayVal = row.customValues[col.id] ?: rawVal
+                                val eKey = "r33:${row.cbNo}:x:${col.id}"
+                                PickableValue(TokenDataAddress(TokenSources.REPORT33, "extra:${col.id}", feederId, row.cbNo, "33 kV Report > $feederName > ${col.label}", displayVal)) {
+                                    ExtraColumnTableCell(
+                                        cellKey = eKey,
+                                        column = col,
+                                        value = if (col.kind == com.example.core.model.ExtraColKind.CALCULATED) displayVal else rawVal,
+                                        width = extraColW,
+                                        height = minRowH,
+                                        fontSp = cellFont,
+                                        cellPad = (6f * sheetS).dp,
+                                        hairline = hairline,
+                                        borderColor = borderColor,
+                                        maxLines = 2,
+                                        isEditing = activeEditKey == eKey,
+                                        onStartEdit = { activeEditKey = eKey },
+                                        onStopEdit = { if (activeEditKey == eKey) activeEditKey = null },
+                                        onValueChange = { onCustomCellChange(row.cbNo, col.id, it) }
+                                    )
+                                }
+                            }
+                            if (hasHlNote) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(hlNoteW)
+                                        .heightIn(min = minRowH)
+                                        .border(hairline, borderColor)
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (hl != null && hl.message.isNotBlank()) {
+                                        Text(
+                                            text = hl.message,
+                                            fontSize = (8f * sheetS).sp,
+                                            color = highlightAccentColor(hl.color),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }

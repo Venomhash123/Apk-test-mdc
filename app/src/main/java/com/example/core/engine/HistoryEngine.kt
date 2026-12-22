@@ -15,11 +15,12 @@ object HistoryEngine {
         feeders: List<FeederRow>,
         config: ToolkitConfig,
         savedAtIso: String,
-        newId: String = "hist-${System.nanoTime()}"
+        newId: String = "hist-${System.nanoTime()}",
+        report33CustomCells: Map<String, Map<String, String>> = emptyMap()
     ): List<HistoryEntry> {
         val cleanDate = date.trim()
-        val nonEmptyEvents = events.filter { !it.isCompletelyBlank() }
-        val validationSummary = summarizeValidation(nonEmptyEvents, feeders, config)
+        val nonEmptyEvents = events.filter { !it.isCompletelyBlank() || it.hasCustomValues() }
+        val validationSummary = summarizeValidation(nonEmptyEvents.filter { !it.isCompletelyBlank() }, feeders, config)
         val normalizedMode = if (mode.trim().equals("R", ignoreCase = true)) "R" else "E"
 
         val existingForDate = existing.firstOrNull { it.date.trim() == cleanDate }
@@ -32,7 +33,8 @@ object HistoryEngine {
             validEventCount = validationSummary.validCount,
             events = nonEmptyEvents,
             feeders = feeders,
-            extraJson = existingForDate?.extraJson.orEmpty()
+            extraJson = existingForDate?.extraJson.orEmpty(),
+            report33CustomCells = report33CustomCells
         )
 
         val withoutSameDate = existing.filterNot { it.date.trim() == cleanDate }

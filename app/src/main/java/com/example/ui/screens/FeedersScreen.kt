@@ -70,8 +70,11 @@ import com.example.core.model.FeederRow
 import com.example.ui.ToolkitUiState
 import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ExtraColumnTableCell
 import com.example.ui.components.PickableValue
 import com.example.ui.components.TokenDataAddress
+import com.example.ui.components.highlightAccentColor
+import com.example.ui.components.highlightRowBgColor
 import com.example.ui.components.pinchToZoom
 import com.example.ui.components.rememberHairlineDp
 import com.example.ui.components.syncedHorizontalOffset
@@ -86,6 +89,7 @@ fun FeedersScreen(
     state: ToolkitUiState,
     onAddFeeder: () -> Unit,
     onUpdateFeeder: (String, (FeederRow) -> FeederRow) -> Unit,
+    onCustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteFeeder: (String) -> Unit,
     onResetDefaults: () -> Unit,
     countEventsUsingCb: (String) -> Int,
@@ -124,8 +128,15 @@ fun FeedersScreen(
     val headerFontSp = (8f * sheetS).sp
     val cellFontSp = (fdLayout.fontSizeSp.coerceIn(7f, 18f) * sheetS).sp
     val cellMaxLines = if (fdLayout.wrapText) 2 else 1
+    val visibleExtraCols = remember(state.config.feedersExtraColumns) {
+        state.config.feedersExtraColumns.filter { it.visible }
+    }
+    val hasFeederHlMsg = state.feederHighlights.values.any { it.message.isNotBlank() }
+    val hlNoteW = (110f * sheetS).dp
+    val extraColW = (76f * sheetS).dp
     val cellPad = (6f * sheetS).dp
-    val totalBaseWidthDp = cbBase + kvBase + nameBase + hide33Base + jbBase + delBase
+    val totalBaseWidthDp = cbBase + kvBase + nameBase + hide33Base + jbBase + delBase +
+        (visibleExtraCols.size * 76f) + (if (hasFeederHlMsg) 110f else 0f)
 
     val cardPad = (8f * appS).dp
     val cardGap = (8f * appS).dp
@@ -309,6 +320,14 @@ fun FeedersScreen(
                         PickableValue(TokenDataAddress(TokenSources.FEEDERS, "isJackBus", displayLabel = "Feeders > Sabhi > Jack Bus", isColumnHeader = true)) {
                             FeederHeaderCell(stringResource(R.string.col_feeder_jack_bus_long), jbW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
                         }
+                        visibleExtraCols.forEach { col ->
+                            PickableValue(TokenDataAddress(TokenSources.FEEDERS, "extra:${col.id}", displayLabel = "Feeders > Sabhi > ${col.label}", isColumnHeader = true)) {
+                                FeederHeaderCell(col.label, extraColW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
+                            }
+                        }
+                        if (hasFeederHlMsg) {
+                            FeederHeaderCell("Note", hlNoteW, headerH, headerFontSp, cellPad, extra.colCheck, hairline)
+                        }
                         FeederHeaderCell("", delW, headerH, headerFontSp, cellPad, extra.colType, hairline)
                     }
                 }
@@ -335,10 +354,12 @@ fun FeedersScreen(
                         contentType = { _, _ -> "feeder_row" }
                     ) { index, feeder ->
                         val isJackBus = feeder.isJackBus.trim().equals("Y", ignoreCase = true)
-                        val rowBg = if (isJackBus) {
-                            extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.45f else 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
+                        val hl = state.feederHighlights[feeder.id]
+                        val extraMap = state.feederExtraValues[feeder.id] ?: feeder.customValues
+                        val rowBg = when {
+                            hl != null -> highlightRowBgColor(hl.color)
+                            isJackBus -> extra.jackBusBadgeBg.copy(alpha = if (extra.isDark) 0.45f else 0.55f)
+                            else -> MaterialTheme.colorScheme.surface
                         }
 
                         Row(
@@ -355,9 +376,10 @@ fun FeedersScreen(
                                 modifier = Modifier
                                     .width(cbW)
                                     .height(rowH)
-                                    .background(if (isJackBus) rowBg else extra.frozenColBg)
+                                    .background(if (isJackBus || hl != null) rowBg else extra.frozenColBg)
                             ) {
-                                FeederTextCell(
+                                Box(modifier = Modifier.width(cbW).height(rowH)) {
+                                    FeederTextCell(
                                     cellKey = cbKey,
                                     value = feeder.cbNo,
                                     width = cbW,
@@ -378,6 +400,16 @@ fun FeedersScreen(
                                         onUpdateFeeder(feeder.id) { it.copy(cbNo = newVal) }
                                     }
                                 )
+                                if (hl != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .width((2f * sheetS).dp)
+                                            .height(rowH)
+                                            .background(highlightAccentColor(hl.color))
+                                    )
+                                }
+                                }
                             }
 
                             Box(
@@ -482,6 +514,50 @@ fun FeedersScreen(
                                                 color = if (isJackBus) extra.jackBusBadgeText
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        }
+                                    }
+
+                                    visibleExtraCols.forEach { col ->
+                                        val valStr = extraMap[col.id] ?: feeder.customValues[col.id].orEmpty()
+                                        val eKey = "${feeder.id}:x:${col.id}"
+                                        PickableValue(TokenDataAddress(TokenSources.FEEDERS, "extra:${col.id}", feeder.id, feeder.cbNo, "Feeders > $fDisplay > ${col.label}", valStr)) {
+                                            ExtraColumnTableCell(
+                                                cellKey = eKey,
+                                                column = col,
+                                                value = valStr,
+                                                width = extraColW,
+                                                height = rowH,
+                                                fontSp = cellFontSp,
+                                                cellPad = cellPad,
+                                                hairline = hairline,
+                                                borderColor = borderColor,
+                                                maxLines = cellMaxLines,
+                                                isEditing = activeEditKey == eKey,
+                                                onStartEdit = { activeEditKey = eKey },
+                                                onStopEdit = { if (activeEditKey == eKey) activeEditKey = null },
+                                                onValueChange = { onCustomCellChange(feeder.id, col.id, it) }
+                                            )
+                                        }
+                                    }
+
+                                    if (hasFeederHlMsg) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(hlNoteW)
+                                                .height(rowH)
+                                                .border(hairline, borderColor)
+                                                .padding(horizontal = cellPad),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (hl != null && hl.message.isNotBlank()) {
+                                                Text(
+                                                    text = hl.message,
+                                                    fontSize = (8f * sheetS).sp,
+                                                    color = highlightAccentColor(hl.color),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
 

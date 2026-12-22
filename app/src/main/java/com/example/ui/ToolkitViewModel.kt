@@ -22,7 +22,11 @@ import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
+import com.example.core.model.ExtraColumnConfig
+import com.example.core.model.ExtraTarget
 import com.example.core.model.FeederRow
+import com.example.core.model.HighlightResult
+import com.example.core.model.HighlightRuleConfig
 import com.example.core.model.HistoryEntry
 import com.example.core.model.RegisterBlock
 import com.example.core.model.RegisterHeaderConfig
@@ -76,7 +80,8 @@ private data class CalcInputs(
     val mode: String,
     val events: List<EventRow>,
     val feeders: List<FeederRow>,
-    val config: ToolkitConfig
+    val config: ToolkitConfig,
+    val report33CustomCells: Map<String, Map<String, String>>
 )
 
 data class ToolkitUiState(
@@ -100,7 +105,13 @@ data class ToolkitUiState(
     val errorCount: Int = 0,
     val history: List<HistoryEntry> = emptyList(),
     val askSaveHistory: Boolean = true,
-    val preservedBackupRawJson: String = "{}"
+    val preservedBackupRawJson: String = "{}",
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap(),
+    val eventHighlights: Map<String, HighlightResult> = emptyMap(),
+    val feederHighlights: Map<String, HighlightResult> = emptyMap(),
+    val report33Highlights: Map<String, HighlightResult> = emptyMap(),
+    val eventExtraValues: Map<String, Map<String, String>> = emptyMap(),
+    val feederExtraValues: Map<String, Map<String, String>> = emptyMap()
 )
 
 fun getTodayMmDdYyyy(): String {
@@ -120,7 +131,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val saved = storage.load()
             val output = withContext(Dispatchers.Default) {
-                evaluateWorkbook(saved.mode, saved.events, saved.feeders, saved.config)
+                evaluateWorkbook(saved.mode, saved.events, saved.feeders, saved.config, saved.report33CustomCells)
             }
             _uiState.value = ToolkitUiState(
                 isLoaded = true,
@@ -144,7 +155,13 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 errorCount = output.errorCount,
                 history = saved.history,
                 askSaveHistory = saved.askSaveHistory,
-                preservedBackupRawJson = saved.preservedBackupRawJson
+                preservedBackupRawJson = saved.preservedBackupRawJson,
+                report33CustomCells = saved.report33CustomCells,
+                eventHighlights = output.eventHighlights,
+                feederHighlights = output.feederHighlights,
+                report33Highlights = output.report33Highlights,
+                eventExtraValues = output.eventExtraValues,
+                feederExtraValues = output.feederExtraValues
             )
             observeForEvaluation()
             observeForPersistence()
@@ -154,12 +171,18 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
     private fun observeForEvaluation() {
         viewModelScope.launch {
             _uiState
-                .map { CalcInputs(it.mode, it.events, it.feeders, it.config) }
+                .map { CalcInputs(it.mode, it.events, it.feeders, it.config, it.report33CustomCells) }
                 .distinctUntilChanged()
                 .drop(1)
                 .collectLatest { inputs ->
                     val output = withContext(Dispatchers.Default) {
-                        evaluateWorkbook(inputs.mode, inputs.events, inputs.feeders, inputs.config)
+                        evaluateWorkbook(
+                            inputs.mode,
+                            inputs.events,
+                            inputs.feeders,
+                            inputs.config,
+                            inputs.report33CustomCells
+                        )
                     }
                     _uiState.update { state ->
                         state.copy(
@@ -167,7 +190,12 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                             registerBlocks = output.registerBlocks,
                             report33Rows = output.report33Rows,
                             validCount = output.validCount,
-                            errorCount = output.errorCount
+                            errorCount = output.errorCount,
+                            eventHighlights = output.eventHighlights,
+                            feederHighlights = output.feederHighlights,
+                            report33Highlights = output.report33Highlights,
+                            eventExtraValues = output.eventExtraValues,
+                            feederExtraValues = output.feederExtraValues
                         )
                     }
                 }
@@ -190,7 +218,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                         config = state.config,
                         history = state.history,
                         askSaveHistory = state.askSaveHistory,
-                        preservedBackupRawJson = state.preservedBackupRawJson
+                        preservedBackupRawJson = state.preservedBackupRawJson,
+                        report33CustomCells = state.report33CustomCells
                     )
                 }
                 .distinctUntilChanged()
@@ -460,7 +489,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 events = state.events,
                 feeders = state.feeders,
                 config = state.config,
-                savedAtIso = savedAt
+                savedAtIso = savedAt,
+                report33CustomCells = state.report33CustomCells
             )
             state.copy(history = nextHistory)
         }
@@ -474,6 +504,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 mode = if (entry.mode == "R") "R" else "E",
                 events = padded,
                 feeders = entry.feeders.ifEmpty { state.feeders },
+                report33CustomCells = entry.report33CustomCells,
                 activeTab = MainTab.EVENTS
             )
         }
@@ -504,7 +535,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             config = state.config,
             history = state.history,
             askSaveHistory = state.askSaveHistory,
-            preservedRawJson = state.preservedBackupRawJson
+            preservedRawJson = state.preservedBackupRawJson,
+            report33CustomCells = state.report33CustomCells
         )
         val baseJson = BackupCodec.exportBackup(payload, now)
         val rootObj = PureJson.parse(baseJson).asObj() ?: return@withContext baseJson
@@ -546,7 +578,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 config = p.config,
                 history = p.history,
                 askSaveHistory = p.askSaveHistory,
-                preservedBackupRawJson = p.preservedRawJson
+                preservedBackupRawJson = p.preservedRawJson,
+                report33CustomCells = p.report33CustomCells
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -651,6 +684,68 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // ---- Extra Columns & Highlight Rules (Phase 9) ----
+
+    fun updateEventCustomCell(rowId: String, colId: String, value: String) {
+        _uiState.update { state ->
+            val updated = state.events.map { row ->
+                if (row.id != rowId) return@map row
+                val next = LinkedHashMap(row.customValues)
+                if (value.isEmpty()) next.remove(colId) else next[colId] = value
+                row.copy(customValues = next)
+            }
+            state.copy(events = updated)
+        }
+    }
+
+    fun updateFeederCustomCell(feederId: String, colId: String, value: String) {
+        _uiState.update { state ->
+            val updated = state.feeders.map { fd ->
+                if (fd.id != feederId) return@map fd
+                val next = LinkedHashMap(fd.customValues)
+                if (value.isEmpty()) next.remove(colId) else next[colId] = value
+                fd.copy(customValues = next)
+            }
+            state.copy(feeders = updated)
+        }
+    }
+
+    fun updateReport33CustomCell(cbNo: String, colId: String, value: String) {
+        val cleanCb = cbNo.trim()
+        if (cleanCb.isEmpty()) return
+        _uiState.update { state ->
+            val outer = LinkedHashMap(state.report33CustomCells)
+            val inner = LinkedHashMap(outer[cleanCb].orEmpty())
+            if (value.isEmpty()) inner.remove(colId) else inner[colId] = value
+            if (inner.isEmpty()) outer.remove(cleanCb) else outer[cleanCb] = inner
+            state.copy(report33CustomCells = outer)
+        }
+    }
+
+    fun updateExtraColumns(target: ExtraTarget, columns: List<ExtraColumnConfig>) {
+        _uiState.update { state ->
+            val cfg = state.config
+            val nextCfg = when (target) {
+                ExtraTarget.EVENTS -> cfg.copy(eventsExtraColumns = columns)
+                ExtraTarget.FEEDERS -> cfg.copy(feedersExtraColumns = columns)
+                ExtraTarget.REPORT33 -> cfg.copy(report33ExtraColumns = columns)
+            }
+            state.copy(config = nextCfg)
+        }
+    }
+
+    fun updateHighlightRules(target: ExtraTarget, rules: List<HighlightRuleConfig>) {
+        _uiState.update { state ->
+            val cfg = state.config
+            val nextCfg = when (target) {
+                ExtraTarget.EVENTS -> cfg.copy(eventsHighlightRules = rules)
+                ExtraTarget.FEEDERS -> cfg.copy(feedersHighlightRules = rules)
+                ExtraTarget.REPORT33 -> cfg.copy(report33HighlightRules = rules)
+            }
+            state.copy(config = nextCfg)
+        }
+    }
+
     // ---- Custom Tokens (Phase 7) ----
 
     fun saveCustomToken(token: CustomTokenConfig): String? {
@@ -728,6 +823,21 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 places.add("Token {${other.key}}")
             }
         }
+        val cleanKey = tokenKey.trim()
+        listOf(
+            "Events extra col" to state.config.eventsExtraColumns,
+            "Feeders extra col" to state.config.feedersExtraColumns,
+            "33 kV extra col" to state.config.report33ExtraColumns
+        ).forEach { (prefix, cols) ->
+            for (c in cols) {
+                val calc = c.calc ?: continue
+                if (calc.operandBMode == com.example.core.model.CalcOperandMode.TOKEN &&
+                    calc.tokenKeyB.trim().removePrefix("{").removeSuffix("}").equals(cleanKey, ignoreCase = true)
+                ) {
+                    places.add("$prefix: ${c.label.ifBlank { c.id }}")
+                }
+            }
+        }
         return places
     }
 
@@ -746,7 +856,13 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     registerHeaders = defaults.registerHeaders,
                     customRegisterColumns = defaults.customRegisterColumns,
                     eventsLayout = defaults.eventsLayout,
-                    feedersLayout = defaults.feedersLayout
+                    feedersLayout = defaults.feedersLayout,
+                    eventsExtraColumns = defaults.eventsExtraColumns,
+                    feedersExtraColumns = defaults.feedersExtraColumns,
+                    report33ExtraColumns = defaults.report33ExtraColumns,
+                    eventsHighlightRules = defaults.eventsHighlightRules,
+                    feedersHighlightRules = defaults.feedersHighlightRules,
+                    report33HighlightRules = defaults.report33HighlightRules
                 )
             )
         }

@@ -30,7 +30,8 @@ data class PersistedToolkitState(
     val config: ToolkitConfig = DefaultConfig.create(),
     val history: List<HistoryEntry> = emptyList(),
     val askSaveHistory: Boolean = true,
-    val preservedBackupRawJson: String = "{}"
+    val preservedBackupRawJson: String = "{}",
+    val report33CustomCells: Map<String, Map<String, String>> = emptyMap()
 )
 
 fun currentIsoTimestamp(): String {
@@ -102,7 +103,8 @@ class ToolkitStorage(context: Context) {
                 config = payload.config,
                 history = payload.history,
                 askSaveHistory = payload.askSaveHistory,
-                preservedBackupRawJson = cleanedPreserved
+                preservedBackupRawJson = cleanedPreserved,
+                report33CustomCells = payload.report33CustomCells
             )
         } catch (_: Exception) {
             PersistedToolkitState()
@@ -121,7 +123,8 @@ class ToolkitStorage(context: Context) {
                 config = state.config,
                 history = state.history,
                 askSaveHistory = state.askSaveHistory,
-                preservedRawJson = state.preservedBackupRawJson
+                preservedRawJson = state.preservedBackupRawJson,
+                report33CustomCells = state.report33CustomCells
             )
             val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
             val obj = PureJson.parse(baseJson).asObj() ?: return@withContext

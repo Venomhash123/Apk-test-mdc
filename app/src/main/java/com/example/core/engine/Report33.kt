@@ -382,21 +382,131 @@ fun evaluateWorkbook(
     mode: String,
     events: List<EventRow>,
     feeders: List<FeederRow>,
-    config: ToolkitConfig = DefaultConfig.create()
+    config: ToolkitConfig = DefaultConfig.create(),
+    report33CustomCells: Map<String, Map<String, String>> = emptyMap()
 ): WorkbookOutput {
     val isReportMode = mode.trim().equals("R", ignoreCase = true)
-    val validatedEvents = validateEvents(events, feeders, config)
-    val validEvents = toParsedValidEvents(validatedEvents)
-    val errorCount = validatedEvents.count { !it.isEmpty && !it.isValid }
+    val baseValidated = validateEvents(events, feeders, config)
+    val eventsById = events.associateBy { it.id }
+
+    // Evaluate Events extra columns & highlight rules AFTER built-in validation
+    val needsEventTokenCtx = config.eventsExtraColumns.any {
+        it.kind == com.example.core.model.ExtraColKind.CALCULATED &&
+            it.calc?.operandBMode == com.example.core.model.CalcOperandMode.TOKEN
+    } && config.customTokens.isNotEmpty()
+    val preTokenCtx = if (needsEventTokenCtx) {
+        TokenEvalContext(
+            date = "",
+            mode = if (isReportMode) "R" else "E",
+            feeders = feeders,
+            validatedEvents = baseValidated,
+            registerBlocks = emptyList(),
+            report33Rows = emptyList(),
+            errorCount = baseValidated.count { !it.isEmpty && !it.isValid }
+        )
+    } else {
+        null
+    }
+
+    val eventHighlights = LinkedHashMap<String, com.example.core.model.HighlightResult>()
+    val eventExtraValues = LinkedHashMap<String, Map<String, String>>()
+    val finalValidated = if (config.eventsExtraColumns.isEmpty() && config.eventsHighlightRules.isEmpty()) {
+        baseValidated
+    } else {
+        baseValidated.map { ve ->
+            val row = eventsById[ve.id] ?: return@map ve
+            if (row.isCompletelyBlank() && !row.hasCustomValues()) return@map ve
+            val (fields, extraMap) = ExtraAndHighlightEngine.computeEventExtraValues(
+                row = row,
+                validation = ve,
+                extraCols = config.eventsExtraColumns,
+                customTokens = config.customTokens,
+                tokenContext = preTokenCtx
+            )
+            if (extraMap.isNotEmpty()) {
+                eventExtraValues[row.id] = extraMap
+            }
+            val hl = ExtraAndHighlightEngine.evaluateHighlightRules(
+                rules = config.eventsHighlightRules,
+                fields = fields,
+                allowCountAsError = true
+            )
+            if (hl != null) {
+                eventHighlights[row.id] = hl
+                if (hl.countAsError) {
+                    val combinedMsg = ExtraAndHighlightEngine.joinMessages(
+                        ve.checkMessage,
+                        hl.message.ifBlank { "Highlight error" }
+                    )
+                    return@map ve.copy(
+                        isValid = false,
+                        checkMessage = combinedMsg
+                    )
+                }
+            }
+            ve
+        }
+    }
+
+    val validEvents = toParsedValidEvents(finalValidated)
+    val errorCount = finalValidated.count { !it.isEmpty && !it.isValid }
+
+    // Evaluate Feeders extra columns & highlight rules
+    val feederHighlights = LinkedHashMap<String, com.example.core.model.HighlightResult>()
+    val feederExtraValues = LinkedHashMap<String, Map<String, String>>()
+    val needsFeederTokenCtx = config.feedersExtraColumns.any {
+        it.kind == com.example.core.model.ExtraColKind.CALCULATED &&
+            it.calc?.operandBMode == com.example.core.model.CalcOperandMode.TOKEN
+    } && config.customTokens.isNotEmpty()
+    val feederPreTokenCtx = if (needsFeederTokenCtx) {
+        preTokenCtx ?: TokenEvalContext(
+            date = "",
+            mode = if (isReportMode) "R" else "E",
+            feeders = feeders,
+            validatedEvents = finalValidated,
+            registerBlocks = emptyList(),
+            report33Rows = emptyList(),
+            errorCount = errorCount
+        )
+    } else {
+        null
+    }
+
+    if (config.feedersExtraColumns.isNotEmpty() || config.feedersHighlightRules.isNotEmpty()) {
+        for (feeder in feeders) {
+            val (fields, extraMap) = ExtraAndHighlightEngine.computeFeederExtraValues(
+                feeder = feeder,
+                extraCols = config.feedersExtraColumns,
+                customTokens = config.customTokens,
+                tokenContext = feederPreTokenCtx
+            )
+            if (extraMap.isNotEmpty()) {
+                feederExtraValues[feeder.id] = extraMap
+            }
+            val hl = ExtraAndHighlightEngine.evaluateHighlightRules(
+                rules = config.feedersHighlightRules,
+                fields = fields,
+                allowCountAsError = false
+            )
+            if (hl != null) {
+                feederHighlights[feeder.id] = hl
+            }
+        }
+    }
 
     if (!isReportMode) {
         return WorkbookOutput(
             isReportMode = false,
-            validatedEvents = validatedEvents,
+            validatedEvents = finalValidated,
             registerBlocks = emptyList(),
             report33Rows = emptyList(),
             validCount = validEvents.size,
-            errorCount = errorCount
+            errorCount = errorCount,
+            eventHighlights = eventHighlights,
+            feederHighlights = feederHighlights,
+            report33Highlights = emptyMap(),
+            eventExtraValues = eventExtraValues,
+            feederExtraValues = feederExtraValues
         )
     }
 
@@ -405,30 +515,75 @@ fun evaluateWorkbook(
         feeders = feeders,
         customColumns = config.customRegisterColumns
     )
-    val report33Rows = build33KvReport(
+    val baseReport33Rows = build33KvReport(
         validEvents = validEvents,
         feeders = feeders,
         remarksTemplates = config.remarksTemplates,
         dropdowns = config.dropdowns,
         customTokens = config.customTokens
     )
-    val hasStaticTokens = config.customRegisterColumns.any { it.visible && it.operation == com.example.core.model.CustomRegOp.STATIC && it.staticText.contains('{') }
-    val finalBlocks = if (hasStaticTokens && config.customTokens.isNotEmpty()) {
-        val ctx = TokenEvalContext(
+
+    val hasStaticTokens = config.customRegisterColumns.any {
+        it.visible && it.operation == com.example.core.model.CustomRegOp.STATIC && it.staticText.contains('{')
+    }
+    val needsReport33TokenCtx = config.report33ExtraColumns.any {
+        it.kind == com.example.core.model.ExtraColKind.CALCULATED &&
+            it.calc?.operandBMode == com.example.core.model.CalcOperandMode.TOKEN
+    }
+    val reportTokenCtx = if ((hasStaticTokens || needsReport33TokenCtx) && config.customTokens.isNotEmpty()) {
+        TokenEvalContext(
             date = "",
             mode = "R",
             feeders = feeders,
-            validatedEvents = validatedEvents,
+            validatedEvents = finalValidated,
             registerBlocks = baseBlocks,
-            report33Rows = report33Rows,
+            report33Rows = baseReport33Rows,
             errorCount = errorCount
         )
+    } else {
+        null
+    }
+
+    val report33Highlights = LinkedHashMap<String, com.example.core.model.HighlightResult>()
+    val finalReport33Rows = if (
+        config.report33ExtraColumns.isEmpty() &&
+        config.report33HighlightRules.isEmpty() &&
+        report33CustomCells.isEmpty()
+    ) {
+        baseReport33Rows
+    } else {
+        val feederByCb = feeders.associateBy { it.cbNo.trim() }
+        baseReport33Rows.map { row ->
+            val rawCells = report33CustomCells[row.cbNo]
+                ?: report33CustomCells.entries.firstOrNull { compareCb(it.key, row.cbNo) == 0 }?.value
+                ?: emptyMap()
+            val (fields, extraMap) = ExtraAndHighlightEngine.computeReport33ExtraValues(
+                row = row,
+                rawCellsForCb = rawCells,
+                extraCols = config.report33ExtraColumns,
+                customTokens = config.customTokens,
+                tokenContext = reportTokenCtx,
+                rowFeederId = feederByCb[row.cbNo.trim()]?.id
+            )
+            val hl = ExtraAndHighlightEngine.evaluateHighlightRules(
+                rules = config.report33HighlightRules,
+                fields = fields,
+                allowCountAsError = false
+            )
+            if (hl != null) {
+                report33Highlights[row.cbNo] = hl
+            }
+            if (extraMap.isEmpty()) row else row.copy(customValues = extraMap)
+        }
+    }
+
+    val finalBlocks = if (hasStaticTokens && reportTokenCtx != null) {
         buildRegisterBlocks(
             validEvents = validEvents,
             feeders = feeders,
             customColumns = config.customRegisterColumns,
             customTokens = config.customTokens,
-            tokenContext = ctx
+            tokenContext = reportTokenCtx
         )
     } else {
         baseBlocks
@@ -436,10 +591,15 @@ fun evaluateWorkbook(
 
     return WorkbookOutput(
         isReportMode = true,
-        validatedEvents = validatedEvents,
+        validatedEvents = finalValidated,
         registerBlocks = finalBlocks,
-        report33Rows = report33Rows,
+        report33Rows = finalReport33Rows,
         validCount = validEvents.size,
-        errorCount = errorCount
+        errorCount = errorCount,
+        eventHighlights = eventHighlights,
+        feederHighlights = feederHighlights,
+        report33Highlights = report33Highlights,
+        eventExtraValues = eventExtraValues,
+        feederExtraValues = feederExtraValues
     )
 }

@@ -80,9 +80,12 @@ import com.example.core.model.EventColumnKey
 import com.example.ui.ToolkitUiState
 import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.ExtraColumnTableCell
 import com.example.ui.components.FullFormsDialog
 import com.example.ui.components.OptionPickerDialog
 import com.example.ui.components.PickableValue
+import com.example.ui.components.highlightAccentColor
+import com.example.ui.components.highlightRowBgColor
 import com.example.ui.components.PickerChoice
 import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.pinchToZoom
@@ -109,6 +112,7 @@ fun EventsScreen(
     onTodayClick: () -> Unit,
     onModeChange: (String) -> Unit,
     onCellChange: (String, EventColumnKey, String) -> Unit,
+    onCustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
     onAddRow: () -> Unit,
     onClearEvents: () -> Unit,
     onLoadSampleDay: () -> Unit = {},
@@ -161,8 +165,12 @@ fun EventsScreen(
     val headerFontSp = (8f * sheetS).sp
     val cellFontSp = (evLayout.fontSizeSp.coerceIn(7f, 18f) * sheetS).sp
     val cellMaxLines = if (evLayout.wrapText) 2 else 1
+    val visibleExtraCols = remember(state.config.eventsExtraColumns) {
+        state.config.eventsExtraColumns.filter { it.visible }
+    }
+    val extraColW = (76f * sheetS).dp
     val cellPad = (6f * sheetS).dp
-    val totalBaseWidthDp = cbBase + seBase + flagBase + takBase + typeBase + sideBase + jbBase + checkBase + actionsBase
+    val totalBaseWidthDp = cbBase + seBase + flagBase + takBase + typeBase + sideBase + jbBase + checkBase + actionsBase + (visibleExtraCols.size * 76f)
 
     // Memoize card/button tokens
     val cardPad = (8f * appS).dp
@@ -578,6 +586,9 @@ fun EventsScreen(
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "jackBusCb", displayLabel = "Events > Sabhi > Jack Bus CB", isColumnHeader = true)) {
                             EventHeaderCell(rules.jackBusCb.label, jbW, headerH, headerFontSp, cellPad, extra.colJackBus, hairline)
                         }
+                        visibleExtraCols.forEach { col ->
+                            EventHeaderCell(col.label, extraColW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
+                        }
                         EventHeaderCell(stringResource(R.string.col_check), checkW, headerH, headerFontSp, cellPad, extra.colCheck, hairline)
                         EventHeaderCell(stringResource(R.string.col_actions), actionsW, headerH, headerFontSp, cellPad, extra.colActions, hairline, TextAlign.Center)
                     }
@@ -608,10 +619,21 @@ fun EventsScreen(
                         val validation = state.validationById[row.id]
                         val hasError = validation != null && !validation.isEmpty && !validation.isValid
                         val isValid = validation != null && validation.isValid
+                        val hl = state.eventHighlights[row.id]
+                        val extraMap = state.eventExtraValues[row.id] ?: row.customValues
 
-                        val rowBg = if (hasError) extra.errorRowBg else MaterialTheme.colorScheme.surface
-                        val cbBg = if (hasError) extra.errorCbBg else extra.frozenColBg
+                        val rowBg = when {
+                            hl != null -> highlightRowBgColor(hl.color)
+                            hasError -> extra.errorRowBg
+                            else -> MaterialTheme.colorScheme.surface
+                        }
+                        val cbBg = when {
+                            hl != null -> highlightRowBgColor(hl.color)
+                            hasError -> extra.errorCbBg
+                            else -> extra.frozenColBg
+                        }
                         val accentBarColor = when {
+                            hl != null -> highlightAccentColor(hl.color)
                             hasError -> extra.errorAccent
                             isValid -> extra.validBadgeText.copy(alpha = 0.65f)
                             else -> extra.gridBorder
@@ -841,6 +863,27 @@ fun EventsScreen(
                                         )
                                     }
 
+                                    visibleExtraCols.forEach { col ->
+                                        val valStr = extraMap[col.id] ?: row.customValues[col.id].orEmpty()
+                                        val eKey = "${row.id}:x:${col.id}"
+                                        ExtraColumnTableCell(
+                                            cellKey = eKey,
+                                            column = col,
+                                            value = valStr,
+                                            width = extraColW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            maxLines = cellMaxLines,
+                                            isEditing = activeEditKey == eKey,
+                                            onStartEdit = { activeEditKey = eKey },
+                                            onStopEdit = { if (activeEditKey == eKey) focusEditKey(null) },
+                                            onValueChange = { onCustomCellChange(row.id, col.id, it) }
+                                        )
+                                    }
+
                                     // H · Check (strict fixed width 140dp scaled)
                                     Box(
                                         modifier = Modifier
@@ -851,14 +894,32 @@ fun EventsScreen(
                                             .testTag("cell_check_$index"),
                                         contentAlignment = Alignment.CenterStart
                                     ) {
+                                        val hlNote = hl?.message?.trim().orEmpty()
                                         when {
-                                            hasError -> Text(
-                                                text = validation.checkMessage,
+                                            hasError -> {
+                                                val errTxt = if (hl != null && !hl.countAsError && hlNote.isNotEmpty()) {
+                                                    listOf(validation.checkMessage, hlNote).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                                                } else {
+                                                    validation.checkMessage
+                                                }
+                                                Text(
+                                                    text = errTxt,
+                                                    fontFamily = DevanagariFallbackFont,
+                                                    fontSize = (8f * sheetS).sp,
+                                                    lineHeight = (10.5f * sheetS).sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = extra.errorAccent,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            hl != null && hlNote.isNotEmpty() -> Text(
+                                                text = hlNote,
                                                 fontFamily = DevanagariFallbackFont,
                                                 fontSize = (8f * sheetS).sp,
                                                 lineHeight = (10.5f * sheetS).sp,
                                                 fontWeight = FontWeight.Medium,
-                                                color = extra.errorAccent,
+                                                color = highlightAccentColor(hl.color),
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )

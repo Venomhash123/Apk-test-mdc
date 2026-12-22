@@ -124,7 +124,8 @@ fun PdfExportDialog(
                                     rows = state.report33Rows,
                                     headers = state.config.report33Headers,
                                     output = out,
-                                    titleOverride = resolveTitle(report33TitleTpl)
+                                    titleOverride = resolveTitle(report33TitleTpl),
+                                    extraColumns = state.config.report33ExtraColumns
                                 )
                             }
                         } ?: throw IllegalStateException("Output stream unavailable")
@@ -168,7 +169,8 @@ fun PdfExportDialog(
                             date = state.date,
                             rows = state.report33Rows,
                             headers = state.config.report33Headers,
-                            titleOverride = resolveTitle(report33TitleTpl)
+                            titleOverride = resolveTitle(report33TitleTpl),
+                            extraColumns = state.config.report33ExtraColumns
                         )
                     }
                     FileProvider.getUriForFile(

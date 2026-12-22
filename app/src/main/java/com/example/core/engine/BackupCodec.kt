@@ -3,6 +3,8 @@ package com.example.core.engine
 import com.example.core.config.DefaultConfig
 import com.example.core.model.BackupPayload
 import com.example.core.model.BackupPreview
+import com.example.core.model.CalcOp
+import com.example.core.model.CalcOperandMode
 import com.example.core.model.ColumnAllowedMode
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.ColumnRulesConfig
@@ -14,7 +16,15 @@ import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
+import com.example.core.model.ExtraColCalcSpec
+import com.example.core.model.ExtraColKind
+import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.FeederRow
+import com.example.core.model.HighlightColor
+import com.example.core.model.HighlightCondition
+import com.example.core.model.HighlightJoin
+import com.example.core.model.HighlightOp
+import com.example.core.model.HighlightRuleConfig
 import com.example.core.model.HistoryEntry
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarkCustomPlaceholder
@@ -77,6 +87,8 @@ object BackupCodec {
             ?.let { HistoryEngine.sortNewestFirst(it) }
             ?: emptyList()
 
+        val report33CustomCells = parseReport33CustomCells(root.entries["report33CustomCells"]?.asObj())
+
         // Preserve ENTIRE root object (including unknown keys, tableLayout, customTabs,
         // customTabData, report33CustomCells, savedTemplate, etc.) so re-export loses nothing.
         val preservedRaw = PureJson.stringify(root)
@@ -91,7 +103,8 @@ object BackupCodec {
             config = parsedConfig.copy(feeders = feeders),
             history = history,
             askSaveHistory = askSaveHistory,
-            preservedRawJson = preservedRaw
+            preservedRawJson = preservedRaw,
+            report33CustomCells = report33CustomCells
         )
 
         BackupPreview(
@@ -128,8 +141,9 @@ object BackupCodec {
         if (!root.containsKey("customTabData")) {
             root["customTabData"] = JsonVal.Obj(LinkedHashMap())
         }
-        if (!root.containsKey("report33CustomCells")) {
-            root["report33CustomCells"] = JsonVal.Obj(LinkedHashMap())
+        val existingR33 = root["report33CustomCells"]?.asObj()
+        if (payload.report33CustomCells.isNotEmpty() || existingR33 == null) {
+            root["report33CustomCells"] = mergeReport33CustomCells(existingR33, payload.report33CustomCells)
         }
         if (!root.containsKey("savedTemplate")) {
             root["savedTemplate"] = JsonVal.Null
@@ -152,13 +166,14 @@ object BackupCodec {
                 tak = obj.entries["tak"]?.asStr().orEmpty(),
                 type = obj.entries["type"]?.asStr().orEmpty(),
                 side = obj.entries["side"]?.asStr().orEmpty(),
-                jackBusCb = obj.entries["jackBusCb"]?.asStr().orEmpty()
+                jackBusCb = obj.entries["jackBusCb"]?.asStr().orEmpty(),
+                customValues = parseStringMap(obj.entries["customValues"]?.asObj())
             )
         }
 
     private fun serializeEvents(events: List<EventRow>): JsonVal.Arr =
         JsonVal.Arr(ArrayList(events.map { ev ->
-            JsonVal.Obj(linkedMapOf(
+            val map = linkedMapOf<String, JsonVal>(
                 "id" to JsonVal.Str(ev.id),
                 "cbNo" to JsonVal.Str(ev.cbNo),
                 "se" to JsonVal.Str(ev.se),
@@ -167,7 +182,11 @@ object BackupCodec {
                 "type" to JsonVal.Str(ev.type),
                 "side" to JsonVal.Str(ev.side),
                 "jackBusCb" to JsonVal.Str(ev.jackBusCb)
-            ))
+            )
+            if (ev.customValues.isNotEmpty()) {
+                map["customValues"] = serializeStringMap(ev.customValues)
+            }
+            JsonVal.Obj(map)
         }))
 
     private fun parseFeeders(arr: JsonVal.Arr): List<FeederRow> =
@@ -179,20 +198,25 @@ object BackupCodec {
                 kv = obj.entries["kv"]?.asStr().orEmpty(),
                 name = obj.entries["name"]?.asStr().orEmpty(),
                 hideIn33kV = obj.entries["hideIn33kV"]?.asStr().orEmpty(),
-                isJackBus = obj.entries["isJackBus"]?.asStr().orEmpty()
+                isJackBus = obj.entries["isJackBus"]?.asStr().orEmpty(),
+                customValues = parseStringMap(obj.entries["customValues"]?.asObj())
             )
         }
 
     private fun serializeFeeders(feeders: List<FeederRow>): JsonVal.Arr =
         JsonVal.Arr(ArrayList(feeders.map { fd ->
-            JsonVal.Obj(linkedMapOf(
+            val map = linkedMapOf<String, JsonVal>(
                 "id" to JsonVal.Str(fd.id),
                 "cbNo" to JsonVal.Str(fd.cbNo),
                 "kv" to JsonVal.Str(fd.kv),
                 "name" to JsonVal.Str(fd.name),
                 "hideIn33kV" to JsonVal.Str(fd.hideIn33kV),
                 "isJackBus" to JsonVal.Str(fd.isJackBus)
-            ))
+            )
+            if (fd.customValues.isNotEmpty()) {
+                map["customValues"] = serializeStringMap(fd.customValues)
+            }
+            JsonVal.Obj(map)
         }))
 
     private fun parseHistory(arr: JsonVal.Arr): List<HistoryEntry> =
@@ -200,7 +224,11 @@ object BackupCodec {
             val obj = item.asObj() ?: return@mapIndexedNotNull null
             val events = obj.entries["events"]?.asArr()?.let { parseEvents(it) } ?: emptyList()
             val feeders = obj.entries["feeders"]?.asArr()?.let { parseFeeders(it) } ?: emptyList()
-            val knownKeys = setOf("id", "date", "savedAt", "mode", "eventCount", "validEventCount", "events", "feeders")
+            val r33Cells = parseReport33CustomCells(obj.entries["report33CustomCells"]?.asObj())
+            val knownKeys = setOf(
+                "id", "date", "savedAt", "mode", "eventCount", "validEventCount",
+                "events", "feeders"
+            )
             val extras = LinkedHashMap<String, String>()
             for ((k, v) in obj.entries) {
                 if (k !in knownKeys) {
@@ -212,11 +240,12 @@ object BackupCodec {
                 date = obj.entries["date"]?.asStr().orEmpty(),
                 savedAt = obj.entries["savedAt"]?.asStr().orEmpty(),
                 mode = obj.entries["mode"]?.asStr()?.trim()?.uppercase()?.let { if (it == "R") "R" else "E" } ?: "E",
-                eventCount = obj.entries["eventCount"]?.asInt() ?: events.count { !it.isCompletelyBlank() },
+                eventCount = obj.entries["eventCount"]?.asInt() ?: events.count { !it.isCompletelyBlank() || it.hasCustomValues() },
                 validEventCount = obj.entries["validEventCount"]?.asInt() ?: 0,
                 events = events,
                 feeders = feeders,
-                extraJson = extras
+                extraJson = extras,
+                report33CustomCells = r33Cells
             )
         }
 
@@ -241,8 +270,9 @@ object BackupCodec {
             if (!map.containsKey("customTabData")) {
                 map["customTabData"] = JsonVal.Obj(LinkedHashMap())
             }
-            if (!map.containsKey("report33CustomCells")) {
-                map["report33CustomCells"] = JsonVal.Obj(LinkedHashMap())
+            val existingHistR33 = map["report33CustomCells"]?.asObj()
+            if (h.report33CustomCells.isNotEmpty() || existingHistR33 == null) {
+                map["report33CustomCells"] = mergeReport33CustomCells(existingHistR33, h.report33CustomCells)
             }
             JsonVal.Obj(map)
         }))
@@ -350,6 +380,12 @@ object BackupCodec {
         val maxEvents = studioObj?.entries?.get("eventsMaxRows")?.asInt()?.coerceAtLeast(12) ?: defaults.eventsMaxRows
         val maxFeeders = studioObj?.entries?.get("feedersMaxRows")?.asInt()?.coerceAtLeast(1) ?: defaults.feedersMaxRows
         val customTokens = parseCustomTokens(studioObj?.entries?.get("customTokens")?.asArr())
+        val eventsExtraCols = parseExtraColumns(studioObj?.entries?.get("eventsExtraColumns")?.asArr())
+        val feedersExtraCols = parseExtraColumns(studioObj?.entries?.get("feedersExtraColumns")?.asArr())
+        val report33ExtraCols = parseExtraColumns(studioObj?.entries?.get("report33ExtraColumns")?.asArr())
+        val eventsHighlightRules = parseHighlightRules(studioObj?.entries?.get("eventsHighlightRules")?.asArr())
+        val feedersHighlightRules = parseHighlightRules(studioObj?.entries?.get("feedersHighlightRules")?.asArr())
+        val report33HighlightRules = parseHighlightRules(studioObj?.entries?.get("report33HighlightRules")?.asArr())
 
         return ToolkitConfig(
             feeders = defaults.feeders,
@@ -367,7 +403,13 @@ object BackupCodec {
             textTemplates = parsedTextTemplates,
             activeTextTemplateId = activeTplId,
             eventsLayout = eventsLayout,
-            feedersLayout = feedersLayout
+            feedersLayout = feedersLayout,
+            eventsExtraColumns = eventsExtraCols,
+            feedersExtraColumns = feedersExtraCols,
+            report33ExtraColumns = report33ExtraCols,
+            eventsHighlightRules = eventsHighlightRules,
+            feedersHighlightRules = feedersHighlightRules,
+            report33HighlightRules = report33HighlightRules
         )
     }
 
@@ -442,6 +484,12 @@ object BackupCodec {
             "feeders" to serializeTableLayout(config.feedersLayout)
         ))
         studioMap["customTokens"] = serializeCustomTokens(config.customTokens)
+        studioMap["eventsExtraColumns"] = serializeExtraColumns(config.eventsExtraColumns)
+        studioMap["feedersExtraColumns"] = serializeExtraColumns(config.feedersExtraColumns)
+        studioMap["report33ExtraColumns"] = serializeExtraColumns(config.report33ExtraColumns)
+        studioMap["eventsHighlightRules"] = serializeHighlightRules(config.eventsHighlightRules)
+        studioMap["feedersHighlightRules"] = serializeHighlightRules(config.feedersHighlightRules)
+        studioMap["report33HighlightRules"] = serializeHighlightRules(config.report33HighlightRules)
         cust["studio"] = JsonVal.Obj(studioMap)
 
         return JsonVal.Obj(cust)
@@ -735,4 +783,155 @@ object BackupCodec {
         map["disableManualEntry"] = JsonVal.Bool(rule.disableManualEntry)
         return JsonVal.Obj(map)
     }
+
+    private fun parseStringMap(obj: JsonVal.Obj?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in obj.entries) {
+            val s = v.asStr() ?: continue
+            out[k] = s
+        }
+        return out
+    }
+
+    private fun serializeStringMap(map: Map<String, String>): JsonVal.Obj {
+        val out = LinkedHashMap<String, JsonVal>()
+        for ((k, v) in map) {
+            if (v.isNotEmpty()) out[k] = JsonVal.Str(v)
+        }
+        return JsonVal.Obj(out)
+    }
+
+    private fun parseReport33CustomCells(obj: JsonVal.Obj?): Map<String, Map<String, String>> {
+        if (obj == null) return emptyMap()
+        val out = LinkedHashMap<String, Map<String, String>>()
+        for ((cb, v) in obj.entries) {
+            val inner = parseStringMap(v.asObj())
+            if (inner.isNotEmpty()) out[cb] = inner
+        }
+        return out
+    }
+
+    private fun serializeReport33CustomCells(cells: Map<String, Map<String, String>>): JsonVal.Obj {
+        val out = LinkedHashMap<String, JsonVal>()
+        for ((cb, inner) in cells) {
+            val cleaned = inner.filterValues { it.isNotEmpty() }
+            if (cleaned.isNotEmpty()) out[cb] = serializeStringMap(cleaned)
+        }
+        return JsonVal.Obj(out)
+    }
+
+    private fun mergeReport33CustomCells(
+        existing: JsonVal.Obj?,
+        cells: Map<String, Map<String, String>>
+    ): JsonVal.Obj {
+        val out = LinkedHashMap<String, JsonVal>(existing?.entries ?: emptyMap())
+        for ((cb, inner) in cells) {
+            val cleaned = inner.filterValues { it.isNotEmpty() }
+            if (cleaned.isEmpty()) {
+                if (out[cb]?.asObj() != null) out.remove(cb)
+            } else {
+                out[cb] = serializeStringMap(cleaned)
+            }
+        }
+        return JsonVal.Obj(out)
+    }
+
+    private fun parseExtraColumns(arr: JsonVal.Arr?): List<ExtraColumnConfig> =
+        arr?.items?.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "xcol-$idx"
+            val label = obj.entries["label"]?.asStr()?.trim().orEmpty().ifBlank { "Extra ${idx + 1}" }
+            val kind = ExtraColKind.fromRaw(obj.entries["kind"]?.asStr())
+            val options = parseStringList(obj.entries["options"]?.asArr())
+            val calcObj = obj.entries["calc"]?.asObj()
+            val calc = if (calcObj != null) {
+                ExtraColCalcSpec(
+                    colA = calcObj.entries["colA"]?.asStr().orEmpty(),
+                    op = CalcOp.fromRaw(calcObj.entries["op"]?.asStr()),
+                    operandBMode = CalcOperandMode.fromRaw(calcObj.entries["operandBMode"]?.asStr()),
+                    colB = calcObj.entries["colB"]?.asStr().orEmpty(),
+                    fixedB = calcObj.entries["fixedB"]?.asStr().orEmpty(),
+                    tokenKeyB = calcObj.entries["tokenKeyB"]?.asStr().orEmpty(),
+                    separator = calcObj.entries["separator"]?.asStr() ?: " "
+                )
+            } else {
+                null
+            }
+            ExtraColumnConfig(
+                id = id,
+                label = label,
+                kind = kind,
+                options = options,
+                calc = calc,
+                visible = obj.entries["visible"]?.asBool() ?: true
+            )
+        } ?: emptyList()
+
+    private fun serializeExtraColumns(cols: List<ExtraColumnConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(cols.map { c ->
+            val map = LinkedHashMap<String, JsonVal>()
+            map["id"] = JsonVal.Str(c.id)
+            map["label"] = JsonVal.Str(c.label)
+            map["kind"] = JsonVal.Str(c.kind.raw)
+            map["options"] = JsonVal.Arr(ArrayList(c.options.map { JsonVal.Str(it) }))
+            map["visible"] = JsonVal.Bool(c.visible)
+            if (c.calc != null) {
+                map["calc"] = JsonVal.Obj(linkedMapOf(
+                    "colA" to JsonVal.Str(c.calc.colA),
+                    "op" to JsonVal.Str(c.calc.op.raw),
+                    "operandBMode" to JsonVal.Str(c.calc.operandBMode.raw),
+                    "colB" to JsonVal.Str(c.calc.colB),
+                    "fixedB" to JsonVal.Str(c.calc.fixedB),
+                    "tokenKeyB" to JsonVal.Str(c.calc.tokenKeyB),
+                    "separator" to JsonVal.Str(c.calc.separator)
+                ))
+            }
+            JsonVal.Obj(map)
+        }))
+
+    private fun parseHighlightRules(arr: JsonVal.Arr?): List<HighlightRuleConfig> =
+        arr?.items?.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "hr-$idx"
+            val name = obj.entries["name"]?.asStr()?.trim().orEmpty().ifBlank { "Rule ${idx + 1}" }
+            val conds = obj.entries["conditions"]?.asArr()?.items?.mapNotNull { cItem ->
+                val cObj = cItem.asObj() ?: return@mapNotNull null
+                HighlightCondition(
+                    field = cObj.entries["field"]?.asStr().orEmpty(),
+                    op = HighlightOp.fromRaw(cObj.entries["op"]?.asStr()),
+                    value = cObj.entries["value"]?.asStr().orEmpty()
+                )
+            } ?: emptyList()
+            HighlightRuleConfig(
+                id = id,
+                name = name,
+                enabled = obj.entries["enabled"]?.asBool() ?: true,
+                join = HighlightJoin.fromRaw(obj.entries["join"]?.asStr()),
+                conditions = conds,
+                message = obj.entries["message"]?.asStr().orEmpty(),
+                color = HighlightColor.fromRaw(obj.entries["color"]?.asStr()),
+                countAsError = obj.entries["countAsError"]?.asBool() ?: false
+            )
+        } ?: emptyList()
+
+    private fun serializeHighlightRules(rules: List<HighlightRuleConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(rules.map { r ->
+            JsonVal.Obj(linkedMapOf(
+                "id" to JsonVal.Str(r.id),
+                "name" to JsonVal.Str(r.name),
+                "enabled" to JsonVal.Bool(r.enabled),
+                "join" to JsonVal.Str(r.join.raw),
+                "conditions" to JsonVal.Arr(ArrayList(r.conditions.map { c ->
+                    JsonVal.Obj(linkedMapOf(
+                        "field" to JsonVal.Str(c.field),
+                        "op" to JsonVal.Str(c.op.raw),
+                        "value" to JsonVal.Str(c.value)
+                    ))
+                })),
+                "message" to JsonVal.Str(r.message),
+                "color" to JsonVal.Str(r.color.raw),
+                "countAsError" to JsonVal.Bool(r.countAsError)
+            ))
+        }))
 }
