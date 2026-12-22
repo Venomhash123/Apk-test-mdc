@@ -32,25 +32,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.core.engine.TokenEvalContext
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
+import com.example.core.model.FeederRow
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
 import com.example.ui.theme.LocalToolkitColors
 
-private enum class CustomizeTab(val labelRes: Int, val tag: String) {
-    DROPDOWNS(R.string.cust_tab_dropdowns, "cust_tab_dropdowns"),
-    RULES(R.string.cust_tab_rules, "cust_tab_rules"),
-    REMARKS(R.string.cust_tab_remarks, "cust_tab_remarks"),
-    TEXT_TEMPLATE(R.string.cust_tab_text, "cust_tab_text"),
-    HEADERS(R.string.cust_tab_headers, "cust_tab_headers")
+private enum class CustomizeTab(val labelRes: Int?, val rawLabel: String, val tag: String) {
+    DROPDOWNS(R.string.cust_tab_dropdowns, "", "cust_tab_dropdowns"),
+    RULES(R.string.cust_tab_rules, "", "cust_tab_rules"),
+    REMARKS(R.string.cust_tab_remarks, "", "cust_tab_remarks"),
+    TEXT_TEMPLATE(R.string.cust_tab_text, "", "cust_tab_text"),
+    HEADERS(R.string.cust_tab_headers, "", "cust_tab_headers"),
+    TOKENS(null, "Tokens", "cust_tab_tokens")
 }
 
 @Composable
 fun CustomizeDialog(
     config: ToolkitConfig,
+    feeders: List<FeederRow>,
+    tokenContext: TokenEvalContext,
+    initialOpenTokensTab: Boolean = false,
+    onStartScreenPick: (reselectTokenId: String?) -> Unit,
+    onSaveToken: (CustomTokenConfig) -> String?,
+    onDeleteToken: (String) -> Unit,
+    onFindTokenUsages: (String) -> List<String>,
     onUpdateDropdowns: (DropdownConfig) -> Unit,
     onUpdateColumnRules: (ColumnRulesConfig) -> Unit,
     onUpdateRemarksTemplates: (RemarksTemplateConfig) -> Unit,
@@ -61,7 +72,9 @@ fun CustomizeDialog(
 ) {
     val context = LocalContext.current
     val extra = LocalToolkitColors.current
-    var activeTab by remember { mutableStateOf(CustomizeTab.DROPDOWNS) }
+    var activeTab by remember(initialOpenTokensTab) {
+        mutableStateOf(if (initialOpenTokensTab) CustomizeTab.TOKENS else CustomizeTab.DROPDOWNS)
+    }
     var showResetConfirm by remember { mutableStateOf(false) }
     val resetDoneMsg = stringResource(R.string.msg_config_reset)
 
@@ -105,7 +118,7 @@ fun CustomizeDialog(
                             onClick = { activeTab = tab },
                             text = {
                                 Text(
-                                    text = stringResource(tab.labelRes),
+                                    text = tab.labelRes?.let { stringResource(it) } ?: tab.rawLabel,
                                     fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Normal,
                                     maxLines = 1
                                 )
@@ -127,15 +140,28 @@ fun CustomizeDialog(
                     )
                     CustomizeTab.REMARKS -> RemarksTemplatesEditor(
                         templates = config.remarksTemplates,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext,
                         onUpdate = onUpdateRemarksTemplates
                     )
                     CustomizeTab.TEXT_TEMPLATE -> TextTemplateEditor(
                         template = config.textTemplate,
+                        customTokens = config.customTokens,
+                        tokenContext = tokenContext,
                         onUpdate = onUpdateTextTemplate
                     )
                     CustomizeTab.HEADERS -> Report33HeadersEditor(
                         headers = config.report33Headers,
                         onUpdate = onUpdateReport33Headers
+                    )
+                    CustomizeTab.TOKENS -> TokensEditor(
+                        tokens = config.customTokens,
+                        feeders = feeders,
+                        tokenContext = tokenContext,
+                        onStartScreenPick = onStartScreenPick,
+                        onSaveToken = onSaveToken,
+                        onDeleteToken = onDeleteToken,
+                        onFindTokenUsages = onFindTokenUsages
                     )
                 }
             }

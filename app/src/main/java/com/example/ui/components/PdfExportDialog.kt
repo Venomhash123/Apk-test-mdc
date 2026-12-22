@@ -46,6 +46,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.core.engine.PdfLayoutModel
+import com.example.core.engine.TokenEngine
+import com.example.core.engine.TokenEvalContext
+import com.example.core.model.TokenIssue
 import com.example.pdf.PdfReportGenerator
 import com.example.ui.ToolkitUiState
 import com.example.ui.theme.LocalToolkitColors
@@ -58,6 +61,9 @@ private enum class PdfKind { REGISTER, REPORT_33 }
 @Composable
 fun PdfExportDialog(
     state: ToolkitUiState,
+    tokenContext: TokenEvalContext? = null,
+    onCheckExportIssues: (List<String>) -> List<TokenIssue> = { emptyList() },
+    onOpenTokensFix: () -> Unit = {},
     onPdfActionCompleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -66,6 +72,29 @@ fun PdfExportDialog(
     val extra = LocalToolkitColors.current
     var busy by remember { mutableStateOf(false) }
     var pendingSaveKind by remember { mutableStateOf<PdfKind?>(null) }
+    var registerTitleTpl by remember { mutableStateOf("") }
+    var report33TitleTpl by remember { mutableStateOf("") }
+    var pendingWarningIssues by remember { mutableStateOf<List<TokenIssue>?>(null) }
+    var pendingWarningAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun resolveTitle(raw: String): String {
+        if (raw.isBlank() || tokenContext == null || state.config.customTokens.isEmpty()) return raw.trim()
+        return TokenEngine.interpolateWithTokens(
+            template = raw,
+            tokens = state.config.customTokens,
+            context = tokenContext
+        ).trim()
+    }
+
+    fun guardAction(titleText: String, action: () -> Unit) {
+        val issues = onCheckExportIssues(listOf(titleText))
+        if (issues.isEmpty()) {
+            action()
+        } else {
+            pendingWarningIssues = issues
+            pendingWarningAction = action
+        }
+    }
 
     val savedMsg = stringResource(R.string.msg_pdf_saved)
 
@@ -85,13 +114,15 @@ fun PdfExportDialog(
                                     date = state.date,
                                     blocks = state.registerBlocks,
                                     feeders = state.feeders,
-                                    output = out
+                                    output = out,
+                                    titleOverride = resolveTitle(registerTitleTpl)
                                 )
                                 PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33Pdf(
                                     date = state.date,
                                     rows = state.report33Rows,
                                     headers = state.config.report33Headers,
-                                    output = out
+                                    output = out,
+                                    titleOverride = resolveTitle(report33TitleTpl)
                                 )
                             }
                         } ?: throw IllegalStateException("Output stream unavailable")
@@ -125,13 +156,15 @@ fun PdfExportDialog(
                             context = context,
                             date = state.date,
                             blocks = state.registerBlocks,
-                            feeders = state.feeders
+                            feeders = state.feeders,
+                            titleOverride = resolveTitle(registerTitleTpl)
                         )
                         PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33PdfToCache(
                             context = context,
                             date = state.date,
                             rows = state.report33Rows,
-                            headers = state.config.report33Headers
+                            headers = state.config.report33Headers,
+                            titleOverride = resolveTitle(report33TitleTpl)
                         )
                     }
                     FileProvider.getUriForFile(
@@ -201,11 +234,35 @@ fun PdfExportDialog(
                     saveTag = "pdf_register_save_button",
                     shareTag = "pdf_register_share_button",
                     onSave = {
-                        pendingSaveKind = PdfKind.REGISTER
-                        saveLauncher.launch(PdfLayoutModel.registerPdfFileName(state.date))
+                        guardAction(registerTitleTpl) {
+                            pendingSaveKind = PdfKind.REGISTER
+                            saveLauncher.launch(PdfLayoutModel.registerPdfFileName(state.date))
+                        }
                     },
-                    onShare = { sharePdf(PdfKind.REGISTER) }
+                    onShare = { guardAction(registerTitleTpl) { sharePdf(PdfKind.REGISTER) } }
                 )
+
+                if (tokenContext != null && state.config.customTokens.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = registerTitleTpl,
+                            onValueChange = { registerTitleTpl = it },
+                            label = { Text("Register PDF title (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        InsertTokenButton(
+                            tokens = state.config.customTokens,
+                            tokenContext = tokenContext,
+                            label = "Token",
+                            onInsert = { ref -> registerTitleTpl = if (registerTitleTpl.isBlank()) ref else "$registerTitleTpl $ref" }
+                        )
+                    }
+                }
 
                 PdfOptionCard(
                     title = stringResource(R.string.pdf_report33_title),
@@ -215,11 +272,35 @@ fun PdfExportDialog(
                     saveTag = "pdf_report33_save_button",
                     shareTag = "pdf_report33_share_button",
                     onSave = {
-                        pendingSaveKind = PdfKind.REPORT_33
-                        saveLauncher.launch(PdfLayoutModel.report33PdfFileName(state.date))
+                        guardAction(report33TitleTpl) {
+                            pendingSaveKind = PdfKind.REPORT_33
+                            saveLauncher.launch(PdfLayoutModel.report33PdfFileName(state.date))
+                        }
                     },
-                    onShare = { sharePdf(PdfKind.REPORT_33) }
+                    onShare = { guardAction(report33TitleTpl) { sharePdf(PdfKind.REPORT_33) } }
                 )
+
+                if (tokenContext != null && state.config.customTokens.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = report33TitleTpl,
+                            onValueChange = { report33TitleTpl = it },
+                            label = { Text("33 kV PDF title (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        InsertTokenButton(
+                            tokens = state.config.customTokens,
+                            tokenContext = tokenContext,
+                            label = "Token",
+                            onInsert = { ref -> report33TitleTpl = if (report33TitleTpl.isBlank()) ref else "$report33TitleTpl $ref" }
+                        )
+                    }
+                }
 
                 if (busy) {
                     Row(
@@ -250,6 +331,28 @@ fun PdfExportDialog(
             }
         }
     )
+
+    pendingWarningIssues?.let { issues ->
+        PreExportWarningDialog(
+            issues = issues,
+            onFix = {
+                pendingWarningIssues = null
+                pendingWarningAction = null
+                onDismiss()
+                onOpenTokensFix()
+            },
+            onContinueAnyway = {
+                val act = pendingWarningAction
+                pendingWarningIssues = null
+                pendingWarningAction = null
+                act?.invoke()
+            },
+            onDismiss = {
+                pendingWarningIssues = null
+                pendingWarningAction = null
+            }
+        )
+    }
 }
 
 @Composable

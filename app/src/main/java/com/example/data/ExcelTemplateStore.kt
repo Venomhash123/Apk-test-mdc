@@ -23,6 +23,7 @@ class ExcelTemplateStore(context: Context) {
     private val templateFile = File(appCtx.filesDir, "saved_33kv_template.xlsx")
     private val templateMetaFile = File(appCtx.filesDir, "saved_33kv_template_meta.json")
     private val mappingsFile = File(appCtx.filesDir, "excel_column_mappings.json")
+    private val tokenMappingsFile = File(appCtx.filesDir, "excel_token_mappings.json")
 
     suspend fun loadSavedTemplateMeta(): SavedTemplateMeta? = withContext(Dispatchers.IO) {
         if (!templateFile.exists() || !templateMetaFile.exists()) return@withContext null
@@ -110,6 +111,45 @@ class ExcelTemplateStore(context: Context) {
                 "dateCell" to JsonVal.Str(mapping.dateCell)
             ))
             mappingsFile.writeText(PureJson.stringify(JsonVal.Obj(map)), Charsets.UTF_8)
+        } catch (_: Exception) {
+            // Keep UI responsive
+        }
+    }
+
+    suspend fun loadTokenMappings(fileName: String, sheetName: String): Map<String, String> = withContext(Dispatchers.IO) {
+        if (!tokenMappingsFile.exists()) return@withContext emptyMap()
+        try {
+            val root = PureJson.parse(tokenMappingsFile.readText(Charsets.UTF_8)).asObj() ?: return@withContext emptyMap()
+            val obj = root.entries[mappingKey(fileName, sheetName)]?.asObj() ?: return@withContext emptyMap()
+            val out = LinkedHashMap<String, String>()
+            for ((k, v) in obj.entries) {
+                val str = v.asStr()
+                if (!str.isNullOrBlank()) out[k] = str
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    suspend fun saveTokenMappings(fileName: String, sheetName: String, mappings: Map<String, String>) = withContext(Dispatchers.IO) {
+        try {
+            val root = if (tokenMappingsFile.exists()) {
+                PureJson.parse(tokenMappingsFile.readText(Charsets.UTF_8)).asObj()?.entries ?: LinkedHashMap()
+            } else {
+                LinkedHashMap()
+            }
+            val map = LinkedHashMap<String, JsonVal>(root)
+            val entryObj = LinkedHashMap<String, JsonVal>()
+            for ((cell, expr) in mappings) {
+                val cleanCell = cell.trim().uppercase()
+                val cleanExpr = expr.trim()
+                if (cleanCell.isNotEmpty() && cleanExpr.isNotEmpty()) {
+                    entryObj[cleanCell] = JsonVal.Str(cleanExpr)
+                }
+            }
+            map[mappingKey(fileName, sheetName)] = JsonVal.Obj(entryObj)
+            tokenMappingsFile.writeText(PureJson.stringify(JsonVal.Obj(map)), Charsets.UTF_8)
         } catch (_: Exception) {
             // Keep UI responsive
         }

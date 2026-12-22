@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.engine.TokenEvalContext
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TextTemplateConfig
@@ -33,7 +35,9 @@ import com.example.ui.theme.LocalToolkitColors
 @Composable
 fun RemarksTemplatesEditor(
     templates: RemarksTemplateConfig,
-    onUpdate: (RemarksTemplateConfig) -> Unit
+    onUpdate: (RemarksTemplateConfig) -> Unit,
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null
 ) {
     LazyColumn(
         modifier = Modifier
@@ -51,15 +55,15 @@ fun RemarksTemplatesEditor(
                 modifier = Modifier.padding(bottom = 4.dp)
             )
         }
-        item { TemplateField("TR", templates.tr, "cust_rt_tr") { onUpdate(templates.copy(tr = it)) } }
-        item { TemplateField("BD", templates.bd, "cust_rt_bd") { onUpdate(templates.copy(bd = it)) } }
-        item { TemplateField("TRBD", templates.trbd, "cust_rt_trbd") { onUpdate(templates.copy(trbd = it)) } }
-        item { TemplateField("SD", templates.sd, "cust_rt_sd") { onUpdate(templates.copy(sd = it)) } }
-        item { TemplateField("RO", templates.ro, "cust_rt_ro") { onUpdate(templates.copy(ro = it)) } }
-        item { TemplateField("OP", templates.op, "cust_rt_op") { onUpdate(templates.copy(op = it)) } }
-        item { TemplateField("FR", templates.fr, "cust_rt_fr") { onUpdate(templates.copy(fr = it)) } }
+        item { TemplateFieldWithToken("TR", templates.tr, "cust_rt_tr", customTokens, tokenContext, true) { onUpdate(templates.copy(tr = it)) } }
+        item { TemplateFieldWithToken("BD", templates.bd, "cust_rt_bd", customTokens, tokenContext, true) { onUpdate(templates.copy(bd = it)) } }
+        item { TemplateFieldWithToken("TRBD", templates.trbd, "cust_rt_trbd", customTokens, tokenContext, true) { onUpdate(templates.copy(trbd = it)) } }
+        item { TemplateFieldWithToken("SD", templates.sd, "cust_rt_sd", customTokens, tokenContext, true) { onUpdate(templates.copy(sd = it)) } }
+        item { TemplateFieldWithToken("RO", templates.ro, "cust_rt_ro", customTokens, tokenContext, true) { onUpdate(templates.copy(ro = it)) } }
+        item { TemplateFieldWithToken("OP", templates.op, "cust_rt_op", customTokens, tokenContext, true) { onUpdate(templates.copy(op = it)) } }
+        item { TemplateFieldWithToken("FR", templates.fr, "cust_rt_fr", customTokens, tokenContext, true) { onUpdate(templates.copy(fr = it)) } }
         item {
-            TemplateField("TR + BD Merged", templates.trAndBdMerged, "cust_rt_merged") {
+            TemplateFieldWithToken("TR + BD Merged", templates.trAndBdMerged, "cust_rt_merged", customTokens, tokenContext, true) {
                 onUpdate(templates.copy(trAndBdMerged = it))
             }
         }
@@ -67,6 +71,37 @@ fun RemarksTemplatesEditor(
             TemplateField(stringResource(R.string.label_separator), templates.separator, "cust_rt_sep") {
                 onUpdate(templates.copy(separator = it))
             }
+        }
+    }
+}
+
+@Composable
+private fun TemplateFieldWithToken(
+    label: String,
+    value: String,
+    tag: String,
+    customTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext?,
+    disallowReasonRemarks: Boolean,
+    onChange: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            label = { Text(label) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(tag)
+        )
+        if (tokenContext != null && customTokens.isNotEmpty()) {
+            InsertTokenButton(
+                tokens = customTokens,
+                tokenContext = tokenContext,
+                disallowReasonRemarks = disallowReasonRemarks,
+                onInsert = { ref -> onChange(if (value.isBlank()) ref else "$value $ref") }
+            )
         }
     }
 }
@@ -92,7 +127,9 @@ private fun TemplateField(
 @Composable
 fun TextTemplateEditor(
     template: TextTemplateConfig,
-    onUpdate: (TextTemplateConfig) -> Unit
+    onUpdate: (TextTemplateConfig) -> Unit,
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null
 ) {
     LazyColumn(
         modifier = Modifier
@@ -122,26 +159,48 @@ fun TextTemplateEditor(
             )
         }
         item {
-            OutlinedTextField(
-                value = template.headerTemplate,
-                onValueChange = { onUpdate(template.copy(headerTemplate = it)) },
-                label = { Text(stringResource(R.string.label_tpl_header)) },
-                minLines = 3,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cust_txt_header")
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                OutlinedTextField(
+                    value = template.headerTemplate,
+                    onValueChange = { onUpdate(template.copy(headerTemplate = it)) },
+                    label = { Text(stringResource(R.string.label_tpl_header)) },
+                    minLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cust_txt_header")
+                )
+                if (tokenContext != null && customTokens.isNotEmpty()) {
+                    InsertTokenButton(
+                        tokens = customTokens,
+                        tokenContext = tokenContext,
+                        onInsert = { ref ->
+                            onUpdate(template.copy(headerTemplate = template.headerTemplate + if (template.headerTemplate.isEmpty()) ref else "\n$ref"))
+                        }
+                    )
+                }
+            }
         }
         item {
-            OutlinedTextField(
-                value = template.itemTemplate,
-                onValueChange = { onUpdate(template.copy(itemTemplate = it)) },
-                label = { Text(stringResource(R.string.label_tpl_item)) },
-                minLines = 2,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cust_txt_item")
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                OutlinedTextField(
+                    value = template.itemTemplate,
+                    onValueChange = { onUpdate(template.copy(itemTemplate = it)) },
+                    label = { Text(stringResource(R.string.label_tpl_item)) },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cust_txt_item")
+                )
+                if (tokenContext != null && customTokens.isNotEmpty()) {
+                    InsertTokenButton(
+                        tokens = customTokens,
+                        tokenContext = tokenContext,
+                        onInsert = { ref ->
+                            onUpdate(template.copy(itemTemplate = template.itemTemplate + if (template.itemTemplate.isEmpty()) ref else " $ref"))
+                        }
+                    )
+                }
+            }
         }
         item {
             OutlinedTextField(
@@ -166,15 +225,26 @@ fun TextTemplateEditor(
             )
         }
         item {
-            OutlinedTextField(
-                value = template.footerTemplate,
-                onValueChange = { onUpdate(template.copy(footerTemplate = it)) },
-                label = { Text(stringResource(R.string.label_tpl_footer)) },
-                minLines = 2,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cust_txt_footer")
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                OutlinedTextField(
+                    value = template.footerTemplate,
+                    onValueChange = { onUpdate(template.copy(footerTemplate = it)) },
+                    label = { Text(stringResource(R.string.label_tpl_footer)) },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cust_txt_footer")
+                )
+                if (tokenContext != null && customTokens.isNotEmpty()) {
+                    InsertTokenButton(
+                        tokens = customTokens,
+                        tokenContext = tokenContext,
+                        onInsert = { ref ->
+                            onUpdate(template.copy(footerTemplate = template.footerTemplate + if (template.footerTemplate.isEmpty()) ref else "\n$ref"))
+                        }
+                    )
+                }
+            }
         }
     }
 }

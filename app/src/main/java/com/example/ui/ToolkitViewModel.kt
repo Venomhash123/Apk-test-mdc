@@ -9,11 +9,14 @@ import com.example.core.engine.BackupCodec
 import com.example.core.engine.HistoryEngine
 import com.example.core.engine.JsonVal
 import com.example.core.engine.PureJson
+import com.example.core.engine.TokenEngine
+import com.example.core.engine.TokenEvalContext
 import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.generateTextReport
 import com.example.core.model.BackupPayload
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
@@ -24,6 +27,7 @@ import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.Report33Row
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenIssue
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.ValidatedEvent
 import com.example.data.ExcelTemplateStore
@@ -261,12 +265,55 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(mode = normalized) }
     }
 
+    fun buildTokenContext(state: ToolkitUiState = _uiState.value): TokenEvalContext = TokenEvalContext(
+        date = state.date,
+        mode = state.mode,
+        feeders = state.feeders,
+        validatedEvents = state.events.mapNotNull { state.validationById[it.id] },
+        registerBlocks = state.registerBlocks,
+        report33Rows = state.report33Rows,
+        historyCount = state.history.size,
+        errorCount = state.errorCount
+    )
+
     fun buildTextReport(): String {
         val state = _uiState.value
         return generateTextReport(
             template = state.config.textTemplate,
             date = state.date,
-            report33Rows = state.report33Rows
+            report33Rows = state.report33Rows,
+            customTokens = state.config.customTokens,
+            tokenContext = buildTokenContext(state)
+        )
+    }
+
+    fun checkTextExportIssues(): List<TokenIssue> {
+        val state = _uiState.value
+        val tpl = state.config.textTemplate
+        return TokenEngine.validateBeforeExport(
+            textsToScan = listOf(tpl.headerTemplate, tpl.itemTemplate, tpl.footerTemplate),
+            tokens = state.config.customTokens,
+            context = buildTokenContext(state),
+            builtInKeysLower = setOf(
+                "rowindex", "date", "totalrows", "cbno", "substation",
+                "feederdisplay", "scheduledsupply", "actualsupply",
+                "compensated", "reason", "remarks"
+            )
+        )
+    }
+
+    fun checkExportIssues(extraTexts: List<String> = emptyList()): List<TokenIssue> {
+        val state = _uiState.value
+        val rt = state.config.remarksTemplates
+        return TokenEngine.validateBeforeExport(
+            textsToScan = listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged) + extraTexts,
+            tokens = state.config.customTokens,
+            context = buildTokenContext(state),
+            builtInKeysLower = setOf(
+                "range", "se", "tak", "dur", "flagfull", "flag",
+                "sideend", "side", "typefull", "type", "cb", "feeder", "kv",
+                "date", "totalrows"
+            )
         )
     }
 
@@ -536,6 +583,75 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { state ->
             state.copy(config = state.config.copy(report33Headers = headers))
         }
+    }
+
+    // ---- Custom Tokens (Phase 7) ----
+
+    fun saveCustomToken(token: CustomTokenConfig): String? {
+        val state = _uiState.value
+        val cleanKey = token.key.trim()
+        if (!TokenEngine.isValidKey(cleanKey)) {
+            return "Token naam me sirf letters, digits aur _ rakhein (number se shuru na ho)."
+        }
+        val duplicate = state.config.customTokens.firstOrNull {
+            it.key.equals(cleanKey, ignoreCase = true) && it.id != token.id
+        }
+        if (duplicate != null) {
+            return "\"$cleanKey\" naam ka token pehle se hai."
+        }
+        val cycle = TokenEngine.detectCycle(token.copy(key = cleanKey), state.config.customTokens)
+        if (cycle != null) {
+            return "Circular reference mila: ${cycle.joinToString(" -> ")}"
+        }
+        val saved = token.copy(key = cleanKey)
+        _uiState.update { s ->
+            val list = s.config.customTokens.toMutableList()
+            val idx = list.indexOfFirst { it.id == saved.id }
+            if (idx >= 0) list[idx] = saved else list.add(saved)
+            s.copy(config = s.config.copy(customTokens = list))
+        }
+        return null
+    }
+
+    fun deleteCustomToken(tokenId: String) {
+        _uiState.update { state ->
+            state.copy(
+                config = state.config.copy(
+                    customTokens = state.config.customTokens.filterNot { it.id == tokenId }
+                )
+            )
+        }
+    }
+
+    fun findTokensUsingFeeder(feeder: FeederRow): List<CustomTokenConfig> =
+        TokenEngine.findTokensUsingFeeder(_uiState.value.config.customTokens, feeder)
+
+    fun findTokenUsages(tokenKey: String): List<String> {
+        val state = _uiState.value
+        val ref = "{${tokenKey.trim()}}"
+        val places = ArrayList<String>()
+        val tpl = state.config.textTemplate
+        if (tpl.headerTemplate.contains(ref, ignoreCase = true) ||
+            tpl.itemTemplate.contains(ref, ignoreCase = true) ||
+            tpl.footerTemplate.contains(ref, ignoreCase = true)
+        ) {
+            places.add("Text Report template")
+        }
+        val rt = state.config.remarksTemplates
+        if (listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged)
+                .any { it.contains(ref, ignoreCase = true) }
+        ) {
+            places.add("Remarks template")
+        }
+        for (other in state.config.customTokens) {
+            if (other.key.equals(tokenKey, ignoreCase = true)) continue
+            if (other.value.contains(ref, ignoreCase = true) ||
+                other.spec?.fallbackText?.contains(ref, ignoreCase = true) == true
+            ) {
+                places.add("Token {${other.key}}")
+            }
+        }
+        return places
     }
 
     fun resetCustomizationToDefaults() {

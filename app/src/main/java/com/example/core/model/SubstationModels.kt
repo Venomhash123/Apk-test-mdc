@@ -113,6 +113,114 @@ data class Report33HeaderConfig(
     val visible: Boolean
 )
 
+enum class TokenScope(val raw: String) {
+    SINGLE("single"),
+    ROW("row"),
+    ALL("all");
+
+    companion object {
+        fun fromRaw(raw: String?): TokenScope =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: SINGLE
+    }
+}
+
+enum class TokenFallback(val raw: String) {
+    DASH("dash"),
+    BLANK("blank"),
+    CUSTOM("custom"),
+    REMOVE_LINE("remove_line");
+
+    companion object {
+        fun fromRaw(raw: String?): TokenFallback =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: DASH
+    }
+}
+
+enum class TokenFormat(val raw: String) {
+    HHMM("hhmm"),
+    DOT("dot"),
+    MINUTES("minutes"),
+    RAW("raw");
+
+    companion object {
+        fun fromRaw(raw: String?): TokenFormat =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: RAW
+    }
+}
+
+enum class TokenPick(val raw: String) {
+    FIRST("first"),
+    LAST("last"),
+    ALL_COMMA("all_comma"),
+    COUNT("count"),
+    DURATION("duration"),
+    TIMINGS("timings");
+
+    companion object {
+        fun fromRaw(raw: String?): TokenPick =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: FIRST
+    }
+}
+
+enum class TokenCombine(val raw: String) {
+    PER_LINE("per_line"),
+    TOTAL("total"),
+    COUNT("count");
+
+    companion object {
+        fun fromRaw(raw: String?): TokenCombine =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) } ?: PER_LINE
+    }
+}
+
+enum class TokenStatus {
+    OK,
+    MODE_E,
+    MISSING,
+    BROKEN,
+    CYCLE
+}
+
+data class TokenSpec(
+    val source: String,
+    val column: String,
+    val rowIdentity: String = "",
+    val fallbackCb: String = "",
+    val scope: TokenScope = TokenScope.SINGLE,
+    val types: List<String> = emptyList(),
+    val pick: TokenPick = TokenPick.FIRST,
+    val format: TokenFormat = TokenFormat.RAW,
+    val combine: TokenCombine = TokenCombine.PER_LINE,
+    val fallback: TokenFallback = TokenFallback.DASH,
+    val fallbackText: String = "",
+    val extraJson: Map<String, String> = emptyMap()
+)
+
+data class CustomTokenConfig(
+    val id: String,
+    val key: String,
+    val value: String = "",
+    val description: String = "",
+    val spec: TokenSpec? = null,
+    val extraJson: Map<String, String> = emptyMap()
+)
+
+data class TokenEvalResult(
+    val token: CustomTokenConfig,
+    val status: TokenStatus,
+    val displayValue: String,
+    val resolvedValue: String,
+    val reason: String = "",
+    val shouldRemoveLine: Boolean = false,
+    val sourceLabel: String = ""
+)
+
+data class TokenIssue(
+    val key: String,
+    val message: String,
+    val isBlocking: Boolean = false
+)
+
 data class ToolkitConfig(
     val feeders: List<FeederRow>,
     val dropdowns: DropdownConfig,
@@ -122,7 +230,8 @@ data class ToolkitConfig(
     val report33Headers: List<Report33HeaderConfig>,
     val eventsDefaultRows: Int = 12,
     val eventsMaxRows: Int = 150,
-    val feedersMaxRows: Int = 30
+    val feedersMaxRows: Int = 30,
+    val customTokens: List<CustomTokenConfig> = emptyList()
 )
 
 data class FeederRow(

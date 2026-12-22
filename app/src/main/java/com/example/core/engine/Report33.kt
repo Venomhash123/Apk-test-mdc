@@ -1,6 +1,7 @@
 package com.example.core.engine
 
 import com.example.core.config.DefaultConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.EventRow
 import com.example.core.model.EventTypeCode
@@ -115,7 +116,8 @@ fun build33KvReport(
     validEvents: List<ParsedValidEvent>,
     feeders: List<FeederRow>,
     remarksTemplates: RemarksTemplateConfig,
-    dropdowns: DropdownConfig
+    dropdowns: DropdownConfig,
+    customTokens: List<CustomTokenConfig> = emptyList()
 ): List<Report33Row> {
     val eligibleFeeders = feeders
         .filter { f ->
@@ -139,6 +141,45 @@ fun build33KvReport(
     }
 
     val sep = remarksTemplates.separator.ifEmpty { ", " }
+
+    val remarksBuiltInKeys = setOf(
+        "range", "se", "tak", "dur", "flagfull", "flag",
+        "sideend", "side", "typefull", "type", "cb", "feeder", "kv"
+    )
+
+    val registerBlocksForTokens = if (customTokens.isNotEmpty()) buildRegisterBlocks(validEvents, feeders) else emptyList()
+    val tokenCtx = if (customTokens.isNotEmpty()) {
+        TokenEvalContext(
+            date = "",
+            mode = "R",
+            feeders = feeders,
+            validatedEvents = validEvents.map { ev ->
+                com.example.core.model.ValidatedEvent(
+                    id = ev.id,
+                    entryIndex = ev.entryIndex,
+                    isEmpty = false,
+                    checkMessage = "OK",
+                    isValid = true,
+                    cbNo = ev.cbNo,
+                    normalizedType = ev.normalizedType,
+                    customTypeCode = ev.customTypeCode,
+                    seMin = ev.seMin,
+                    takMin = ev.takMin,
+                    seHHMM = ev.seHHMM,
+                    takHHMM = ev.takHHMM,
+                    flag = ev.flag,
+                    side = ev.side,
+                    rawSide = ev.rawSide,
+                    resolvedJbCb = ev.resolvedJbCb
+                )
+            },
+            registerBlocks = registerBlocksForTokens,
+            report33Rows = emptyList(),
+            errorCount = 0
+        )
+    } else {
+        null
+    }
 
     return eligibleFeeders.mapIndexed { idx, feeder ->
         val cbNo = feeder.cbNo.trim()
@@ -218,8 +259,21 @@ fun build33KvReport(
                 if (matchingBd != null) {
                     consumedBdIndices.add(matchingBd.entryIndex)
                     val mergedFlag = matchingBd.flag.ifEmpty { ev.flag }
+                    val mergedTpl = if (tokenCtx != null && customTokens.isNotEmpty()) {
+                        TokenEngine.interpolateWithTokens(
+                            template = remarksTemplates.trAndBdMerged,
+                            tokens = customTokens,
+                            context = tokenCtx,
+                            rowFeederId = feeder.id,
+                            rowCbNo = cbNo,
+                            builtInKeysLower = remarksBuiltInKeys,
+                            blockReasonOrRemarks = true
+                        )
+                    } else {
+                        remarksTemplates.trAndBdMerged
+                    }
                     val mergedPhrase = formatRemarkTemplate(
-                        template = remarksTemplates.trAndBdMerged,
+                        template = mergedTpl,
                         seHHMM = ev.seHHMM,
                         takHHMM = ev.takHHMM,
                         seMin = ev.seMin,
@@ -239,7 +293,20 @@ fun build33KvReport(
             }
 
             val phrase = buildRemarkPhrase(ev, remarksTemplates, feederName, kv, dropdowns)
-            if (phrase.isNotEmpty()) remarkPhrases.add(phrase)
+            val expandedPhrase = if (tokenCtx != null && customTokens.isNotEmpty() && phrase.contains('{')) {
+                TokenEngine.interpolateWithTokens(
+                    template = phrase,
+                    tokens = customTokens,
+                    context = tokenCtx,
+                    rowFeederId = feeder.id,
+                    rowCbNo = cbNo,
+                    builtInKeysLower = remarksBuiltInKeys,
+                    blockReasonOrRemarks = true
+                ).replace(MULTI_SPACE_REGEX, " ").trim()
+            } else {
+                phrase
+            }
+            if (expandedPhrase.isNotEmpty()) remarkPhrases.add(expandedPhrase)
         }
 
         val eventsRemark = remarkPhrases.joinToString(sep)
@@ -289,7 +356,8 @@ fun evaluateWorkbook(
             validEvents = validEvents,
             feeders = feeders,
             remarksTemplates = config.remarksTemplates,
-            dropdowns = config.dropdowns
+            dropdowns = config.dropdowns,
+            customTokens = config.customTokens
         ),
         validCount = validEvents.size,
         errorCount = errorCount

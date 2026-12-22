@@ -449,7 +449,8 @@ object XlsxEngine {
         originalBytes: ByteArray,
         analysis: SheetAnalysis,
         mapping: ColumnMapping,
-        dateValue: String
+        dateValue: String,
+        extraTokenCells: Map<String, String> = emptyMap()
     ): FillExcelResult {
         val entries = unzipAll(originalBytes)
         val wsEntry = findEntry(entries, analysis.sheetPath)
@@ -509,6 +510,21 @@ object XlsxEngine {
                     rowEl.removeChild(cellEl)
                 }
             }
+        }
+
+        // 2b. Optional extra cell writes from custom token mappings
+        for ((cellRef, cellValue) in extraTokenCells) {
+            val parsed = parseCellRef(cellRef) ?: continue
+            val rowEl = getOrCreateRowElement(wsDoc, sheetDataEl, parsed.row, ns)
+            val (cellEl, _) = getOrCreateCellElement(wsDoc, rowEl, parsed.col, parsed.row, ns)
+            val asNum = cellValue.trim().toDoubleOrNull()
+            val overwroteFormula = if (asNum != null && !cellValue.trim().startsWith("0") && !cellValue.contains(' ')) {
+                setCellNumericValue(wsDoc, cellEl, asNum, ns)
+            } else {
+                setCellInlineString(wsDoc, cellEl, cellValue, ns)
+            }
+            if (overwroteFormula) removedFormulaCount++
+            updatedCellCount++
         }
 
         entries[wsEntry.key] = serializeWithOriginalHeader(originalWsXml, wsDoc).toByteArray(Charsets.UTF_8)

@@ -6,10 +6,18 @@ import com.example.core.model.TextTemplateConfig
 private val REPLACE_EXPR_REGEX = Regex("\\{=\\s*REPLACE\\s*\\(([\\s\\S]*?)\\)\\s*\\}", RegexOption.IGNORE_CASE)
 private val SIMPLE_TOKEN_REGEX = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)\\}")
 
+private val TEXT_BUILT_IN_KEYS = setOf(
+    "rowindex", "date", "totalrows", "cbno", "substation",
+    "feederdisplay", "scheduledsupply", "actualsupply",
+    "compensated", "reason", "remarks"
+)
+
 fun generateTextReport(
     template: TextTemplateConfig,
     date: String,
-    report33Rows: List<Report33Row>
+    report33Rows: List<Report33Row>,
+    customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList(),
+    tokenContext: TokenEvalContext? = null
 ): String {
     val rootFields = mapOf(
         "date" to date,
@@ -17,7 +25,17 @@ fun generateTextReport(
     )
 
     val lines = ArrayList<String>()
-    val header = interpolateTemplate(template.headerTemplate, rootFields).trim()
+    val headerTpl = if (tokenContext != null && customTokens.isNotEmpty()) {
+        TokenEngine.interpolateWithTokens(
+            template = template.headerTemplate,
+            tokens = customTokens,
+            context = tokenContext,
+            builtInKeysLower = TEXT_BUILT_IN_KEYS
+        )
+    } else {
+        template.headerTemplate
+    }
+    val header = interpolateTemplate(headerTpl, rootFields).trim()
     if (header.isNotEmpty()) lines.add(header)
 
     val renderedItems = ArrayList<String>(report33Rows.size)
@@ -35,7 +53,18 @@ fun generateTextReport(
             "reason" to row.reason,
             "remarks" to row.remarks
         )
-        val rendered = interpolateTemplate(template.itemTemplate, fields)
+        val itemTpl = if (tokenContext != null && customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = template.itemTemplate,
+                tokens = customTokens,
+                context = tokenContext,
+                rowCbNo = row.cbNo,
+                builtInKeysLower = TEXT_BUILT_IN_KEYS
+            )
+        } else {
+            template.itemTemplate
+        }
+        val rendered = interpolateTemplate(itemTpl, fields)
         if (rendered.trim().isNotEmpty()) {
             renderedItems.add(rendered)
         }
@@ -50,7 +79,17 @@ fun generateTextReport(
         lines.add(renderedItems.joinToString(sep))
     }
 
-    val footer = interpolateTemplate(template.footerTemplate, rootFields).trim()
+    val footerTpl = if (tokenContext != null && customTokens.isNotEmpty()) {
+        TokenEngine.interpolateWithTokens(
+            template = template.footerTemplate,
+            tokens = customTokens,
+            context = tokenContext,
+            builtInKeysLower = TEXT_BUILT_IN_KEYS
+        )
+    } else {
+        template.footerTemplate
+    }
+    val footer = interpolateTemplate(footerTpl, rootFields).trim()
     if (footer.isNotEmpty()) lines.add(footer)
 
     return lines.joinToString("\n").trim()

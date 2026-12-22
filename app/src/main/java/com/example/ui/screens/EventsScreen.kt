@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.engine.TokenSources
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.EventColumnKey
 import com.example.ui.ToolkitUiState
@@ -80,7 +81,9 @@ import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FullFormsDialog
 import com.example.ui.components.OptionPickerDialog
+import com.example.ui.components.PickableValue
 import com.example.ui.components.PickerChoice
+import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.pinchToZoom
 import com.example.ui.components.rememberHairlineDp
 import com.example.ui.components.syncedHorizontalOffset
@@ -282,14 +285,19 @@ fun EventsScreen(
                             horizontalArrangement = Arrangement.spacedBy((4f * appS).dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            DateInputBox(
-                                date = state.date,
-                                onDateChange = onDateChange,
-                                height = btnH,
-                                corner = btnCorner,
-                                fontSp = (9.5f * appS).sp,
+                            PickableValue(
+                                address = TokenDataAddress(TokenSources.META, "date", displayLabel = "Summary > Date", liveValue = state.date),
                                 modifier = Modifier.weight(1f)
-                            )
+                            ) {
+                                DateInputBox(
+                                    date = state.date,
+                                    onDateChange = onDateChange,
+                                    height = btnH,
+                                    corner = btnCorner,
+                                    fontSp = (9.5f * appS).sp,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             CompactActionButton(
                                 onClick = onTodayClick,
                                 bgColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -324,14 +332,18 @@ fun EventsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
-                        ModeSegmentedToggle(
-                            mode = state.mode,
-                            onModeChange = onModeChange,
-                            height = btnH,
-                            corner = btnCorner,
-                            fontSp = btnFont,
-                            horizontalPad = (8f * appS).dp
-                        )
+                        PickableValue(
+                            address = TokenDataAddress(TokenSources.META, "mode", displayLabel = "Summary > Mode", liveValue = state.mode)
+                        ) {
+                            ModeSegmentedToggle(
+                                mode = state.mode,
+                                onModeChange = onModeChange,
+                                height = btnH,
+                                corner = btnCorner,
+                                fontSp = btnFont,
+                                horizontalPad = (8f * appS).dp
+                            )
+                        }
                     }
                 }
 
@@ -446,27 +458,35 @@ fun EventsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((6f * appS).dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.counter_valid, state.validCount),
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = (8.5f * appS).sp,
-                        color = extra.validBadgeText,
-                        modifier = Modifier.testTag("valid_counter")
-                    )
+                    PickableValue(
+                        TokenDataAddress(TokenSources.META, "validCount", displayLabel = "Summary > Valid count", liveValue = state.validCount.toString())
+                    ) {
+                        Text(
+                            text = stringResource(R.string.counter_valid, state.validCount),
+                            fontFamily = JetBrainsMonoFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = (8.5f * appS).sp,
+                            color = extra.validBadgeText,
+                            modifier = Modifier.testTag("valid_counter")
+                        )
+                    }
                     Text(
                         text = "·",
                         fontSize = (8.5f * appS).sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = stringResource(R.string.counter_errors, state.errorCount),
-                        fontFamily = JetBrainsMonoFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = (8.5f * appS).sp,
-                        color = if (state.errorCount > 0) extra.errorAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("error_counter")
-                    )
+                    PickableValue(
+                        TokenDataAddress(TokenSources.META, "errorCount", displayLabel = "Summary > Error count", liveValue = state.errorCount.toString())
+                    ) {
+                        Text(
+                            text = stringResource(R.string.counter_errors, state.errorCount),
+                            fontFamily = JetBrainsMonoFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = (8.5f * appS).sp,
+                            color = if (state.errorCount > 0) extra.errorAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("error_counter")
+                        )
+                    }
                 }
             }
 
@@ -486,18 +506,32 @@ fun EventsScreen(
                         .height(headerH)
                         .background(extra.colCb.bg)
                 ) {
-                    EventHeaderCell(rules.cbNo.label, cbW, headerH, headerFontSp, cellPad, extra.colCb, hairline)
+                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "cbNo", displayLabel = "Events > Sabhi > CB no.", isColumnHeader = true)) {
+                        EventHeaderCell(rules.cbNo.label, cbW, headerH, headerFontSp, cellPad, extra.colCb, hairline)
+                    }
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(hScroll)
                     ) {
-                        EventHeaderCell(rules.se.label, seW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
-                        EventHeaderCell(rules.flag.label, flagW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
-                        EventHeaderCell(rules.tak.label, takW, headerH, headerFontSp, cellPad, extra.colTak, hairline)
-                        EventHeaderCell(rules.type.label, typeW, headerH, headerFontSp, cellPad, extra.colType, hairline)
-                        EventHeaderCell(rules.side.label, sideW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
-                        EventHeaderCell(rules.jackBusCb.label, jbW, headerH, headerFontSp, cellPad, extra.colJackBus, hairline)
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "se", displayLabel = "Events > Sabhi > Se", isTimeValue = true, isColumnHeader = true)) {
+                            EventHeaderCell(rules.se.label, seW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "flag", displayLabel = "Events > Sabhi > Flag", isColumnHeader = true)) {
+                            EventHeaderCell(rules.flag.label, flagW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "tak", displayLabel = "Events > Sabhi > Tak", isTimeValue = true, isColumnHeader = true)) {
+                            EventHeaderCell(rules.tak.label, takW, headerH, headerFontSp, cellPad, extra.colTak, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "type", displayLabel = "Events > Sabhi > Type", isColumnHeader = true)) {
+                            EventHeaderCell(rules.type.label, typeW, headerH, headerFontSp, cellPad, extra.colType, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", displayLabel = "Events > Sabhi > Side", isColumnHeader = true)) {
+                            EventHeaderCell(rules.side.label, sideW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "jackBusCb", displayLabel = "Events > Sabhi > Jack Bus CB", isColumnHeader = true)) {
+                            EventHeaderCell(rules.jackBusCb.label, jbW, headerH, headerFontSp, cellPad, extra.colJackBus, hairline)
+                        }
                         EventHeaderCell(stringResource(R.string.col_check), checkW, headerH, headerFontSp, cellPad, extra.colCheck, hairline)
                         EventHeaderCell(stringResource(R.string.col_actions), actionsW, headerH, headerFontSp, cellPad, extra.colActions, hairline, TextAlign.Center)
                     }
@@ -544,43 +578,55 @@ fun EventsScreen(
                                 .background(rowBg),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val matchedFeeder = remember(state.feeders, row.cbNo) {
+                                state.feeders.firstOrNull { it.cbNo.trim().equals(row.cbNo.trim(), ignoreCase = true) }
+                            }
+                            val fId = matchedFeeder?.id.orEmpty()
+                            val fName = matchedFeeder?.name?.takeIf { it.isNotBlank() } ?: if (row.cbNo.isNotBlank()) "CB-${row.cbNo}" else "Event row"
+                            val typeHint = remember(row.type) {
+                                row.type.trim().uppercase().takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: emptyList()
+                            }
+
                             // Frozen A · CB no. cell with thin status edge bar
-                            Box(
+                            PickableValue(
+                                TokenDataAddress(TokenSources.EVENTS, "cbNo", fId, row.cbNo, "Events > $fName > CB no.", row.cbNo, eventTypesHint = typeHint),
                                 modifier = Modifier
                                     .width(cbW)
                                     .height(rowH)
                                     .background(cbBg)
                             ) {
-                                EventPickerOrTextCell(
-                                    rowId = row.id,
-                                    column = EventColumnKey.CB_NO,
-                                    value = row.cbNo,
-                                    rule = rules.cbNo,
-                                    width = cbW,
-                                    height = rowH,
-                                    fontSp = cellFontSp,
-                                    cellPad = cellPad,
-                                    hairline = hairline,
-                                    borderColor = cellBorderColor,
-                                    numeric = false,
-                                    isEditing = activeEditKey == "${row.id}:${EventColumnKey.CB_NO.key}",
-                                    onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.CB_NO.key}" },
-                                    onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.CB_NO.key}") focusEditKey(null) },
-                                    onValueChange = { onCellChange(row.id, EventColumnKey.CB_NO, it) },
-                                    onOpenPicker = {
-                                        focusEditKey(null)
-                                        activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.CB_NO, row.cbNo)
-                                    },
-                                    onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.CB_NO)) },
-                                    tag = "cell_cb_$index"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .width((2f * sheetS).dp)
-                                        .height(rowH)
-                                        .background(accentBarColor)
-                                )
+                                Box(modifier = Modifier.width(cbW).height(rowH)) {
+                                    EventPickerOrTextCell(
+                                        rowId = row.id,
+                                        column = EventColumnKey.CB_NO,
+                                        value = row.cbNo,
+                                        rule = rules.cbNo,
+                                        width = cbW,
+                                        height = rowH,
+                                        fontSp = cellFontSp,
+                                        cellPad = cellPad,
+                                        hairline = hairline,
+                                        borderColor = cellBorderColor,
+                                        numeric = false,
+                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.CB_NO.key}",
+                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.CB_NO.key}" },
+                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.CB_NO.key}") focusEditKey(null) },
+                                        onValueChange = { onCellChange(row.id, EventColumnKey.CB_NO, it) },
+                                        onOpenPicker = {
+                                            focusEditKey(null)
+                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.CB_NO, row.cbNo)
+                                        },
+                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.CB_NO)) },
+                                        tag = "cell_cb_$index"
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .width((2f * sheetS).dp)
+                                            .height(rowH)
+                                            .background(accentBarColor)
+                                    )
+                                }
                             }
 
                             // Clipped Right Pane (zero nested ScrollableNodes)
@@ -590,145 +636,157 @@ fun EventsScreen(
                                     .clipToBounds()
                             ) {
                                 Row(modifier = Modifier.syncedHorizontalOffset(hScroll)) {
-                                    EventPickerOrTextCell(
-                                        rowId = row.id,
-                                        column = EventColumnKey.SE,
-                                        value = row.se,
-                                        rule = rules.se,
-                                        width = seW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = cellBorderColor,
-                                        numeric = true,
-                                        maxChars = 4,
-                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.SE.key}",
-                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.SE.key}" },
-                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SE.key}") focusEditKey(null) },
-                                        onValueChange = { onCellChange(row.id, EventColumnKey.SE, it) },
-                                        onOpenPicker = null,
-                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SE)) },
-                                        tag = "cell_se_$index"
-                                    )
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "se", fId, row.cbNo, "Events > $fName > Se", row.se, isTimeValue = true, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.SE,
+                                            value = row.se,
+                                            rule = rules.se,
+                                            width = seW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = true,
+                                            maxChars = 4,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.SE.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.SE.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SE.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.SE, it) },
+                                            onOpenPicker = null,
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SE)) },
+                                            tag = "cell_se_$index"
+                                        )
+                                    }
 
-                                    EventPickerOrTextCell(
-                                        rowId = row.id,
-                                        column = EventColumnKey.FLAG,
-                                        value = row.flag,
-                                        rule = rules.flag,
-                                        width = flagW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = cellBorderColor,
-                                        numeric = false,
-                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.FLAG.key}",
-                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.FLAG.key}" },
-                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.FLAG.key}") focusEditKey(null) },
-                                        onValueChange = { onCellChange(row.id, EventColumnKey.FLAG, it) },
-                                        onOpenPicker = {
-                                            focusEditKey(null)
-                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.FLAG, row.flag)
-                                        },
-                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.FLAG)) },
-                                        tag = "cell_flag_$index"
-                                    )
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "flag", fId, row.cbNo, "Events > $fName > Flag", row.flag, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.FLAG,
+                                            value = row.flag,
+                                            rule = rules.flag,
+                                            width = flagW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = false,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.FLAG.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.FLAG.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.FLAG.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.FLAG, it) },
+                                            onOpenPicker = {
+                                                focusEditKey(null)
+                                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.FLAG, row.flag)
+                                            },
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.FLAG)) },
+                                            tag = "cell_flag_$index"
+                                        )
+                                    }
 
-                                    EventPickerOrTextCell(
-                                        rowId = row.id,
-                                        column = EventColumnKey.TAK,
-                                        value = row.tak,
-                                        rule = rules.tak,
-                                        width = takW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = cellBorderColor,
-                                        numeric = true,
-                                        maxChars = 4,
-                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.TAK.key}",
-                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.TAK.key}" },
-                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TAK.key}") focusEditKey(null) },
-                                        onValueChange = { onCellChange(row.id, EventColumnKey.TAK, it) },
-                                        onOpenPicker = null,
-                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TAK)) },
-                                        tag = "cell_tak_$index"
-                                    )
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "tak", fId, row.cbNo, "Events > $fName > Tak", row.tak, isTimeValue = true, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.TAK,
+                                            value = row.tak,
+                                            rule = rules.tak,
+                                            width = takW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = true,
+                                            maxChars = 4,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.TAK.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.TAK.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TAK.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.TAK, it) },
+                                            onOpenPicker = null,
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TAK)) },
+                                            tag = "cell_tak_$index"
+                                        )
+                                    }
 
-                                    EventPickerOrTextCell(
-                                        rowId = row.id,
-                                        column = EventColumnKey.TYPE,
-                                        value = row.type,
-                                        rule = rules.type,
-                                        width = typeW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = cellBorderColor,
-                                        numeric = false,
-                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.TYPE.key}",
-                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.TYPE.key}" },
-                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TYPE.key}") focusEditKey(null) },
-                                        onValueChange = { onCellChange(row.id, EventColumnKey.TYPE, it) },
-                                        onOpenPicker = {
-                                            focusEditKey(null)
-                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.TYPE, row.type)
-                                        },
-                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TYPE)) },
-                                        tag = "cell_type_$index"
-                                    )
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "type", fId, row.cbNo, "Events > $fName > Type", row.type, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.TYPE,
+                                            value = row.type,
+                                            rule = rules.type,
+                                            width = typeW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = false,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.TYPE.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.TYPE.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.TYPE.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.TYPE, it) },
+                                            onOpenPicker = {
+                                                focusEditKey(null)
+                                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.TYPE, row.type)
+                                            },
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.TYPE)) },
+                                            tag = "cell_type_$index"
+                                        )
+                                    }
 
-                                    EventPickerOrTextCell(
-                                        rowId = row.id,
-                                        column = EventColumnKey.SIDE,
-                                        value = row.side,
-                                        rule = rules.side,
-                                        width = sideW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = cellBorderColor,
-                                        numeric = false,
-                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.SIDE.key}",
-                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.SIDE.key}" },
-                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SIDE.key}") focusEditKey(null) },
-                                        onValueChange = { onCellChange(row.id, EventColumnKey.SIDE, it) },
-                                        onOpenPicker = {
-                                            focusEditKey(null)
-                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.SIDE, row.side)
-                                        },
-                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SIDE)) },
-                                        tag = "cell_side_$index"
-                                    )
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", fId, row.cbNo, "Events > $fName > Side", row.side, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.SIDE,
+                                            value = row.side,
+                                            rule = rules.side,
+                                            width = sideW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = false,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.SIDE.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.SIDE.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.SIDE.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.SIDE, it) },
+                                            onOpenPicker = {
+                                                focusEditKey(null)
+                                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.SIDE, row.side)
+                                            },
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.SIDE)) },
+                                            tag = "cell_side_$index"
+                                        )
+                                    }
 
-                                    EventPickerOrTextCell(
-                                        rowId = row.id,
-                                        column = EventColumnKey.JACK_BUS_CB,
-                                        value = row.jackBusCb,
-                                        rule = rules.jackBusCb,
-                                        width = jbW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = cellBorderColor,
-                                        numeric = true,
-                                        isEditing = activeEditKey == "${row.id}:${EventColumnKey.JACK_BUS_CB.key}",
-                                        onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.JACK_BUS_CB.key}" },
-                                        onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.JACK_BUS_CB.key}") focusEditKey(null) },
-                                        onValueChange = { onCellChange(row.id, EventColumnKey.JACK_BUS_CB, it) },
-                                        onOpenPicker = {
-                                            focusEditKey(null)
-                                            activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.JACK_BUS_CB, row.jackBusCb)
-                                        },
-                                        onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.JACK_BUS_CB)) },
-                                        tag = "cell_jb_$index"
-                                    )
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "jackBusCb", fId, row.cbNo, "Events > $fName > Jack Bus CB", row.jackBusCb, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.JACK_BUS_CB,
+                                            value = row.jackBusCb,
+                                            rule = rules.jackBusCb,
+                                            width = jbW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = true,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.JACK_BUS_CB.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.JACK_BUS_CB.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.JACK_BUS_CB.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.JACK_BUS_CB, it) },
+                                            onOpenPicker = {
+                                                focusEditKey(null)
+                                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.JACK_BUS_CB, row.jackBusCb)
+                                            },
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.JACK_BUS_CB)) },
+                                            tag = "cell_jb_$index"
+                                        )
+                                    }
 
                                     // H · Check (strict fixed width 140dp scaled)
                                     Box(

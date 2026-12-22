@@ -64,10 +64,14 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.engine.TokenSources
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.FeederRow
 import com.example.ui.ToolkitUiState
 import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.PickableValue
+import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.pinchToZoom
 import com.example.ui.components.rememberHairlineDp
 import com.example.ui.components.syncedHorizontalOffset
@@ -85,6 +89,7 @@ fun FeedersScreen(
     onDeleteFeeder: (String) -> Unit,
     onResetDefaults: () -> Unit,
     countEventsUsingCb: (String) -> Int,
+    findTokensUsingFeeder: (FeederRow) -> List<CustomTokenConfig> = { emptyList() },
     onZoomChange: (Float) -> Unit
 ) {
     val extra = LocalToolkitColors.current
@@ -272,16 +277,28 @@ fun FeedersScreen(
                         .height(headerH)
                         .background(extra.colCb.bg)
                 ) {
-                    FeederHeaderCell("A · CB no.", cbW, headerH, headerFontSp, cellPad, extra.colCb, hairline)
+                    PickableValue(
+                        TokenDataAddress(TokenSources.FEEDERS, "cbNo", displayLabel = "Feeders > Sabhi > CB no.", isColumnHeader = true)
+                    ) {
+                        FeederHeaderCell("A · CB no.", cbW, headerH, headerFontSp, cellPad, extra.colCb, hairline)
+                    }
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(hScroll)
                     ) {
-                        FeederHeaderCell("B · kV (11/33/132)", kvW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
-                        FeederHeaderCell("C · Name", nameW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
-                        FeederHeaderCell(stringResource(R.string.col_feeder_hide_33_long), hide33W, headerH, headerFontSp, cellPad, extra.colTak, hairline)
-                        FeederHeaderCell(stringResource(R.string.col_feeder_jack_bus_long), jbW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
+                        PickableValue(TokenDataAddress(TokenSources.FEEDERS, "kv", displayLabel = "Feeders > Sabhi > kV", isColumnHeader = true)) {
+                            FeederHeaderCell("B · kV (11/33/132)", kvW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.FEEDERS, "name", displayLabel = "Feeders > Sabhi > Name", isColumnHeader = true)) {
+                            FeederHeaderCell("C · Name", nameW, headerH, headerFontSp, cellPad, extra.colSe, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.FEEDERS, "hideIn33kV", displayLabel = "Feeders > Sabhi > 33 kV me dikhaye", isColumnHeader = true)) {
+                            FeederHeaderCell(stringResource(R.string.col_feeder_hide_33_long), hide33W, headerH, headerFontSp, cellPad, extra.colTak, hairline)
+                        }
+                        PickableValue(TokenDataAddress(TokenSources.FEEDERS, "isJackBus", displayLabel = "Feeders > Sabhi > Jack Bus", isColumnHeader = true)) {
+                            FeederHeaderCell(stringResource(R.string.col_feeder_jack_bus_long), jbW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
+                        }
                         FeederHeaderCell("", delW, headerH, headerFontSp, cellPad, extra.colType, hairline)
                     }
                 }
@@ -321,8 +338,10 @@ fun FeedersScreen(
                                 .background(rowBg),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val fDisplay = feeder.name.ifBlank { "CB-${feeder.cbNo}" }
                             val cbKey = "${feeder.id}:cb"
-                            Box(
+                            PickableValue(
+                                TokenDataAddress(TokenSources.FEEDERS, "cbNo", feeder.id, feeder.cbNo, "Feeders > $fDisplay > CB no.", feeder.cbNo),
                                 modifier = Modifier
                                     .width(cbW)
                                     .height(rowH)
@@ -357,93 +376,101 @@ fun FeedersScreen(
                             ) {
                                 Row(modifier = Modifier.syncedHorizontalOffset(hScroll)) {
                                     val kvKey = "${feeder.id}:kv"
-                                    FeederTextCell(
-                                        cellKey = kvKey,
-                                        value = feeder.kv,
-                                        width = kvW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = borderColor,
-                                        mono = true,
-                                        placeholder = "",
-                                        numericOnly = true,
-                                        textAlign = TextAlign.Start,
-                                        isEditing = activeEditKey == kvKey,
-                                        onStartEdit = { activeEditKey = kvKey },
-                                        onStopEdit = { if (activeEditKey == kvKey) activeEditKey = null },
-                                        onValueChange = { newVal ->
-                                            onUpdateFeeder(feeder.id) { it.copy(kv = newVal) }
-                                        }
-                                    )
-
-                                    val nameKey = "${feeder.id}:name"
-                                    FeederTextCell(
-                                        cellKey = nameKey,
-                                        value = feeder.name,
-                                        width = nameW,
-                                        height = rowH,
-                                        fontSp = cellFontSp,
-                                        cellPad = cellPad,
-                                        hairline = hairline,
-                                        borderColor = borderColor,
-                                        placeholder = "Feeder name",
-                                        textAlign = TextAlign.Start,
-                                        isEditing = activeEditKey == nameKey,
-                                        onStartEdit = { activeEditKey = nameKey },
-                                        onStopEdit = { if (activeEditKey == nameKey) activeEditKey = null },
-                                        onValueChange = { newVal ->
-                                            onUpdateFeeder(feeder.id) { it.copy(name = newVal) }
-                                        }
-                                    )
-
-                                    // D · hideIn33kV toggle cell ('Y' shows, 'N' hides) — plain text matching screenshot
-                                    val isHidden33 = feeder.hideIn33kV.trim().equals("N", ignoreCase = true)
-                                    Box(
-                                        modifier = Modifier
-                                            .width(hide33W)
-                                            .height(rowH)
-                                            .border(hairline, borderColor)
-                                            .clickable {
-                                                activeEditKey = null
-                                                val next = if (isHidden33) "Y" else "N"
-                                                onUpdateFeeder(feeder.id) { it.copy(hideIn33kV = next) }
+                                    PickableValue(TokenDataAddress(TokenSources.FEEDERS, "kv", feeder.id, feeder.cbNo, "Feeders > $fDisplay > kV", feeder.kv)) {
+                                        FeederTextCell(
+                                            cellKey = kvKey,
+                                            value = feeder.kv,
+                                            width = kvW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = borderColor,
+                                            mono = true,
+                                            placeholder = "",
+                                            numericOnly = true,
+                                            textAlign = TextAlign.Start,
+                                            isEditing = activeEditKey == kvKey,
+                                            onStartEdit = { activeEditKey = kvKey },
+                                            onStopEdit = { if (activeEditKey == kvKey) activeEditKey = null },
+                                            onValueChange = { newVal ->
+                                                onUpdateFeeder(feeder.id) { it.copy(kv = newVal) }
                                             }
-                                            .padding(horizontal = cellPad),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = if (isHidden33) "N" else "Y",
-                                            fontFamily = JetBrainsMonoFont,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = cellFontSp,
-                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
 
-                                    // E · isJackBus toggle cell ('Y' marks Jack Bus, '' otherwise)
-                                    Box(
-                                        modifier = Modifier
-                                            .width(jbW)
-                                            .height(rowH)
-                                            .border(hairline, borderColor)
-                                            .clickable {
-                                                activeEditKey = null
-                                                val next = if (isJackBus) "" else "Y"
-                                                onUpdateFeeder(feeder.id) { it.copy(isJackBus = next) }
+                                    val nameKey = "${feeder.id}:name"
+                                    PickableValue(TokenDataAddress(TokenSources.FEEDERS, "name", feeder.id, feeder.cbNo, "Feeders > $fDisplay > Name", feeder.name)) {
+                                        FeederTextCell(
+                                            cellKey = nameKey,
+                                            value = feeder.name,
+                                            width = nameW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = borderColor,
+                                            placeholder = "Feeder name",
+                                            textAlign = TextAlign.Start,
+                                            isEditing = activeEditKey == nameKey,
+                                            onStartEdit = { activeEditKey = nameKey },
+                                            onStopEdit = { if (activeEditKey == nameKey) activeEditKey = null },
+                                            onValueChange = { newVal ->
+                                                onUpdateFeeder(feeder.id) { it.copy(name = newVal) }
                                             }
-                                            .padding(horizontal = cellPad),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = if (isJackBus) "Y" else "",
-                                            fontFamily = JetBrainsMonoFont,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = cellFontSp,
-                                            color = if (isJackBus) extra.jackBusBadgeText
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+
+                                    // D · hideIn33kV toggle cell ('Y' shows, 'N' hides) — plain text matching screenshot
+                                    val isHidden33 = feeder.hideIn33kV.trim().equals("N", ignoreCase = true)
+                                    PickableValue(TokenDataAddress(TokenSources.FEEDERS, "hideIn33kV", feeder.id, feeder.cbNo, "Feeders > $fDisplay > 33 kV me dikhaye", if (isHidden33) "N" else "Y")) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(hide33W)
+                                                .height(rowH)
+                                                .border(hairline, borderColor)
+                                                .clickable {
+                                                    activeEditKey = null
+                                                    val next = if (isHidden33) "Y" else "N"
+                                                    onUpdateFeeder(feeder.id) { it.copy(hideIn33kV = next) }
+                                                }
+                                                .padding(horizontal = cellPad),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text(
+                                                text = if (isHidden33) "N" else "Y",
+                                                fontFamily = JetBrainsMonoFont,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = cellFontSp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+
+                                    // E · isJackBus toggle cell ('Y' marks Jack Bus, '' otherwise)
+                                    PickableValue(TokenDataAddress(TokenSources.FEEDERS, "isJackBus", feeder.id, feeder.cbNo, "Feeders > $fDisplay > Jack Bus", if (isJackBus) "Y" else "")) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(jbW)
+                                                .height(rowH)
+                                                .border(hairline, borderColor)
+                                                .clickable {
+                                                    activeEditKey = null
+                                                    val next = if (isJackBus) "" else "Y"
+                                                    onUpdateFeeder(feeder.id) { it.copy(isJackBus = next) }
+                                                }
+                                                .padding(horizontal = cellPad),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text(
+                                                text = if (isJackBus) "Y" else "",
+                                                fontFamily = JetBrainsMonoFont,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = cellFontSp,
+                                                color = if (isJackBus) extra.jackBusBadgeText
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
 
                                     // Delete button
@@ -489,11 +516,15 @@ fun FeedersScreen(
 
     pendingDeleteFeeder?.let { target ->
         val usedCount = countEventsUsingCb(target.cbNo)
-        val warn = if (usedCount > 0) {
-            stringResource(R.string.dialog_delete_feeder_warn, usedCount, target.cbNo.trim())
-        } else {
-            null
+        val depTokens = findTokensUsingFeeder(target)
+        val warnParts = mutableListOf<String>()
+        if (usedCount > 0) {
+            warnParts.add(stringResource(R.string.dialog_delete_feeder_warn, usedCount, target.cbNo.trim()))
         }
+        if (depTokens.isNotEmpty()) {
+            warnParts.add("Ye custom tokens is feeder se jude hain (delete karne par BROKEN ho jayenge): ${depTokens.joinToString(", ") { "{${it.key}}" }}")
+        }
+        val warn = warnParts.takeIf { it.isNotEmpty() }?.joinToString("\n")
         ConfirmActionDialog(
             title = stringResource(R.string.dialog_delete_feeder_title),
             message = stringResource(

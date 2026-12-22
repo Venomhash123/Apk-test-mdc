@@ -74,13 +74,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.core.engine.TokenEvalContext
 import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
+import com.example.core.model.FeederRow
 import com.example.core.model.HistoryEntry
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenIssue
 import com.example.ui.MainTab
 import com.example.ui.ReportSubTab
 import com.example.ui.ToolkitUiState
@@ -88,6 +92,11 @@ import com.example.ui.ToolkitViewModel
 import com.example.ui.ZoomTarget
 import com.example.ui.components.CustomizeDialog
 import com.example.ui.components.HistoryBackupDialog
+import com.example.ui.components.LocalTokenPickController
+import com.example.ui.components.TokenCreateDialog
+import com.example.ui.components.TokenDataAddress
+import com.example.ui.components.TokenPickBar
+import com.example.ui.components.TokenPickController
 import com.example.ui.components.rememberHairlineDp
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
@@ -146,7 +155,14 @@ class MainActivity : ComponentActivity() {
                     onUpdateRemarksTemplates = vm::updateRemarksTemplates,
                     onUpdateTextTemplate = vm::updateTextTemplate,
                     onUpdateReport33Headers = vm::updateReport33Headers,
-                    onResetCustomization = vm::resetCustomizationToDefaults
+                    onResetCustomization = vm::resetCustomizationToDefaults,
+                    tokenContext = vm.buildTokenContext(state),
+                    onSaveToken = vm::saveCustomToken,
+                    onDeleteToken = vm::deleteCustomToken,
+                    onFindTokenUsages = vm::findTokenUsages,
+                    onFindTokensUsingFeeder = vm::findTokensUsingFeeder,
+                    onCheckTextExportIssues = vm::checkTextExportIssues,
+                    onCheckExportIssues = vm::checkExportIssues
                 )
             }
         }
@@ -193,14 +209,31 @@ private fun ToolkitApp(
     onUpdateRemarksTemplates: (RemarksTemplateConfig) -> Unit,
     onUpdateTextTemplate: (TextTemplateConfig) -> Unit,
     onUpdateReport33Headers: (List<Report33HeaderConfig>) -> Unit,
-    onResetCustomization: () -> Unit
+    onResetCustomization: () -> Unit,
+    tokenContext: TokenEvalContext,
+    onSaveToken: (CustomTokenConfig) -> String?,
+    onDeleteToken: (String) -> Unit,
+    onFindTokenUsages: (String) -> List<String>,
+    onFindTokensUsingFeeder: (FeederRow) -> List<CustomTokenConfig>,
+    onCheckTextExportIssues: () -> List<TokenIssue>,
+    onCheckExportIssues: (List<String>) -> List<TokenIssue>
 ) {
-    if (state.activeTab != MainTab.EVENTS) {
+    val pickController = remember { TokenPickController() }
+    var pickedAddress by remember { mutableStateOf<TokenDataAddress?>(null) }
+    var reselectTargetToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
+    var showCustomizeDialog by remember { mutableStateOf(false) }
+    var openCustomizeOnTokens by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+
+    if (pickController.isPicking) {
+        BackHandler {
+            pickController.cancel()
+            reselectTargetToken = null
+        }
+    } else if (state.activeTab != MainTab.EVENTS) {
         BackHandler { onSelectTab(MainTab.EVENTS) }
     }
 
-    var showHistoryDialog by remember { mutableStateOf(false) }
-    var showCustomizeDialog by remember { mutableStateOf(false) }
     val extra = LocalToolkitColors.current
 
     BoxWithConstraints(
@@ -219,25 +252,39 @@ private fun ToolkitApp(
         }
 
         CompositionLocalProvider(
-            LocalToolkitScale provides toolkitScale
+            LocalToolkitScale provides toolkitScale,
+            LocalTokenPickController provides pickController
         ) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                        ToolkitTopHeader(
-                            zoomTarget = state.zoomTarget,
-                            appZoomScale = state.appZoomScale,
-                            sheetZoomScale = state.sheetZoomScale,
-                            isDarkTheme = state.isDarkTheme,
-                            onZoomTargetChange = onZoomTargetChange,
-                            onZoomOut = onZoomOut,
-                            onZoomIn = onZoomIn,
-                            onToggleTheme = onToggleTheme,
-                            onOpenCustomize = { showCustomizeDialog = true }
-                        )
+                    Column {
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                            ToolkitTopHeader(
+                                zoomTarget = state.zoomTarget,
+                                appZoomScale = state.appZoomScale,
+                                sheetZoomScale = state.sheetZoomScale,
+                                isDarkTheme = state.isDarkTheme,
+                                onZoomTargetChange = onZoomTargetChange,
+                                onZoomOut = onZoomOut,
+                                onZoomIn = onZoomIn,
+                                onToggleTheme = onToggleTheme,
+                                onOpenCustomize = {
+                                    openCustomizeOnTokens = false
+                                    showCustomizeDialog = true
+                                }
+                            )
+                        }
+                        if (pickController.isPicking) {
+                            TokenPickBar(
+                                onCancel = {
+                                    pickController.cancel()
+                                    reselectTargetToken = null
+                                }
+                            )
+                        }
                     }
                 },
                 bottomBar = {
@@ -306,9 +353,16 @@ private fun ToolkitApp(
                                     )
                                     MainTab.REPORTS -> ReportsScreen(
                                         state = state,
+                                        tokenContext = tokenContext,
                                         onSelectReportTab = onSelectReportTab,
                                         onSwitchToReportMode = { onModeChange("R") },
                                         onGenerateText = onGenerateText,
+                                        onCheckTextExportIssues = onCheckTextExportIssues,
+                                        onCheckExportIssues = onCheckExportIssues,
+                                        onOpenTokensFix = {
+                                            openCustomizeOnTokens = true
+                                            showCustomizeDialog = true
+                                        },
                                         onSaveHistory = onSaveHistory,
                                         onOpenHistoryBackup = { showHistoryDialog = true },
                                         onZoomChange = onSheetZoomChange
@@ -320,6 +374,7 @@ private fun ToolkitApp(
                                         onDeleteFeeder = onDeleteFeeder,
                                         onResetDefaults = onResetFeeders,
                                         countEventsUsingCb = countEventsUsingCb,
+                                        findTokensUsingFeeder = onFindTokensUsingFeeder,
                                         onZoomChange = onSheetZoomChange
                                     )
                                 }
@@ -350,6 +405,19 @@ private fun ToolkitApp(
     if (showCustomizeDialog) {
         CustomizeDialog(
             config = state.config,
+            feeders = state.feeders,
+            tokenContext = tokenContext,
+            initialOpenTokensTab = openCustomizeOnTokens,
+            onStartScreenPick = { reselectId ->
+                reselectTargetToken = state.config.customTokens.firstOrNull { it.id == reselectId }
+                showCustomizeDialog = false
+                pickController.startPick(reselectId = reselectId) { addr ->
+                    pickedAddress = addr
+                }
+            },
+            onSaveToken = onSaveToken,
+            onDeleteToken = onDeleteToken,
+            onFindTokenUsages = onFindTokenUsages,
             onUpdateDropdowns = onUpdateDropdowns,
             onUpdateColumnRules = onUpdateColumnRules,
             onUpdateRemarksTemplates = onUpdateRemarksTemplates,
@@ -357,6 +425,21 @@ private fun ToolkitApp(
             onUpdateReport33Headers = onUpdateReport33Headers,
             onResetToDefaults = onResetCustomization,
             onDismiss = { showCustomizeDialog = false }
+        )
+    }
+
+    pickedAddress?.let { addr ->
+        TokenCreateDialog(
+            feeders = state.feeders,
+            existingTokens = state.config.customTokens,
+            tokenContext = tokenContext,
+            initialToken = reselectTargetToken,
+            pickedAddress = addr,
+            onSave = onSaveToken,
+            onDismiss = {
+                pickedAddress = null
+                reselectTargetToken = null
+            }
         )
     }
 }

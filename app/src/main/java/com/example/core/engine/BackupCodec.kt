@@ -6,6 +6,7 @@ import com.example.core.model.BackupPreview
 import com.example.core.model.ColumnAllowedMode
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EventColumnKey
@@ -15,6 +16,12 @@ import com.example.core.model.HistoryEntry
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenCombine
+import com.example.core.model.TokenFallback
+import com.example.core.model.TokenFormat
+import com.example.core.model.TokenPick
+import com.example.core.model.TokenScope
+import com.example.core.model.TokenSpec
 import com.example.core.model.ToolkitConfig
 
 object BackupCodec {
@@ -330,6 +337,7 @@ object BackupCodec {
         val defaultRows = studioObj?.entries?.get("eventsDefaultRows")?.asInt()?.coerceAtLeast(1) ?: defaults.eventsDefaultRows
         val maxEvents = studioObj?.entries?.get("eventsMaxRows")?.asInt()?.coerceAtLeast(12) ?: defaults.eventsMaxRows
         val maxFeeders = studioObj?.entries?.get("feedersMaxRows")?.asInt()?.coerceAtLeast(1) ?: defaults.feedersMaxRows
+        val customTokens = parseCustomTokens(studioObj?.entries?.get("customTokens")?.asArr())
 
         return ToolkitConfig(
             feeders = defaults.feeders,
@@ -340,7 +348,8 @@ object BackupCodec {
             report33Headers = headers,
             eventsDefaultRows = defaultRows,
             eventsMaxRows = maxEvents,
-            feedersMaxRows = maxFeeders
+            feedersMaxRows = maxFeeders,
+            customTokens = customTokens
         )
     }
 
@@ -409,10 +418,104 @@ object BackupCodec {
                 "visible" to JsonVal.Bool(h.visible)
             ))
         }))
+        studioMap["customTokens"] = serializeCustomTokens(config.customTokens)
         cust["studio"] = JsonVal.Obj(studioMap)
 
         return JsonVal.Obj(cust)
     }
+
+    private fun parseCustomTokens(arr: JsonVal.Arr?): List<CustomTokenConfig> {
+        if (arr == null) return emptyList()
+        val knownTokenKeys = setOf("id", "key", "value", "description", "spec")
+        val knownSpecKeys = setOf(
+            "source", "column", "rowIdentity", "fallbackCb",
+            "scope", "types", "pick", "format", "combine", "fallback", "fallbackText"
+        )
+        return arr.items.mapIndexedNotNull { idx, item ->
+            val obj = item.asObj() ?: return@mapIndexedNotNull null
+            val key = obj.entries["key"]?.asStr()?.trim().orEmpty()
+            if (key.isEmpty()) return@mapIndexedNotNull null
+            val id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: "tok-$idx-$key"
+            val specObj = obj.entries["spec"]?.asObj()
+            val spec = if (specObj != null) {
+                val specExtras = LinkedHashMap<String, String>()
+                for ((k, v) in specObj.entries) {
+                    if (k !in knownSpecKeys) specExtras[k] = PureJson.stringify(v)
+                }
+                val types = specObj.entries["types"]?.asArr()?.items
+                    ?.mapNotNull { it.asStr()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?: emptyList()
+                TokenSpec(
+                    source = specObj.entries["source"]?.asStr().orEmpty(),
+                    column = specObj.entries["column"]?.asStr().orEmpty(),
+                    rowIdentity = specObj.entries["rowIdentity"]?.asStr().orEmpty(),
+                    fallbackCb = specObj.entries["fallbackCb"]?.asStr().orEmpty(),
+                    scope = TokenScope.fromRaw(specObj.entries["scope"]?.asStr()),
+                    types = types,
+                    pick = TokenPick.fromRaw(specObj.entries["pick"]?.asStr()),
+                    format = TokenFormat.fromRaw(specObj.entries["format"]?.asStr()),
+                    combine = TokenCombine.fromRaw(specObj.entries["combine"]?.asStr()),
+                    fallback = TokenFallback.fromRaw(specObj.entries["fallback"]?.asStr()),
+                    fallbackText = specObj.entries["fallbackText"]?.asStr().orEmpty(),
+                    extraJson = specExtras
+                )
+            } else {
+                null
+            }
+            val tokenExtras = LinkedHashMap<String, String>()
+            for ((k, v) in obj.entries) {
+                if (k !in knownTokenKeys) tokenExtras[k] = PureJson.stringify(v)
+            }
+            CustomTokenConfig(
+                id = id,
+                key = key,
+                value = obj.entries["value"]?.asStr().orEmpty(),
+                description = obj.entries["description"]?.asStr().orEmpty(),
+                spec = spec,
+                extraJson = tokenExtras
+            )
+        }
+    }
+
+    private fun serializeCustomTokens(tokens: List<CustomTokenConfig>): JsonVal.Arr =
+        JsonVal.Arr(ArrayList(tokens.map { t ->
+            val map = LinkedHashMap<String, JsonVal>()
+            map["id"] = JsonVal.Str(t.id)
+            map["key"] = JsonVal.Str(t.key)
+            map["value"] = JsonVal.Str(t.value)
+            map["description"] = JsonVal.Str(t.description)
+            if (t.spec != null) {
+                val s = t.spec
+                val specMap = LinkedHashMap<String, JsonVal>()
+                specMap["source"] = JsonVal.Str(s.source)
+                specMap["column"] = JsonVal.Str(s.column)
+                specMap["rowIdentity"] = JsonVal.Str(s.rowIdentity)
+                specMap["fallbackCb"] = JsonVal.Str(s.fallbackCb)
+                specMap["scope"] = JsonVal.Str(s.scope.raw)
+                specMap["types"] = JsonVal.Arr(ArrayList(s.types.map { JsonVal.Str(it) }))
+                specMap["pick"] = JsonVal.Str(s.pick.raw)
+                specMap["format"] = JsonVal.Str(s.format.raw)
+                specMap["combine"] = JsonVal.Str(s.combine.raw)
+                specMap["fallback"] = JsonVal.Str(s.fallback.raw)
+                specMap["fallbackText"] = JsonVal.Str(s.fallbackText)
+                for ((k, rawVal) in s.extraJson) {
+                    try {
+                        specMap[k] = PureJson.parse(rawVal)
+                    } catch (_: Exception) {
+                        // ignore corrupt extra fragment
+                    }
+                }
+                map["spec"] = JsonVal.Obj(specMap)
+            }
+            for ((k, rawVal) in t.extraJson) {
+                try {
+                    map[k] = PureJson.parse(rawVal)
+                } catch (_: Exception) {
+                    // ignore corrupt extra fragment
+                }
+            }
+            JsonVal.Obj(map)
+        }))
 
     private fun serializeDropdown(list: List<DropdownOptionItem>): JsonVal.Arr =
         JsonVal.Arr(ArrayList(list.map { item ->

@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -67,7 +68,10 @@ import com.example.R
 import com.example.core.engine.ColumnMapping
 import com.example.core.engine.SheetAnalysis
 import com.example.core.engine.SheetInfo
+import com.example.core.engine.TokenEngine
+import com.example.core.engine.TokenEvalContext
 import com.example.core.engine.XlsxEngine
+import com.example.core.model.TokenIssue
 import com.example.data.ExcelTemplateStore
 import com.example.data.SavedTemplateMeta
 import com.example.ui.ToolkitUiState
@@ -93,6 +97,9 @@ private fun resolveDisplayName(context: Context, uri: Uri): String {
 @Composable
 fun ExcelFillDialog(
     state: ToolkitUiState,
+    tokenContext: TokenEvalContext? = null,
+    onCheckExportIssues: (List<String>) -> List<TokenIssue> = { emptyList() },
+    onOpenTokensFix: () -> Unit = {},
     onExcelActionCompleted: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -114,10 +121,43 @@ fun ExcelFillDialog(
     var selectedSheet by remember { mutableStateOf<SheetInfo?>(null) }
     var analysis by remember { mutableStateOf<SheetAnalysis?>(null) }
     var mapping by remember { mutableStateOf(ColumnMapping()) }
+    var tokenMappingRows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var outputFileName by remember { mutableStateOf("") }
+    var pendingWarningIssues by remember { mutableStateOf<List<TokenIssue>?>(null) }
+    var pendingWarningAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val tplSavedMsg = stringResource(R.string.msg_tpl_saved)
     val tplRemovedMsg = stringResource(R.string.msg_tpl_removed)
+
+    fun tokenMappingMap(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for ((cell, expr) in tokenMappingRows) {
+            val cleanCell = cell.trim().uppercase()
+            val cleanExpr = expr.trim()
+            if (cleanCell.isNotEmpty() && cleanExpr.isNotEmpty()) {
+                out[cleanCell] = cleanExpr
+            }
+        }
+        return out
+    }
+
+    fun resolveExtraCells(): Map<String, String> {
+        val ctx = tokenContext ?: return emptyMap()
+        val rawMap = tokenMappingMap()
+        if (rawMap.isEmpty()) return emptyMap()
+        return TokenEngine.resolveExcelTokenCells(rawMap, state.config.customTokens, ctx)
+    }
+
+    fun guardExport(action: () -> Unit) {
+        val exprs = tokenMappingRows.map { it.second }.filter { it.isNotBlank() }
+        val issues = onCheckExportIssues(exprs)
+        if (issues.isEmpty()) {
+            action()
+        } else {
+            pendingWarningIssues = issues
+            pendingWarningAction = action
+        }
+    }
 
     LaunchedEffect(Unit) {
         savedMeta = store.loadSavedTemplateMeta()
@@ -130,6 +170,7 @@ fun ExcelFillDialog(
         override: ColumnMapping?
     ) {
         val savedMap = override ?: store.loadMapping(fileName, targetSheet.name)
+        val savedTokenMap = store.loadTokenMappings(fileName, targetSheet.name)
         val result = withContext(Dispatchers.Default) {
             runCatching { XlsxEngine.analyzeSheetFor33Kv(bytes, targetSheet, appEntries, savedMap) }
         }
@@ -137,6 +178,9 @@ fun ExcelFillDialog(
             onSuccess = { res ->
                 analysis = res
                 mapping = res.detectedMapping
+                if (override == null) {
+                    tokenMappingRows = savedTokenMap.entries.map { it.key to it.value }
+                }
             },
             onFailure = { err ->
                 Toast.makeText(
@@ -216,7 +260,14 @@ fun ExcelFillDialog(
                 val res = withContext(Dispatchers.IO) {
                     runCatching {
                         store.saveMapping(loadedFileName, curAnalysis.sheetName, mapping)
-                        val filled = XlsxEngine.generateFilledWorkbook(bytes, curAnalysis, mapping, state.date)
+                        store.saveTokenMappings(loadedFileName, curAnalysis.sheetName, tokenMappingMap())
+                        val filled = XlsxEngine.generateFilledWorkbook(
+                            originalBytes = bytes,
+                            analysis = curAnalysis,
+                            mapping = mapping,
+                            dateValue = state.date,
+                            extraTokenCells = resolveExtraCells()
+                        )
                         context.contentResolver.openOutputStream(uri)?.use { it.write(filled.bytes) }
                             ?: throw IllegalStateException("Output stream unavailable")
                         filled.updatedCellCount
@@ -252,7 +303,14 @@ fun ExcelFillDialog(
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     store.saveMapping(loadedFileName, curAnalysis.sheetName, mapping)
-                    val filled = XlsxEngine.generateFilledWorkbook(bytes, curAnalysis, mapping, state.date)
+                    store.saveTokenMappings(loadedFileName, curAnalysis.sheetName, tokenMappingMap())
+                    val filled = XlsxEngine.generateFilledWorkbook(
+                        originalBytes = bytes,
+                        analysis = curAnalysis,
+                        mapping = mapping,
+                        dateValue = state.date,
+                        extraTokenCells = resolveExtraCells()
+                    )
                     val dir = File(context.cacheDir, "xlsx").apply { mkdirs() }
                     val safeName = outputFileName.trim().ifEmpty { XlsxEngine.outputExcelFileName(loadedFileName, state.date) }
                         .let { if (it.endsWith(".xlsx", ignoreCase = true)) it else "$it.xlsx" }
@@ -520,12 +578,116 @@ fun ExcelFillDialog(
                                             val sheet = selectedSheet ?: return@TextButton
                                             scope.launch {
                                                 store.saveMapping(loadedFileName, sheet.name, mapping)
+                                                store.saveTokenMappings(loadedFileName, sheet.name, tokenMappingMap())
                                                 analyzeWorkbook(loadedFileName, bytes, sheet, mapping)
                                             }
                                         },
                                         modifier = Modifier.align(Alignment.CenterVertically).testTag("excel_reanalyze_button")
                                     ) {
                                         Text("Apply")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Extra token cells (per template + sheet)
+                    if (tokenContext != null) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, extra.gridBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Extra token cells (jaise D7 → {token})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { tokenMappingRows = tokenMappingRows + ("" to "") },
+                                            modifier = Modifier.testTag("excel_add_token_cell_btn")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(2.dp))
+                                            Text("Cell jodo", fontSize = 11.sp)
+                                        }
+                                    }
+                                    if (tokenMappingRows.isEmpty()) {
+                                        Text(
+                                            text = "Koi extra token cell map nahi hai. Zaroorat ho to upar se jodein.",
+                                            fontSize = 10.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        tokenMappingRows.forEachIndexed { idx, (cellAddr, expr) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = cellAddr,
+                                                    onValueChange = { v ->
+                                                        tokenMappingRows = tokenMappingRows.toMutableList().also {
+                                                            it[idx] = v.uppercase().filter { ch -> ch.isLetterOrDigit() } to expr
+                                                        }
+                                                    },
+                                                    label = { Text("Cell", fontSize = 9.5.sp) },
+                                                    placeholder = { Text("D7", fontSize = 10.sp) },
+                                                    singleLine = true,
+                                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFont),
+                                                    modifier = Modifier.width(68.dp).testTag("excel_token_cell_$idx")
+                                                )
+                                                OutlinedTextField(
+                                                    value = expr,
+                                                    onValueChange = { v ->
+                                                        tokenMappingRows = tokenMappingRows.toMutableList().also {
+                                                            it[idx] = cellAddr to v
+                                                        }
+                                                    },
+                                                    label = { Text("Token", fontSize = 9.5.sp) },
+                                                    placeholder = { Text("{tok}", fontSize = 10.sp) },
+                                                    singleLine = true,
+                                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFont),
+                                                    modifier = Modifier.weight(1f).testTag("excel_token_expr_$idx")
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        tokenMappingRows = tokenMappingRows.toMutableList().also { it.removeAt(idx) }
+                                                    },
+                                                    modifier = Modifier.testTag("excel_remove_token_cell_$idx")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Remove",
+                                                        tint = MaterialTheme.colorScheme.error,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            InsertTokenButton(
+                                                tokens = state.config.customTokens,
+                                                tokenContext = tokenContext,
+                                                onInsert = { inserted ->
+                                                    tokenMappingRows = tokenMappingRows.toMutableList().also {
+                                                        it[idx] = cellAddr to (expr + inserted)
+                                                    }
+                                                },
+                                                label = "Insert token"
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -589,9 +751,11 @@ fun ExcelFillDialog(
                             val canExport = !busy && curAnalysis != null
                             Button(
                                 onClick = {
-                                    val name = outputFileName.trim().ifEmpty { XlsxEngine.outputExcelFileName(loadedFileName, state.date) }
-                                        .let { if (it.endsWith(".xlsx", ignoreCase = true)) it else "$it.xlsx" }
-                                    saveLauncher.launch(name)
+                                    guardExport {
+                                        val name = outputFileName.trim().ifEmpty { XlsxEngine.outputExcelFileName(loadedFileName, state.date) }
+                                            .let { if (it.endsWith(".xlsx", ignoreCase = true)) it else "$it.xlsx" }
+                                        saveLauncher.launch(name)
+                                    }
                                 },
                                 enabled = canExport,
                                 modifier = Modifier.weight(1f).testTag("excel_save_button")
@@ -601,7 +765,7 @@ fun ExcelFillDialog(
                                 Text(stringResource(R.string.btn_save_xlsx))
                             }
                             OutlinedButton(
-                                onClick = { shareFilledWorkbook() },
+                                onClick = { guardExport { shareFilledWorkbook() } },
                                 enabled = canExport,
                                 modifier = Modifier.weight(1f).testTag("excel_share_button")
                             ) {
@@ -679,6 +843,27 @@ fun ExcelFillDialog(
             }
         }
     )
+
+    pendingWarningIssues?.let { issues ->
+        PreExportWarningDialog(
+            issues = issues,
+            onFix = {
+                pendingWarningIssues = null
+                pendingWarningAction = null
+                onOpenTokensFix()
+            },
+            onContinueAnyway = {
+                val act = pendingWarningAction
+                pendingWarningIssues = null
+                pendingWarningAction = null
+                act?.invoke()
+            },
+            onDismiss = {
+                pendingWarningIssues = null
+                pendingWarningAction = null
+            }
+        )
+    }
 }
 
 @Composable

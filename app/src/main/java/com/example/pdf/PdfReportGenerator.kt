@@ -67,7 +67,8 @@ object PdfReportGenerator {
         date: String,
         blocks: List<RegisterBlock>,
         feeders: List<FeederRow>,
-        output: OutputStream
+        output: OutputStream,
+        titleOverride: String = ""
     ) {
         val resolvedBlocks = PdfLayoutModel.resolveRegisterPdfBlocks(blocks, feeders)
         val colW = PdfLayoutModel.registerExactWidthsPt
@@ -148,7 +149,7 @@ object PdfReportGenerator {
                 // Title bar
                 drawTextBox(
                     canvas = canvas,
-                    text = "132/33 kV Substation Register",
+                    text = titleOverride.ifBlank { "132/33 kV Substation Register" },
                     x = marginH,
                     y = marginTop,
                     w = tableW * 0.7f,
@@ -235,7 +236,8 @@ object PdfReportGenerator {
         date: String,
         rows: List<Report33Row>,
         headers: List<Report33HeaderConfig>,
-        output: OutputStream
+        output: OutputStream,
+        titleOverride: String = ""
     ) {
         val cols = PdfLayoutModel.computeReport33PdfColumns(headers, tableW)
         val titleBlockH = 38f
@@ -274,7 +276,7 @@ object PdfReportGenerator {
                 // Title (per B12)
                 drawTextBox(
                     canvas = canvas,
-                    text = PdfLayoutModel.REPORT33_PDF_TITLE,
+                    text = titleOverride.ifBlank { PdfLayoutModel.REPORT33_PDF_TITLE },
                     x = marginH,
                     y = marginTop,
                     w = tableW,
@@ -361,12 +363,13 @@ object PdfReportGenerator {
         context: Context,
         date: String,
         blocks: List<RegisterBlock>,
-        feeders: List<FeederRow>
+        feeders: List<FeederRow>,
+        titleOverride: String = ""
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.registerPdfFileName(date))
         FileOutputStream(file).use { out ->
-            writeRegisterPdf(date, blocks, feeders, out)
+            writeRegisterPdf(date, blocks, feeders, out, titleOverride = titleOverride)
         }
         return file
     }
@@ -375,12 +378,13 @@ object PdfReportGenerator {
         context: Context,
         date: String,
         rows: List<Report33Row>,
-        headers: List<Report33HeaderConfig>
+        headers: List<Report33HeaderConfig>,
+        titleOverride: String = ""
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.report33PdfFileName(date))
         FileOutputStream(file).use { out ->
-            writeReport33Pdf(date, rows, headers, out)
+            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride)
         }
         return file
     }
