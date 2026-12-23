@@ -125,12 +125,21 @@ class ReportsPhase2Test {
 
             Medical College, (CB-10): 24 hrs
         """.trimIndent()
-        assertEquals(expectedText, generateTextReport(config.textTemplate, "12/22/2026", out.report33Rows))
+        val legacyTpl = config.textTemplate.copy(
+            itemTemplate = config.textTemplate.itemTemplate.trimStart('\n'),
+            footerTemplate = ""
+        )
+        assertEquals(expectedText, generateTextReport(legacyTpl, "12/22/2026", out.report33Rows))
     }
 
     @Test
     fun t2_sameTimeMergeRosterOverlap() {
-        val config = DefaultConfig.create()
+        val base = DefaultConfig.create()
+        val config = base.copy(
+            dropdowns = base.dropdowns.copy(
+                flag = base.dropdowns.flag + com.example.core.model.DropdownOptionItem("oc,ef", "Over Current,Earth Fault")
+            )
+        )
         val input = listOf(
             ev(1, "1", "0500", "oc", "0630", "TR", "D"),
             ev(2, "1", "0500", "ef", "0630", "BD", "D"),
@@ -200,7 +209,11 @@ class ReportsPhase2Test {
 
             Medical College, (CB-10): 24 hrs
         """.trimIndent()
-        assertEquals(expectedText, generateTextReport(config.textTemplate, "12/22/2026", out.report33Rows))
+        val legacyTpl = config.textTemplate.copy(
+            itemTemplate = config.textTemplate.itemTemplate.trimStart('\n'),
+            footerTemplate = ""
+        )
+        assertEquals(expectedText, generateTextReport(legacyTpl, "12/22/2026", out.report33Rows))
     }
 
     @Test
@@ -274,7 +287,11 @@ class ReportsPhase2Test {
 
             Medical College, (CB-10): 24 hrs
         """.trimIndent()
-        assertEquals(expectedText, generateTextReport(config.textTemplate, "12/22/2026", out.report33Rows))
+        val legacyTpl = config.textTemplate.copy(
+            itemTemplate = config.textTemplate.itemTemplate.trimStart('\n'),
+            footerTemplate = ""
+        )
+        assertEquals(expectedText, generateTextReport(legacyTpl, "12/22/2026", out.report33Rows))
     }
 
     @Test

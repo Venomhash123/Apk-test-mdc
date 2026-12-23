@@ -88,6 +88,9 @@ fun HighlightRulesEditor(
     eventsExtraCols: List<ExtraColumnConfig>,
     feedersExtraCols: List<ExtraColumnConfig>,
     report33ExtraCols: List<ExtraColumnConfig>,
+    registerRules: List<HighlightRuleConfig> = emptyList(),
+    registerBlocks: List<com.example.core.model.RegisterBlock> = emptyList(),
+    customRegisterCols: List<com.example.core.model.CustomRegisterColumnConfig> = emptyList(),
     events: List<EventRow> = emptyList(),
     feeders: List<FeederRow> = emptyList(),
     validationById: Map<String, ValidatedEvent> = emptyMap(),
@@ -104,24 +107,32 @@ fun HighlightRulesEditor(
     val rules = when (target) {
         ExtraTarget.EVENTS -> eventsRules
         ExtraTarget.FEEDERS -> feedersRules
+        ExtraTarget.REGISTER -> registerRules
         ExtraTarget.REPORT33 -> report33Rules
     }
     val builtInFields = when (target) {
         ExtraTarget.EVENTS -> ExtraAndHighlightEngine.builtInFieldsForEvents()
         ExtraTarget.FEEDERS -> ExtraAndHighlightEngine.builtInFieldsForFeeders()
+        ExtraTarget.REGISTER -> ExtraAndHighlightEngine.builtInFieldsForRegister()
         ExtraTarget.REPORT33 -> ExtraAndHighlightEngine.builtInFieldsForReport33()
     }
     val extraCols = when (target) {
         ExtraTarget.EVENTS -> eventsExtraCols
         ExtraTarget.FEEDERS -> feedersExtraCols
+        ExtraTarget.REGISTER -> emptyList()
         ExtraTarget.REPORT33 -> report33ExtraCols
     }
-    val fieldOptions = ExtraAndHighlightEngine.allFields(builtInFields, extraCols)
+    val fieldOptions = if (target == ExtraTarget.REGISTER) {
+        builtInFields + customRegisterCols.map {
+            ExtraAndHighlightEngine.FieldOption(it.id, it.header.ifBlank { it.id })
+        }
+    } else {
+        ExtraAndHighlightEngine.allFields(builtInFields, extraCols)
+    }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 240.dp, max = 400.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 140.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
@@ -291,7 +302,7 @@ fun HighlightRulesEditor(
 
                     if (expanded) {
                         val hlFeedback = remember(
-                            rule, target, extraCols, events, feeders, validationById, report33Rows, customTokens, tokenContext
+                            rule, target, extraCols, events, feeders, validationById, report33Rows, registerBlocks, customRegisterCols, customTokens, tokenContext
                         ) {
                             HealthInspector.previewHighlightRule(
                                 rule = rule,
@@ -302,7 +313,9 @@ fun HighlightRulesEditor(
                                 validationById = validationById,
                                 report33Rows = report33Rows,
                                 customTokens = customTokens,
-                                tokenContext = tokenContext
+                                tokenContext = tokenContext,
+                                registerBlocks = registerBlocks,
+                                customRegisterCols = customRegisterCols
                             )
                         }
                         LivePreviewFeedbackCard(

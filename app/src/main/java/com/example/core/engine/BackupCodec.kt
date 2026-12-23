@@ -354,7 +354,18 @@ object BackupCodec {
                 separator = rtObj.entries["separator"]?.asStr() ?: defaults.remarksTemplates.separator,
                 customRules = parseRemarkRules(rtObj.entries["customRules"]?.asArr()),
                 customPlaceholders = parseRemarkPlaceholders(rtObj.entries["customPlaceholders"]?.asArr()),
-                hiddenPlaceholders = parseStringList(rtObj.entries["hiddenPlaceholders"]?.asArr())
+                hiddenPlaceholders = parseStringList(rtObj.entries["hiddenPlaceholders"]?.asArr()),
+                universalEnabled = rtObj.entries["universalEnabled"]?.asBool() ?: defaults.remarksTemplates.universalEnabled,
+                enabledKvLevels = parseStringList(rtObj.entries["enabledKvLevels"]?.asArr()),
+                universalSeparator = rtObj.entries["universalSeparator"]?.asStr() ?: defaults.remarksTemplates.universalSeparator,
+                universalMergeTrBd = rtObj.entries["universalMergeTrBd"]?.asBool() ?: defaults.remarksTemplates.universalMergeTrBd,
+                universalMergeWindowMin = rtObj.entries["universalMergeWindowMin"]?.asInt() ?: defaults.remarksTemplates.universalMergeWindowMin,
+                universalIncludeFeedNote = rtObj.entries["universalIncludeFeedNote"]?.asBool() ?: defaults.remarksTemplates.universalIncludeFeedNote,
+                universalEmptyText = rtObj.entries["universalEmptyText"]?.asStr() ?: defaults.remarksTemplates.universalEmptyText,
+                universalPrefixTemplate = rtObj.entries["universalPrefixTemplate"]?.asStr() ?: defaults.remarksTemplates.universalPrefixTemplate,
+                universalRowSeparator = rtObj.entries["universalRowSeparator"]?.asStr() ?: defaults.remarksTemplates.universalRowSeparator,
+                universalSkipTypes = parseStringList(rtObj.entries["universalSkipTypes"]?.asArr()),
+                universalSortOrder = rtObj.entries["universalSortOrder"]?.asStr() ?: defaults.remarksTemplates.universalSortOrder
             )
         } else {
             defaults.remarksTemplates
@@ -394,6 +405,7 @@ object BackupCodec {
         val report33ExtraCols = parseExtraColumns(studioObj?.entries?.get("report33ExtraColumns")?.asArr())
         val eventsHighlightRules = parseHighlightRules(studioObj?.entries?.get("eventsHighlightRules")?.asArr())
         val feedersHighlightRules = parseHighlightRules(studioObj?.entries?.get("feedersHighlightRules")?.asArr())
+        val registerHighlightRules = parseHighlightRules(studioObj?.entries?.get("registerHighlightRules")?.asArr())
         val report33HighlightRules = parseHighlightRules(studioObj?.entries?.get("report33HighlightRules")?.asArr())
 
         return ToolkitConfig(
@@ -418,6 +430,7 @@ object BackupCodec {
             report33ExtraColumns = report33ExtraCols,
             eventsHighlightRules = eventsHighlightRules,
             feedersHighlightRules = feedersHighlightRules,
+            registerHighlightRules = registerHighlightRules,
             report33HighlightRules = report33HighlightRules,
             registerLayout = registerLayout,
             report33Layout = report33Layout
@@ -458,6 +471,17 @@ object BackupCodec {
         rtMap["customPlaceholders"] = serializeRemarkPlaceholders(config.remarksTemplates.customPlaceholders)
         rtMap["hiddenPlaceholders"] = JsonVal.Arr(ArrayList(config.remarksTemplates.hiddenPlaceholders.map { JsonVal.Str(it) }))
         rtMap["customRules"] = serializeRemarkRules(config.remarksTemplates.customRules)
+        rtMap["universalEnabled"] = JsonVal.Bool(config.remarksTemplates.universalEnabled)
+        rtMap["enabledKvLevels"] = JsonVal.Arr(ArrayList(config.remarksTemplates.enabledKvLevels.map { JsonVal.Str(it) }))
+        rtMap["universalSeparator"] = JsonVal.Str(config.remarksTemplates.universalSeparator)
+        rtMap["universalMergeTrBd"] = JsonVal.Bool(config.remarksTemplates.universalMergeTrBd)
+        rtMap["universalMergeWindowMin"] = JsonVal.Num(config.remarksTemplates.universalMergeWindowMin.toString())
+        rtMap["universalIncludeFeedNote"] = JsonVal.Bool(config.remarksTemplates.universalIncludeFeedNote)
+        rtMap["universalEmptyText"] = JsonVal.Str(config.remarksTemplates.universalEmptyText)
+        rtMap["universalPrefixTemplate"] = JsonVal.Str(config.remarksTemplates.universalPrefixTemplate)
+        rtMap["universalRowSeparator"] = JsonVal.Str(config.remarksTemplates.universalRowSeparator)
+        rtMap["universalSkipTypes"] = JsonVal.Arr(ArrayList(config.remarksTemplates.universalSkipTypes.map { JsonVal.Str(it) }))
+        rtMap["universalSortOrder"] = JsonVal.Str(config.remarksTemplates.universalSortOrder)
         cust["remarksTemplates"] = JsonVal.Obj(rtMap)
 
         val existingStudio = existing.entries["studio"]?.asObj()?.entries ?: emptyMap()
@@ -490,6 +514,7 @@ object BackupCodec {
         studioMap["report33ExtraColumns"] = serializeExtraColumns(config.report33ExtraColumns)
         studioMap["eventsHighlightRules"] = serializeHighlightRules(config.eventsHighlightRules)
         studioMap["feedersHighlightRules"] = serializeHighlightRules(config.feedersHighlightRules)
+        studioMap["registerHighlightRules"] = serializeHighlightRules(config.registerHighlightRules)
         studioMap["report33HighlightRules"] = serializeHighlightRules(config.report33HighlightRules)
         cust["studio"] = JsonVal.Obj(studioMap)
 
@@ -550,7 +575,10 @@ object BackupCodec {
                 sides = parseStringList(obj.entries["sides"]?.asArr()),
                 cbList = parseStringList(obj.entries["cbList"]?.asArr()),
                 minMinutes = obj.entries["minMinutes"]?.asInt() ?: 0,
-                template = obj.entries["template"]?.asStr().orEmpty()
+                template = obj.entries["template"]?.asStr().orEmpty(),
+                kvList = parseStringList(obj.entries["kvList"]?.asArr()),
+                maxMinutes = obj.entries["maxMinutes"]?.asInt() ?: 0,
+                mergeMode = obj.entries["mergeMode"]?.asStr().orEmpty()
             )
         } ?: emptyList()
 
@@ -565,7 +593,10 @@ object BackupCodec {
                 "sides" to JsonVal.Arr(ArrayList(r.sides.map { JsonVal.Str(it) })),
                 "cbList" to JsonVal.Arr(ArrayList(r.cbList.map { JsonVal.Str(it) })),
                 "minMinutes" to JsonVal.Num(r.minMinutes.toString()),
-                "template" to JsonVal.Str(r.template)
+                "template" to JsonVal.Str(r.template),
+                "kvList" to JsonVal.Arr(ArrayList(r.kvList.map { JsonVal.Str(it) })),
+                "maxMinutes" to JsonVal.Num(r.maxMinutes.toString()),
+                "mergeMode" to JsonVal.Str(r.mergeMode)
             ))
         }))
 

@@ -126,12 +126,16 @@ fun RemarksCustomRulesSection(
                                 fontWeight = FontWeight.SemiBold
                             )
                             val summary = buildList {
+                                if (rule.kvList.isNotEmpty()) add("kV: ${rule.kvList.joinToString("/")}")
                                 if (rule.types.isNotEmpty()) add("Type: ${rule.types.joinToString("/")}")
                                 if (rule.flags.isNotEmpty()) add("Flag: ${rule.flags.joinToString("/")}")
                                 if (rule.sides.isNotEmpty()) add("Side: ${rule.sides.joinToString("/")}")
                                 if (rule.cbList.isNotEmpty()) add("CB: ${rule.cbList.joinToString(",")}")
-                                if (rule.minMinutes > 0) add(">=${rule.minMinutes}m")
-                            }.joinToString(" · ").ifEmpty { "Sab events pe match" }
+                                if (rule.minMinutes > 0 || rule.maxMinutes > 0) {
+                                    add("${rule.minMinutes}–${if (rule.maxMinutes > 0) "${rule.maxMinutes}m" else "∞"}")
+                                }
+                                if (rule.mergeMode.isNotBlank()) add(rule.mergeMode)
+                            }.joinToString(" · ").ifEmpty { "Sab kV & events pe match" }
                             Text(summary, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
@@ -262,19 +266,64 @@ fun RemarksCustomRulesSection(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        OutlinedTextField(
-                            value = if (rule.minMinutes <= 0) "" else rule.minMinutes.toString(),
-                            onValueChange = { raw ->
-                                val m = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
-                                val next = templates.customRules.toMutableList()
-                                next[idx] = rule.copy(minMinutes = m)
-                                onUpdate(templates.copy(customRules = next))
-                            },
-                            label = { Text("Min minutes (0 = any)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Text("kV Levels (khali = sab kV: 132, 33, 11...)", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("132", "33", "11", "220").forEach { kv ->
+                                val sel = rule.kvList.any { it.equals(kv, ignoreCase = true) }
+                                FilterChip(
+                                    selected = sel,
+                                    onClick = {
+                                        val nextKvs = if (sel) rule.kvList.filterNot { it.equals(kv, ignoreCase = true) } else rule.kvList + kv
+                                        val next = templates.customRules.toMutableList()
+                                        next[idx] = rule.copy(kvList = nextKvs)
+                                        onUpdate(templates.copy(customRules = next))
+                                    },
+                                    label = { Text("$kv kV", fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = if (rule.minMinutes <= 0) "" else rule.minMinutes.toString(),
+                                onValueChange = { raw ->
+                                    val m = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
+                                    val next = templates.customRules.toMutableList()
+                                    next[idx] = rule.copy(minMinutes = m)
+                                    onUpdate(templates.copy(customRules = next))
+                                },
+                                label = { Text("Min min (0=any)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = if (rule.maxMinutes <= 0) "" else rule.maxMinutes.toString(),
+                                onValueChange = { raw ->
+                                    val m = raw.filter { it.isDigit() }.toIntOrNull() ?: 0
+                                    val next = templates.customRules.toMutableList()
+                                    next[idx] = rule.copy(maxMinutes = m)
+                                    onUpdate(templates.copy(customRules = next))
+                                },
+                                label = { Text("Max min (0=any)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text("TR+BD Merge Mode", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("" to "Default", "MERGE" to "Force Merge", "SEPARATE" to "Keep Separate").forEach { (modeKey, modeLbl) ->
+                                FilterChip(
+                                    selected = rule.mergeMode.equals(modeKey, ignoreCase = true),
+                                    onClick = {
+                                        val next = templates.customRules.toMutableList()
+                                        next[idx] = rule.copy(mergeMode = modeKey)
+                                        onUpdate(templates.copy(customRules = next))
+                                    },
+                                    label = { Text(modeLbl, fontSize = 10.sp) }
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = rule.template,
                             onValueChange = { v ->

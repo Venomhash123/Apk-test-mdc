@@ -134,9 +134,8 @@ fun CustomTabsEditor(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 240.dp, max = 410.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 140.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {

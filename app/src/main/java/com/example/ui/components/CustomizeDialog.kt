@@ -31,6 +31,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.core.engine.CustomizeFixTarget
@@ -147,35 +155,45 @@ fun CustomizeDialog(
         HealthInspector.inspectAll(config, state.events, tokenContext)
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier
-            .fillMaxWidth()
-            .widthIn(max = 620.dp)
-            .padding(horizontal = 12.dp, vertical = 16.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = stringResource(R.string.dialog_customize_title),
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-        },
-        text = {
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 620.dp)
+                .systemBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = stringResource(R.string.dialog_customize_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
                 PrimaryScrollableTabRow(
                     selectedTabIndex = activeTab.ordinal,
                     edgePadding = 0.dp,
@@ -208,6 +226,11 @@ fun CustomizeDialog(
                 }
                 HorizontalDivider(color = extra.gridBorder)
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                ) {
                 when (activeTab) {
                     CustomizeTab.HEALTH -> HealthInspectorTab(
                         issues = healthIssues,
@@ -297,6 +320,9 @@ fun CustomizeDialog(
                         eventsExtraCols = config.eventsExtraColumns,
                         feedersExtraCols = config.feedersExtraColumns,
                         report33ExtraCols = config.report33ExtraColumns,
+                        registerRules = config.registerHighlightRules,
+                        registerBlocks = state.registerBlocks,
+                        customRegisterCols = config.customRegisterColumns,
                         events = state.events,
                         feeders = feeders,
                         validationById = state.validationById,
@@ -352,34 +378,39 @@ fun CustomizeDialog(
                         onActionCompleted = onDismiss
                     )
                 }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = { showResetConfirm = true },
-                modifier = Modifier.testTag("cust_reset_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Restore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-                Text(
-                    text = stringResource(R.string.btn_reset_config),
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("cust_close_button")
-            ) {
-                Text(stringResource(R.string.action_close))
+                }
+
+                HorizontalDivider(color = extra.gridBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { showResetConfirm = true },
+                        modifier = Modifier.testTag("cust_reset_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Restore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = stringResource(R.string.btn_reset_config),
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("cust_close_button")
+                    ) {
+                        Text(stringResource(R.string.action_close))
+                    }
+                }
             }
         }
-    )
+    }
 
     if (showResetConfirm) {
         ConfirmActionDialog(

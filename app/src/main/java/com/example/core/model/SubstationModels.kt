@@ -97,7 +97,10 @@ data class RemarkCustomRule(
     val sides: List<String> = emptyList(),
     val cbList: List<String> = emptyList(),
     val minMinutes: Int = 0,
-    val template: String = "{range} {type}"
+    val template: String = "{range} {type}",
+    val kvList: List<String> = emptyList(),
+    val maxMinutes: Int = 0,
+    val mergeMode: String = "" // "" = inherit, "MERGE" = force TR+BD merge, "SEPARATE" = keep separate
 )
 
 data class RemarkCustomPlaceholder(
@@ -117,7 +120,19 @@ data class RemarksTemplateConfig(
     val separator: String,
     val customRules: List<RemarkCustomRule> = emptyList(),
     val customPlaceholders: List<RemarkCustomPlaceholder> = emptyList(),
-    val hiddenPlaceholders: List<String> = emptyList()
+    val hiddenPlaceholders: List<String> = emptyList(),
+    // Universal Remarks settings (132 kV, 33 kV, 11 kV, 220 kV, or any feeder)
+    val universalEnabled: Boolean = true,
+    val enabledKvLevels: List<String> = emptyList(), // empty = ALL voltage levels
+    val universalSeparator: String = ", ",
+    val universalMergeTrBd: Boolean = true,
+    val universalMergeWindowMin: Int = 0, // 0 = exact same SE & TAK time
+    val universalIncludeFeedNote: Boolean = true,
+    val universalEmptyText: String = "",
+    val universalPrefixTemplate: String = "{feeder} (CB-{cb}): ",
+    val universalRowSeparator: String = "\n",
+    val universalSkipTypes: List<String> = emptyList(),
+    val universalSortOrder: String = "TIME" // "TIME", "REVERSE", "TYPE"
 )
 
 data class TextTemplateConfig(
@@ -241,6 +256,7 @@ data class TableLayoutConfig(
 enum class ExtraTarget(val raw: String, val label: String) {
     EVENTS("events", "Events"),
     FEEDERS("feeders", "Feeders"),
+    REGISTER("register", "Register"),
     REPORT33("report33", "33 kV Report");
 
     companion object {
@@ -706,6 +722,7 @@ data class ToolkitConfig(
     val report33ExtraColumns: List<ExtraColumnConfig> = emptyList(),
     val eventsHighlightRules: List<HighlightRuleConfig> = emptyList(),
     val feedersHighlightRules: List<HighlightRuleConfig> = emptyList(),
+    val registerHighlightRules: List<HighlightRuleConfig> = emptyList(),
     val report33HighlightRules: List<HighlightRuleConfig> = emptyList(),
     val customTabs: List<CustomTabConfig> = emptyList(),
     val registerLayout: TableLayoutConfig = TableLayoutConfig(rowHeightDp = 0, fontSizeSp = 9.0f, wrapText = true),
@@ -878,6 +895,7 @@ data class WorkbookOutput(
     val errorCount: Int,
     val eventHighlights: Map<String, HighlightResult> = emptyMap(),
     val feederHighlights: Map<String, HighlightResult> = emptyMap(),
+    val registerHighlights: Map<String, HighlightResult> = emptyMap(),
     val report33Highlights: Map<String, HighlightResult> = emptyMap(),
     val eventExtraValues: Map<String, Map<String, String>> = emptyMap(),
     val feederExtraValues: Map<String, Map<String, String>> = emptyMap()

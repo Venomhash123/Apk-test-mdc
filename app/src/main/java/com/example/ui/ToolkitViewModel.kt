@@ -74,7 +74,8 @@ enum class MainTab {
     EVENTS,
     REPORTS,
     FEEDERS,
-    INPUTS
+    INPUTS,
+    GUIDE
 }
 
 enum class ReportSubTab {
@@ -121,6 +122,7 @@ data class ToolkitUiState(
     val report33CustomCells: Map<String, Map<String, String>> = emptyMap(),
     val eventHighlights: Map<String, HighlightResult> = emptyMap(),
     val feederHighlights: Map<String, HighlightResult> = emptyMap(),
+    val registerHighlights: Map<String, HighlightResult> = emptyMap(),
     val report33Highlights: Map<String, HighlightResult> = emptyMap(),
     val eventExtraValues: Map<String, Map<String, String>> = emptyMap(),
     val feederExtraValues: Map<String, Map<String, String>> = emptyMap(),
@@ -136,6 +138,7 @@ data class ToolkitUiState(
             MainTab.EVENTS -> "events"
             MainTab.FEEDERS -> "feeders"
             MainTab.INPUTS -> "inputs"
+            MainTab.GUIDE -> "guide"
             MainTab.REPORTS -> when (activeReportTab) {
                 ReportSubTab.REGISTER -> "register"
                 ReportSubTab.REPORT_33KV -> "report33"
@@ -152,6 +155,7 @@ data class ToolkitUiState(
             MainTab.EVENTS -> "Events"
             MainTab.FEEDERS -> "Feeders"
             MainTab.INPUTS -> "Inputs"
+            MainTab.GUIDE -> "Guide"
             MainTab.REPORTS -> when (activeReportTab) {
                 ReportSubTab.REGISTER -> "Register"
                 ReportSubTab.REPORT_33KV -> "33 kV"
@@ -212,6 +216,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 report33CustomCells = saved.report33CustomCells,
                 eventHighlights = output.eventHighlights,
                 feederHighlights = output.feederHighlights,
+                registerHighlights = output.registerHighlights,
                 report33Highlights = output.report33Highlights,
                 eventExtraValues = output.eventExtraValues,
                 feederExtraValues = output.feederExtraValues,
@@ -250,6 +255,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                             errorCount = output.errorCount,
                             eventHighlights = output.eventHighlights,
                             feederHighlights = output.feederHighlights,
+                            registerHighlights = output.registerHighlights,
                             report33Highlights = output.report33Highlights,
                             eventExtraValues = output.eventExtraValues,
                             feederExtraValues = output.feederExtraValues
@@ -403,7 +409,9 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         historyCount = state.history.size,
         errorCount = state.errorCount,
         customTabs = state.config.customTabs,
-        customTabData = state.customTabData
+        customTabData = state.customTabData,
+        remarksTemplates = state.config.remarksTemplates,
+        dropdowns = state.config.dropdowns
     )
 
     fun buildTextReport(templateId: String? = null): String {
@@ -917,6 +925,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             val nextCfg = when (target) {
                 ExtraTarget.EVENTS -> cfg.copy(eventsExtraColumns = columns)
                 ExtraTarget.FEEDERS -> cfg.copy(feedersExtraColumns = columns)
+                ExtraTarget.REGISTER -> cfg
                 ExtraTarget.REPORT33 -> cfg.copy(report33ExtraColumns = columns)
             }
             state.copy(config = nextCfg)
@@ -929,6 +938,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             val nextCfg = when (target) {
                 ExtraTarget.EVENTS -> cfg.copy(eventsHighlightRules = rules)
                 ExtraTarget.FEEDERS -> cfg.copy(feedersHighlightRules = rules)
+                ExtraTarget.REGISTER -> cfg.copy(registerHighlightRules = rules)
                 ExtraTarget.REPORT33 -> cfg.copy(report33HighlightRules = rules)
             }
             state.copy(config = nextCfg)
@@ -1224,7 +1234,9 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     report33ExtraColumns = defaults.report33ExtraColumns,
                     eventsHighlightRules = defaults.eventsHighlightRules,
                     feedersHighlightRules = defaults.feedersHighlightRules,
-                    report33HighlightRules = defaults.report33HighlightRules
+                    registerHighlightRules = defaults.registerHighlightRules,
+                    report33HighlightRules = defaults.report33HighlightRules,
+                    customTokens = defaults.customTokens
                 )
             )
         }

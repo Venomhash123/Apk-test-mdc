@@ -775,10 +775,13 @@ object HealthInspector {
             }
         }
 
-        // 8. Highlight Rules (Events, Feeders, Report33)
+        // 8. Highlight Rules (Events, Feeders, Register, 33 kV Report)
+        val regAllFields = ExtraAndHighlightEngine.builtInFieldsForRegister() +
+            config.customRegisterColumns.map { ExtraAndHighlightEngine.FieldOption(it.id, it.header.ifBlank { it.id }) }
         listOf(
             Triple(ExtraTarget.EVENTS, config.eventsHighlightRules, ExtraAndHighlightEngine.allFields(ExtraAndHighlightEngine.builtInFieldsForEvents(), config.eventsExtraColumns)),
             Triple(ExtraTarget.FEEDERS, config.feedersHighlightRules, ExtraAndHighlightEngine.allFields(ExtraAndHighlightEngine.builtInFieldsForFeeders(), config.feedersExtraColumns)),
+            Triple(ExtraTarget.REGISTER, config.registerHighlightRules, regAllFields),
             Triple(ExtraTarget.REPORT33, config.report33HighlightRules, ExtraAndHighlightEngine.allFields(ExtraAndHighlightEngine.builtInFieldsForReport33(), config.report33ExtraColumns))
         ).forEach { (target, rules, allFields) ->
             val fieldSet = allFields.map { it.key.lowercase() }.toSet()
@@ -934,6 +937,9 @@ object HealthInspector {
                 usages.add("Remark rule \"${rule.name}\" me use ho raha hai")
             }
         }
+        if (remarks.universalPrefixTemplate.lowercase().contains(target)) {
+            usages.add("Universal Remarks prefix template me use ho raha hai")
+        }
         return usages
     }
 
@@ -942,11 +948,17 @@ object HealthInspector {
         if (rule.enabled) {
             list.add("Ye remark rule abhi ACTIVE hai — delete karne par matched events default remark phrasing par chale jayenge.")
         }
+        if (rule.kvList.isNotEmpty()) {
+            list.add("kV filter: ${rule.kvList.joinToString(", ")}")
+        }
         if (rule.types.isNotEmpty()) {
             list.add("Types filter: ${rule.types.joinToString(", ")}")
         }
         if (rule.cbList.isNotEmpty()) {
             list.add("CB filter: ${rule.cbList.joinToString(", ")}")
+        }
+        if (rule.minMinutes > 0 || rule.maxMinutes > 0) {
+            list.add("Duration: ${rule.minMinutes}–${if (rule.maxMinutes > 0) rule.maxMinutes else "∞"} min")
         }
         return list
     }
@@ -1191,6 +1203,7 @@ object HealthInspector {
         val builtIns = when (target) {
             ExtraTarget.EVENTS -> ExtraAndHighlightEngine.builtInFieldsForEvents()
             ExtraTarget.FEEDERS -> ExtraAndHighlightEngine.builtInFieldsForFeeders()
+            ExtraTarget.REGISTER -> ExtraAndHighlightEngine.builtInFieldsForRegister()
             ExtraTarget.REPORT33 -> ExtraAndHighlightEngine.builtInFieldsForReport33()
         }
         val knownFields = (builtIns.map { it.key.lowercase() } +
@@ -1268,6 +1281,15 @@ object HealthInspector {
                         rowCbNo = r33.cbNo
                     ).first
                     rowCbNo = r33.cbNo
+                }
+            }
+            ExtraTarget.REGISTER -> {
+                val block = tokenContext?.registerBlocks?.firstOrNull { it.rows.isNotEmpty() }
+                val row = block?.rows?.firstOrNull()
+                if (block != null && row != null) {
+                    rowLabel = "Register CB-${block.cbNo}"
+                    fields = ExtraAndHighlightEngine.buildRegisterRowFields(block, row)
+                    rowCbNo = block.cbNo
                 }
             }
         }
@@ -1374,14 +1396,22 @@ object HealthInspector {
         report33Rows: List<Report33Row>,
         extraCols: List<ExtraColumnConfig>,
         customTokens: List<CustomTokenConfig>,
-        tokenContext: TokenEvalContext?
+        tokenContext: TokenEvalContext?,
+        registerBlocks: List<com.example.core.model.RegisterBlock> = tokenContext?.registerBlocks.orEmpty(),
+        customRegisterCols: List<CustomRegisterColumnConfig> = emptyList()
     ): ValidationFeedback {
         val builtIns = when (target) {
             ExtraTarget.EVENTS -> ExtraAndHighlightEngine.builtInFieldsForEvents()
             ExtraTarget.FEEDERS -> ExtraAndHighlightEngine.builtInFieldsForFeeders()
+            ExtraTarget.REGISTER -> ExtraAndHighlightEngine.builtInFieldsForRegister() +
+                customRegisterCols.map { ExtraAndHighlightEngine.FieldOption(it.id, it.header.ifBlank { it.id }) }
             ExtraTarget.REPORT33 -> ExtraAndHighlightEngine.builtInFieldsForReport33()
         }
-        val knownFields = ExtraAndHighlightEngine.allFields(builtIns, extraCols).map { it.key.lowercase() }.toSet()
+        val knownFields = if (target == ExtraTarget.REGISTER) {
+            builtIns.map { it.key.lowercase() }.toSet()
+        } else {
+            ExtraAndHighlightEngine.allFields(builtIns, extraCols).map { it.key.lowercase() }.toSet()
+        }
         val errors = validateHighlightRule(rule, knownFields)
         if (errors.isNotEmpty()) {
             return ValidationFeedback(previewText = "", isSuccess = false, errors = errors)
@@ -1425,6 +1455,18 @@ object HealthInspector {
                     }
                 }
             }
+            ExtraTarget.REGISTER -> {
+                for (block in registerBlocks) {
+                    for (r in block.rows) {
+                        total++
+                        val fields = ExtraAndHighlightEngine.buildRegisterRowFields(block, r)
+                        if (ExtraAndHighlightEngine.evaluateHighlightRules(listOf(ruleForEval), fields, allowCountAsError = false) != null) {
+                            matched++
+                            if (firstMatchLabel.isEmpty()) firstMatchLabel = "CB-${block.cbNo} ${block.feederName}"
+                        }
+                    }
+                }
+            }
             ExtraTarget.REPORT33 -> {
                 total = report33Rows.size
                 for (r33 in report33Rows) {
@@ -1445,7 +1487,7 @@ object HealthInspector {
 
         val stateTag = if (!rule.enabled) " (Rule abhi OFF hai)" else ""
         val preview = when {
-            total == 0 -> if (target == ExtraTarget.REPORT33) "Report (R) mode me rows match count dikhega$stateTag" else "Abhi sheet me koi row nahi hai$stateTag"
+            total == 0 -> if (target == ExtraTarget.REPORT33 || target == ExtraTarget.REGISTER) "Report (R) mode me rows match count dikhega$stateTag" else "Abhi sheet me koi row nahi hai$stateTag"
             matched == 0 -> "Abhi ke $total row(s) me se 0 match hue$stateTag"
             else -> "$matched / $total row(s) match hue · Jaise: $firstMatchLabel$stateTag"
         }
@@ -1464,13 +1506,14 @@ object HealthInspector {
                 "totalwithro", "totalwithoutro", "usefulsupply"
             )
             raw == "events" -> setOf(
-                "rowindex", "date", "totalrows", "evcbno", "cbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur"
+                "rowindex", "date", "totalrows", "evcbno", "cbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur", "evremark"
             )
             raw == "feeders" -> setOf(
-                "rowindex", "date", "totalrows", "fdcbno", "cbno", "kv", "name", "hidein33kv", "isjackbus"
+                "rowindex", "date", "totalrows", "fdcbno", "cbno", "kv", "name", "hidein33kv", "isjackbus", "fdremark"
             )
             raw == "meta" -> setOf(
-                "rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount"
+                "rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount",
+                "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
             )
             raw == "inputs" -> setOf(
                 "rowindex", "date", "totalrows", "inputkey", "inputlabel", "inputvalue", "inputunit"
@@ -1494,7 +1537,12 @@ object HealthInspector {
         report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
     ): Set<String> {
         val out = LinkedHashSet<String>()
-        out.addAll(setOf("rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount"))
+        out.addAll(
+            setOf(
+                "rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount",
+                "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
+            )
+        )
         val effective = sources.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("report33") }
         for (src in effective) {
             val low = src.lowercase()

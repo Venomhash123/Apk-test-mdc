@@ -103,30 +103,19 @@ private fun matchesCustomRemarkRule(
     rule: RemarkCustomRule,
     ev: ParsedValidEvent,
     typeCode: String,
+    kv: String = "33",
     flag: String = ev.flag,
     side: SideCode = ev.side,
     rawSide: String = ev.rawSide
-): Boolean {
-    if (!rule.enabled || rule.template.isBlank()) return false
-    if (rule.types.isNotEmpty() && rule.types.none { it.trim().equals("ALL", true) || it.trim().equals(typeCode, true) }) {
-        return false
-    }
-    if (rule.flags.isNotEmpty() && rule.flags.none { it.trim().equals(flag.trim(), true) }) {
-        return false
-    }
-    val sideStr = if (side != SideCode.NONE) side.code else rawSide.trim()
-    if (rule.sides.isNotEmpty() && rule.sides.none { it.trim().equals(sideStr, true) }) {
-        return false
-    }
-    if (rule.cbList.isNotEmpty() && rule.cbList.none { compareCb(it.trim(), ev.cbNo) == 0 }) {
-        return false
-    }
-    val durMins = (ev.takMin - ev.seMin).coerceAtLeast(0)
-    if (rule.minMinutes > 0 && durMins < rule.minMinutes) {
-        return false
-    }
-    return true
-}
+): Boolean = UniversalRemarksEngine.matchesRule(
+    rule = rule,
+    ev = ev,
+    typeCode = typeCode,
+    kv = kv,
+    flag = flag,
+    side = side,
+    rawSide = rawSide
+)
 
 private fun buildRemarkPhrase(
     ev: ParsedValidEvent,
@@ -137,7 +126,7 @@ private fun buildRemarkPhrase(
 ): String {
     val typeCode = ev.customTypeCode ?: ev.normalizedType.name
     val matchedRule = remarksTemplates.customRules.firstOrNull {
-        matchesCustomRemarkRule(it, ev, typeCode)
+        matchesCustomRemarkRule(it, ev, typeCode, kv = kv)
     }
     val tpl = if (matchedRule != null) {
         matchedRule.template
@@ -264,7 +253,8 @@ fun previewRemarkPhrase(
     feeders: List<FeederRow>,
     customTokens: List<CustomTokenConfig> = emptyList(),
     tokenContext: TokenEvalContext? = null,
-    explicitTemplate: String? = null
+    explicitTemplate: String? = null,
+    sampleKv: String = ""
 ): RemarkPreviewResult {
     val dur = sampleDurationMin.coerceIn(1, 1440)
     val seMin = 600 // 10:00
@@ -279,12 +269,15 @@ fun previewRemarkPhrase(
         "D" -> SideCode.D
         else -> SideCode.NONE
     }
-    val feeder = feeders.firstOrNull { compareCb(it.cbNo, sampleCbNo) == 0 }
+    val feeder = feeders.firstOrNull {
+        compareCb(it.cbNo, sampleCbNo) == 0 && (sampleKv.isBlank() || it.kv.trim().equals(sampleKv.trim(), true))
+    } ?: feeders.firstOrNull { compareCb(it.cbNo, sampleCbNo) == 0 }
+        ?: (if (sampleKv.isNotBlank()) feeders.firstOrNull { it.kv.trim().equals(sampleKv.trim(), true) } else null)
         ?: feeders.firstOrNull { it.kv.trim() == "33" }
         ?: feeders.firstOrNull()
     val cb = sampleCbNo.trim().ifEmpty { feeder?.cbNo ?: "1" }
     val fName = feeder?.name?.trim().orEmpty().ifEmpty { "Feeder $cb" }
-    val kv = feeder?.kv?.trim().orEmpty().ifEmpty { "33" }
+    val kv = sampleKv.trim().ifEmpty { feeder?.kv?.trim().orEmpty().ifEmpty { "33" } }
 
     val dummyEvent = ParsedValidEvent(
         id = "preview",
@@ -303,7 +296,7 @@ fun previewRemarkPhrase(
     )
 
     val matchedRule = if (explicitTemplate == null) {
-        remarksTemplates.customRules.firstOrNull { matchesCustomRemarkRule(it, dummyEvent, typeUpper) }
+        remarksTemplates.customRules.firstOrNull { matchesCustomRemarkRule(it, dummyEvent, typeUpper, kv = kv) }
     } else null
 
     val tpl = explicitTemplate ?: matchedRule?.template ?: when (typeUpper) {
@@ -504,7 +497,7 @@ fun build33KvReport(
                     consumedBdIndices.add(matchingBd.entryIndex)
                     val mergedFlag = matchingBd.flag.ifEmpty { ev.flag }
                     val mergedRule = remarksTemplates.customRules.firstOrNull {
-                        matchesCustomRemarkRule(it, matchingBd, "TRBD", flag = mergedFlag, side = matchingBd.side, rawSide = matchingBd.rawSide)
+                        matchesCustomRemarkRule(it, matchingBd, "TRBD", kv = kv, flag = mergedFlag, side = matchingBd.side, rawSide = matchingBd.rawSide)
                     }
                     val rawMergedTpl = mergedRule?.template ?: remarksTemplates.trAndBdMerged
                     val mergedTpl = if (tokenCtx != null && customTokens.isNotEmpty()) {
@@ -815,6 +808,23 @@ fun evaluateWorkbook(
         baseBlocks
     }
 
+    val registerHighlights = LinkedHashMap<String, com.example.core.model.HighlightResult>()
+    if (config.registerHighlightRules.isNotEmpty()) {
+        for (block in finalBlocks) {
+            block.rows.forEachIndexed { rIdx, row ->
+                val fields = ExtraAndHighlightEngine.buildRegisterRowFields(block, row)
+                val hl = ExtraAndHighlightEngine.evaluateHighlightRules(
+                    rules = config.registerHighlightRules,
+                    fields = fields,
+                    allowCountAsError = false
+                )
+                if (hl != null) {
+                    registerHighlights[ExtraAndHighlightEngine.registerRowHighlightKey(block.cbNo, rIdx)] = hl
+                }
+            }
+        }
+    }
+
     return WorkbookOutput(
         isReportMode = true,
         validatedEvents = finalValidated,
@@ -824,6 +834,7 @@ fun evaluateWorkbook(
         errorCount = errorCount,
         eventHighlights = eventHighlights,
         feederHighlights = feederHighlights,
+        registerHighlights = registerHighlights,
         report33Highlights = report33Highlights,
         eventExtraValues = eventExtraValues,
         feederExtraValues = feederExtraValues

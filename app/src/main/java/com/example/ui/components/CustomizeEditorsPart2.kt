@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -11,8 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.onFocusEvent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -113,9 +121,10 @@ fun RemarksTemplatesEditor(
     var sampleFlag by remember { mutableStateOf(dropdowns.flag.firstOrNull()?.code ?: "oc") }
     var sampleSide by remember { mutableStateOf(dropdowns.side.firstOrNull()?.code ?: "D") }
     var sampleDurMin by remember { mutableStateOf("30") }
+    var sampleKv by remember { mutableStateOf("33") }
     var sampleCb by remember { mutableStateOf(feeders.firstOrNull { it.kv.trim() == "33" }?.cbNo ?: "1") }
 
-    val preview = remember(templates, dropdowns, feeders, customTokens, tokenContext, sampleType, sampleFlag, sampleSide, sampleDurMin, sampleCb) {
+    val preview = remember(templates, dropdowns, feeders, customTokens, tokenContext, sampleType, sampleFlag, sampleSide, sampleDurMin, sampleCb, sampleKv) {
         previewRemarkPhrase(
             sampleTypeCode = sampleType,
             sampleFlag = sampleFlag,
@@ -126,7 +135,8 @@ fun RemarksTemplatesEditor(
             dropdowns = dropdowns,
             feeders = feeders,
             customTokens = customTokens,
-            tokenContext = tokenContext
+            tokenContext = tokenContext,
+            sampleKv = sampleKv
         )
     }
     val hiddenSet = remember(templates.hiddenPlaceholders) {
@@ -149,9 +159,8 @@ fun RemarksTemplatesEditor(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 220.dp, max = 380.dp),
+        contentPadding = PaddingValues(bottom = 140.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Interactive Live Preview Card
@@ -172,6 +181,21 @@ fun RemarksTemplatesEditor(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        listOf("33", "132", "11", "220").forEach { kv ->
+                            FilterChip(
+                                selected = sampleKv == kv,
+                                onClick = {
+                                    sampleKv = kv
+                                    feeders.firstOrNull { it.kv.trim() == kv }?.cbNo?.let { sampleCb = it }
+                                },
+                                label = { Text("$kv kV", fontSize = 10.sp) }
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -260,7 +284,8 @@ fun RemarksTemplatesEditor(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        BUILTIN_REMARK_PLACEHOLDERS.filterNot { it.lowercase() in hiddenSet }.forEach { key ->
+                        BUILTIN_REMARK_PLACEHOLDERS.filterNot { it.trim('{', '}').lowercase() in hiddenSet }.forEach { rawKey ->
+                            val cleanKey = rawKey.trim('{', '}')
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -271,22 +296,22 @@ fun RemarksTemplatesEditor(
                                     modifier = Modifier.padding(start = 7.dp, end = 3.dp, top = 3.dp, bottom = 3.dp)
                                 ) {
                                     Text(
-                                        text = "{$key}",
+                                        text = "{$cleanKey}",
                                         fontFamily = JetBrainsMonoFont,
                                         fontSize = 10.5.sp,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier
-                                            .clickable { insertPlaceholderIntoActive(key) }
+                                            .clickable { insertPlaceholderIntoActive(cleanKey) }
                                             .padding(end = 4.dp)
                                     )
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Hide $key",
+                                        contentDescription = "Hide $cleanKey",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
                                             .size(13.dp)
                                             .clickable {
-                                                onUpdate(templates.copy(hiddenPlaceholders = templates.hiddenPlaceholders + key))
+                                                onUpdate(templates.copy(hiddenPlaceholders = templates.hiddenPlaceholders + cleanKey))
                                             }
                                     )
                                 }
@@ -349,6 +374,16 @@ fun RemarksTemplatesEditor(
             TemplateField(stringResource(R.string.label_separator), templates.separator, "cust_rt_sep") {
                 onUpdate(templates.copy(separator = it))
             }
+        }
+        item { HorizontalDivider(color = extra.gridBorder, modifier = Modifier.padding(vertical = 4.dp)) }
+        item {
+            UniversalRemarksSettingsSection(
+                templates = templates,
+                feeders = feeders,
+                dropdowns = dropdowns,
+                tokenContext = tokenContext,
+                onUpdate = onUpdate
+            )
         }
         item { HorizontalDivider(color = extra.gridBorder, modifier = Modifier.padding(vertical = 4.dp)) }
         item {
@@ -455,10 +490,16 @@ fun TextTemplateEditor(
         }
     }
 
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val headerBring = remember { BringIntoViewRequester() }
+    val itemBring = remember { BringIntoViewRequester() }
+    val footerBring = remember { BringIntoViewRequester() }
+
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 220.dp, max = 380.dp),
+        state = listState,
+        contentPadding = PaddingValues(bottom = 220.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (onUpdateTemplates != null) {
@@ -657,8 +698,16 @@ fun TextTemplateEditor(
                     onValueChange = { commitActive(active.copy(headerTemplate = it)) },
                     label = { Text(stringResource(R.string.label_tpl_header)) },
                     minLines = 3,
+                    maxLines = 8,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(headerBring)
+                        .onFocusEvent { fs ->
+                            if (fs.isFocused) scope.launch {
+                                delay(220)
+                                headerBring.bringIntoView()
+                            }
+                        }
                         .testTag("cust_txt_header")
                 )
                 if (tokenContext != null && customTokens.isNotEmpty()) {
@@ -679,8 +728,16 @@ fun TextTemplateEditor(
                     onValueChange = { commitActive(active.copy(itemTemplate = it)) },
                     label = { Text(stringResource(R.string.label_tpl_item)) },
                     minLines = 2,
+                    maxLines = 8,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(itemBring)
+                        .onFocusEvent { fs ->
+                            if (fs.isFocused) scope.launch {
+                                delay(220)
+                                itemBring.bringIntoView()
+                            }
+                        }
                         .testTag("cust_txt_item")
                 )
                 if (tokenContext != null && customTokens.isNotEmpty()) {
@@ -765,9 +822,17 @@ fun TextTemplateEditor(
                     value = active.footerTemplate,
                     onValueChange = { commitActive(active.copy(footerTemplate = it)) },
                     label = { Text(stringResource(R.string.label_tpl_footer)) },
-                    minLines = 2,
+                    minLines = 3,
+                    maxLines = 8,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(footerBring)
+                        .onFocusEvent { fs ->
+                            if (fs.isFocused) scope.launch {
+                                delay(220)
+                                footerBring.bringIntoView()
+                            }
+                        }
                         .testTag("cust_txt_footer")
                 )
                 if (tokenContext != null && customTokens.isNotEmpty()) {
@@ -811,7 +876,7 @@ private fun sourcePlaceholdersList(
     customTabs: List<CustomTabConfig>
 ): List<String> {
     val out = LinkedHashSet<String>()
-    out.addAll(listOf("rowIndex", "date", "totalRows"))
+    out.addAll(listOf("rowIndex", "date", "totalRows", "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks"))
     for (source in sources) {
         val raw = source.trim()
         val low = raw.lowercase()
@@ -823,13 +888,13 @@ private fun sourcePlaceholdersList(
                 listOf("regCbNo", "feederName", "heading", "note", "tripSe", "tripTak", "tripDur", "bdSe", "bdTak", "bdDur", "bdFlag", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "totalWithRo", "totalWithoutRo", "usefulSupply")
             )
             low == "events" -> out.addAll(
-                listOf("evCbNo", "se", "tak", "dur", "flag", "type", "side", "jackBusCb")
+                listOf("evCbNo", "se", "tak", "dur", "flag", "type", "side", "jackBusCb", "evRemark")
             )
             low == "feeders" -> out.addAll(
-                listOf("fdCbNo", "kv", "name", "hideIn33kV", "isJackBus")
+                listOf("fdCbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark")
             )
             low == "meta" -> out.addAll(
-                listOf("date", "mode", "validCount", "errorCount", "historyCount", "totalRows")
+                listOf("date", "mode", "validCount", "errorCount", "historyCount", "totalRows", "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks")
             )
             low == "inputs" -> out.addAll(
                 listOf("inputKey", "inputLabel", "inputValue", "inputUnit")
@@ -856,9 +921,8 @@ fun Report33HeadersEditor(
 ) {
     val extra = LocalToolkitColors.current
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 220.dp, max = 380.dp),
+        contentPadding = PaddingValues(bottom = 140.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (onUpdateRegisterHeaders != null && registerHeaders.isNotEmpty()) {

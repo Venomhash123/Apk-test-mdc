@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,8 +28,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.EditNote
@@ -110,6 +114,7 @@ import com.example.ui.components.TokenPickBar
 import com.example.ui.components.TokenPickController
 import com.example.ui.components.customTabIconVector
 import com.example.ui.components.rememberHairlineDp
+import com.example.ui.guide.GuideScreen
 import com.example.ui.screens.CustomTabScreen
 import com.example.ui.screens.EventsScreen
 import com.example.ui.screens.FeedersScreen
@@ -461,6 +466,7 @@ private fun ToolkitApp(
                                                 "REPORTS" -> onSelectTab(MainTab.REPORTS)
                                                 "FEEDERS" -> onSelectTab(MainTab.FEEDERS)
                                                 "INPUTS" -> onSelectTab(MainTab.INPUTS)
+                                                "GUIDE" -> onSelectTab(MainTab.GUIDE)
                                                 else -> onSelectCustomTab(targetId)
                                             }
                                         },
@@ -528,6 +534,12 @@ private fun ToolkitApp(
                                         },
                                         sheetZoom = state.zoomForKey("inputs"),
                                         onZoomChange = { z -> onSheetZoomChange(z, "inputs") }
+                                    )
+                                    MainTab.GUIDE -> GuideScreen(
+                                        onOpenCustomize = { target ->
+                                            customizeInitialTarget = target
+                                            showCustomizeDialog = true
+                                        }
                                     )
                                 }
                             }
@@ -884,119 +896,126 @@ private fun ToolkitCompactBottomBar(
             .navigationBarsPadding()
     ) {
         HorizontalDivider(thickness = hairline, color = extra.gridBorder)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(barH),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MainTab.entries.forEach { tab ->
-                val selected = activeCustomTabId == null && activeTab == tab
-                val tint = if (selected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { onSelectTab(tab) }
-                        .testTag("tab_${tab.name.lowercase()}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .width((26f * s).dp)
-                                .height((2f * s).dp)
-                                .background(
-                                    color = extra.activeNavAccent,
-                                    shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
-                                )
-                        )
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy((1.5f * s).dp)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val totalSlots = MainTab.entries.size + if (customTabs.isNotEmpty()) 1 else 0
+            val minSlotW = (64f * s).dp
+            val fitSlotW = if (totalSlots > 0) maxWidth / totalSlots else maxWidth
+            val slotW = if (fitSlotW > minSlotW) fitSlotW else minSlotW
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .height(barH),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MainTab.entries.forEach { tab ->
+                    val selected = activeCustomTabId == null && activeTab == tab
+                    val tint = if (selected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    Box(
+                        modifier = Modifier
+                            .width(slotW)
+                            .fillMaxHeight()
+                            .clickable { onSelectTab(tab) }
+                            .testTag("tab_${tab.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        TabIcon(tab = tab, selected = selected, sizeDp = (11f * s).dp, tint = tint)
-                        Text(
-                            text = tabLabel(tab),
-                            fontSize = (8f * s).sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = tint,
-                            maxLines = 1
-                        )
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .width((26f * s).dp)
+                                    .height((2f * s).dp)
+                                    .background(
+                                        color = extra.activeNavAccent,
+                                        shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
+                                    )
+                            )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy((1.5f * s).dp)
+                        ) {
+                            TabIcon(tab = tab, selected = selected, sizeDp = (11f * s).dp, tint = tint)
+                            Text(
+                                text = tabLabel(tab),
+                                fontSize = (8f * s).sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = tint,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-            }
-            if (customTabs.isNotEmpty()) {
-                val moreSelected = activeCustomTabId != null
-                val moreTint = if (moreSelected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                val activeLabel = customTabs.firstOrNull { it.id == activeCustomTabId }?.name ?: "More"
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable { moreOpen = true }
-                        .testTag("tab_more"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (moreSelected) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .width((26f * s).dp)
-                                .height((2f * s).dp)
-                                .background(
-                                    color = extra.activeNavAccent,
-                                    shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
-                                )
-                        )
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy((1.5f * s).dp)
+                if (customTabs.isNotEmpty()) {
+                    val moreSelected = activeCustomTabId != null
+                    val moreTint = if (moreSelected) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    val activeLabel = customTabs.firstOrNull { it.id == activeCustomTabId }?.name ?: "More"
+                    Box(
+                        modifier = Modifier
+                            .width(slotW)
+                            .fillMaxHeight()
+                            .clickable { moreOpen = true }
+                            .testTag("tab_more"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreHoriz,
-                            contentDescription = "More tabs",
-                            tint = moreTint,
-                            modifier = Modifier.size((11f * s).dp)
-                        )
-                        Text(
-                            text = activeLabel,
-                            fontSize = (8f * s).sp,
-                            fontWeight = if (moreSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = moreTint,
-                            maxLines = 1
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = moreOpen,
-                        onDismissRequest = { moreOpen = false }
-                    ) {
-                        customTabs.forEach { cTab ->
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = customTabIconVector(cTab.icon),
-                                        contentDescription = null,
-                                        tint = if (activeCustomTabId == cTab.id) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                        if (moreSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .width((26f * s).dp)
+                                    .height((2f * s).dp)
+                                    .background(
+                                        color = extra.activeNavAccent,
+                                        shape = RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp)
                                     )
-                                },
-                                text = {
-                                    Text(
-                                        text = cTab.name,
-                                        fontWeight = if (activeCustomTabId == cTab.id) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 12.sp
-                                    )
-                                },
-                                onClick = {
-                                    moreOpen = false
-                                    onSelectCustomTab(cTab.id)
-                                },
-                                modifier = Modifier.testTag("more_ctab_${cTab.id}")
                             )
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy((1.5f * s).dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = "More tabs",
+                                tint = moreTint,
+                                modifier = Modifier.size((11f * s).dp)
+                            )
+                            Text(
+                                text = activeLabel,
+                                fontSize = (8f * s).sp,
+                                fontWeight = if (moreSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = moreTint,
+                                maxLines = 1
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = moreOpen,
+                            onDismissRequest = { moreOpen = false }
+                        ) {
+                            customTabs.forEach { cTab ->
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = customTabIconVector(cTab.icon),
+                                            contentDescription = null,
+                                            tint = if (activeCustomTabId == cTab.id) extra.activeNavAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = cTab.name,
+                                            fontWeight = if (activeCustomTabId == cTab.id) FontWeight.Bold else FontWeight.Normal,
+                                            fontSize = 12.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        moreOpen = false
+                                        onSelectCustomTab(cTab.id)
+                                    },
+                                    modifier = Modifier.testTag("more_ctab_${cTab.id}")
+                                )
+                            }
                         }
                     }
                 }
@@ -1017,6 +1036,7 @@ private fun TabIcon(
         MainTab.REPORTS -> if (selected) Icons.Rounded.Description else Icons.Outlined.Description
         MainTab.FEEDERS -> if (selected) Icons.Rounded.ElectricBolt else Icons.Outlined.ElectricBolt
         MainTab.INPUTS -> if (selected) Icons.Rounded.EditNote else Icons.Outlined.EditNote
+        MainTab.GUIDE -> if (selected) Icons.AutoMirrored.Rounded.MenuBook else Icons.AutoMirrored.Outlined.MenuBook
     }
     Icon(
         imageVector = icon,
@@ -1032,4 +1052,5 @@ private fun tabLabel(tab: MainTab): String = when (tab) {
     MainTab.REPORTS -> stringResource(R.string.tab_reports)
     MainTab.FEEDERS -> stringResource(R.string.tab_feeders)
     MainTab.INPUTS -> stringResource(R.string.tab_inputs)
+    MainTab.GUIDE -> stringResource(R.string.tab_guide)
 }

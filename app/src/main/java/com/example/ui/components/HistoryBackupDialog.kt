@@ -13,9 +13,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -84,11 +85,16 @@ fun HistoryBackupDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 580.dp)
-            .padding(horizontal = 14.dp, vertical = 20.dp),
+            .systemBarsPadding()
+            .imePadding()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Row(
@@ -253,9 +259,8 @@ fun HistoryBackupContent(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 220.dp, max = 380.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Full Backup Card

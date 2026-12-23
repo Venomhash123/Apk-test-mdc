@@ -4,6 +4,7 @@
     <string name="tab_reports">Reports</string>
     <string name="tab_feeders">Feeders</string>
     <string name="tab_inputs">Inputs</string>
+    <string name="tab_guide">Guide</string>
     <string name="action_zoom_out">Decrease text size</string>
     <string name="action_zoom_in">Increase text size</string>
     <string name="action_toggle_theme">Toggle light or dark theme</string>

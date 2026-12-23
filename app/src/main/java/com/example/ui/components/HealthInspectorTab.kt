@@ -170,9 +170,8 @@ fun HealthInspectorTab(
 
         if (issues.isNotEmpty()) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 340.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 80.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(issues, key = { it.id }) { issue ->

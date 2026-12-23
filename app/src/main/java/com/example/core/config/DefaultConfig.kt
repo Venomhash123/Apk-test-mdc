@@ -3,6 +3,7 @@ package com.example.core.config
 import com.example.core.model.ColumnAllowedMode
 import com.example.core.model.ColumnRuleConfig
 import com.example.core.model.ColumnRulesConfig
+import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EventColumnKey
@@ -13,6 +14,12 @@ import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenCombine
+import com.example.core.model.TokenFallback
+import com.example.core.model.TokenFormat
+import com.example.core.model.TokenPick
+import com.example.core.model.TokenScope
+import com.example.core.model.TokenSpec
 import com.example.core.model.ToolkitConfig
 import java.util.concurrent.atomic.AtomicLong
 
@@ -59,13 +66,12 @@ object DefaultConfig {
 
     fun defaultDropdowns(): DropdownConfig = DropdownConfig(
         flag = listOf(
-            DropdownOptionItem("oc", "Over Current"),
-            DropdownOptionItem("ef", "Earth Fault"),
-            DropdownOptionItem("86", "Master Trip / Lockout Relay"),
-            DropdownOptionItem("oc,ef", "Over Current,Earth Fault"),
+            DropdownOptionItem("oc,86", "Over Current,Master Trip / Lockout Relay"),
+            DropdownOptionItem("ef,86", "Earth Fault,Master Trip / Lockout Relay"),
             DropdownOptionItem("oc,ef,86", "Over Current,Earth Fault,Master Trip / Lockout Relay"),
-            DropdownOptionItem("oc,86", "Overcurrent,Master Trip / Lockout Relay"),
-            DropdownOptionItem("ef,86", "Earth fault,Master Trip / Lockout Relay")
+            DropdownOptionItem("oc", "Overcurrent"),
+            DropdownOptionItem("ef", "Earth fault"),
+            DropdownOptionItem("86", "Master Trip / Lockout Relay")
         ),
         type = listOf(
             DropdownOptionItem("TR", "Tripping"),
@@ -186,11 +192,110 @@ object DefaultConfig {
         id = "tpl-1797787087239-rd41",
         name = "Report",
         source = "report33",
+        sources = listOf("report33"),
         headerTemplate = "*Good morning sir,*\n*Supply report of 132 Kv s/s Medical College Meerut*\n*Date: {date}*",
-        itemTemplate = "{feederDisplay}: {actualSupply} hrs\n{=REPLACE(remarks, \", \", \"\\n\")}",
+        itemTemplate = "\n{feederDisplay}: {actualSupply} hrs\n{=REPLACE(remarks, \", \", \"\\n\")}",
         skipCondition = "",
         itemSeparator = "\\n\\n",
-        footerTemplate = ""
+        footerTemplate = "40-MVA T/F I- \nMAX LOAD-  0A\n\n40-MVA T/F II- 2400\nMAX. Load -  0A\n\n63-MVA T/F III- 2400\nMAX Load - 0 A\n\nTOWN ROASTING -NIL \nINDUSTRY ROASTING- NIL\n\n132KV BUS losses +0.00%\n33KV BUS losses +0.00%\n\nCBNO 72 PTPJV- 2400\nMax Load -  0A\n\nCB NO 74 STB NAGAR - 2400\nMax Load -  Only line charge from other end"
+    )
+
+    fun defaultCustomTokens(): List<CustomTokenConfig> = listOf(
+        CustomTokenConfig(
+            id = "tok-1798032623819--1863108988",
+            key = "usefulsupply_jagritivihar",
+            value = "",
+            description = "Register > Jagritivihar > Upyogi supply",
+            spec = TokenSpec(
+                source = "REGISTER",
+                column = "usefulSupply",
+                rowIdentity = "f-1",
+                fallbackCb = "72",
+                scope = TokenScope.SINGLE,
+                types = emptyList(),
+                pick = TokenPick.FIRST,
+                format = TokenFormat.HHMM,
+                combine = TokenCombine.PER_LINE,
+                fallback = TokenFallback.CUSTOM,
+                fallbackText = "2400"
+            )
+        ),
+        CustomTokenConfig(
+            id = "tok-1798032696303-1456230278",
+            key = "usefulsupply_shatabdinagr",
+            value = "",
+            description = "Register > Shatabdinagar > Upyogi supply",
+            spec = TokenSpec(
+                source = "REGISTER",
+                column = "usefulSupply",
+                rowIdentity = "f-2",
+                fallbackCb = "74",
+                scope = TokenScope.SINGLE,
+                types = emptyList(),
+                pick = TokenPick.FIRST,
+                format = TokenFormat.HHMM,
+                combine = TokenCombine.PER_LINE,
+                fallback = TokenFallback.CUSTOM,
+                fallbackText = "2400"
+            )
+        ),
+        CustomTokenConfig(
+            id = "tok-1798032763547--1427123633",
+            key = "usefulsupply_40mva1",
+            value = "",
+            description = "Register > 40 mva t/f 1 > Upyogi supply",
+            spec = TokenSpec(
+                source = "REGISTER",
+                column = "usefulSupply",
+                rowIdentity = "f-3",
+                fallbackCb = "781",
+                scope = TokenScope.SINGLE,
+                types = emptyList(),
+                pick = TokenPick.FIRST,
+                format = TokenFormat.HHMM,
+                combine = TokenCombine.PER_LINE,
+                fallback = TokenFallback.CUSTOM,
+                fallbackText = "2400"
+            )
+        ),
+        CustomTokenConfig(
+            id = "tok-1798032808928--1427123632",
+            key = "usefulsupply_40mva2",
+            value = "",
+            description = "Register > 40 mva t/f 2 > Upyogi supply",
+            spec = TokenSpec(
+                source = "REGISTER",
+                column = "usefulSupply",
+                rowIdentity = "f-4",
+                fallbackCb = "782",
+                scope = TokenScope.SINGLE,
+                types = emptyList(),
+                pick = TokenPick.FIRST,
+                format = TokenFormat.HHMM,
+                combine = TokenCombine.PER_LINE,
+                fallback = TokenFallback.CUSTOM,
+                fallbackText = "2400"
+            )
+        ),
+        CustomTokenConfig(
+            id = "tok-1798032838428--1367094766",
+            key = "usefulsupply_63mva3",
+            value = "",
+            description = "Register > 63 mva t/f 3 > Upyogi supply",
+            spec = TokenSpec(
+                source = "REGISTER",
+                column = "usefulSupply",
+                rowIdentity = "f-5",
+                fallbackCb = "783",
+                scope = TokenScope.SINGLE,
+                types = emptyList(),
+                pick = TokenPick.FIRST,
+                format = TokenFormat.HHMM,
+                combine = TokenCombine.PER_LINE,
+                fallback = TokenFallback.CUSTOM,
+                fallbackText = "2400"
+            )
+        )
     )
 
     fun defaultReport33Headers(): List<Report33HeaderConfig> = listOf(
@@ -288,7 +393,8 @@ object DefaultConfig {
             eventsLayout = defaultEventsLayout(),
             feedersLayout = defaultFeedersLayout(),
             registerLayout = defaultRegisterLayout(),
-            report33Layout = defaultReport33Layout()
+            report33Layout = defaultReport33Layout(),
+            customTokens = defaultCustomTokens()
         )
     }
 }

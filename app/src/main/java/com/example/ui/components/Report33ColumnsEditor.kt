@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -85,10 +87,9 @@ fun Report33ColumnsEditor(
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 460.dp)
             .testTag("r33_cols_list"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(bottom = 10.dp)
+        contentPadding = PaddingValues(bottom = 120.dp)
     ) {
         item(key = "banner") {
             Surface(
@@ -143,12 +144,12 @@ fun Report33ColumnsEditor(
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -178,63 +179,67 @@ fun Report33ColumnsEditor(
                                 onClick = {
                                     onUpdateHeaders(effective.map { if (it.id == col.id) it.copy(deleted = false, visible = true) else it })
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.heightIn(min = 36.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 38.dp)
                             ) {
                                 Text("Restore", fontSize = 10.5.sp)
                             }
                         } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Switch(
-                                    checked = col.visible,
-                                    onCheckedChange = { checked ->
-                                        onUpdateHeaders(effective.map { if (it.id == col.id) it.copy(visible = checked) else it })
-                                    },
-                                    modifier = Modifier.testTag("r33_col_vis_${col.id}")
+                            Switch(
+                                checked = col.visible,
+                                onCheckedChange = { checked ->
+                                    onUpdateHeaders(effective.map { if (it.id == col.id) it.copy(visible = checked) else it })
+                                },
+                                modifier = Modifier.testTag("r33_col_vis_${col.id}")
+                            )
+                        }
+                    }
+                    if (!col.deleted) {
+                        HorizontalDivider(color = extra.gridBorder.copy(alpha = 0.55f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            IconButton(
+                                enabled = idx > 0,
+                                onClick = {
+                                    val m = effective.toMutableList()
+                                    val item = m.removeAt(idx)
+                                    m.add(idx - 1, item)
+                                    onUpdateHeaders(m)
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                enabled = idx < effective.lastIndex,
+                                onClick = {
+                                    val m = effective.toMutableList()
+                                    val item = m.removeAt(idx)
+                                    m.add(idx + 1, item)
+                                    onUpdateHeaders(m)
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { editing = col },
+                                modifier = Modifier.testTag("r33_col_edit_${col.id}")
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit column", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    onUpdateHeaders(effective.map { if (it.id == col.id) it.copy(deleted = true, visible = false) else it })
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Delete,
+                                    contentDescription = "Delete column",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                IconButton(
-                                    enabled = idx > 0,
-                                    onClick = {
-                                        val m = effective.toMutableList()
-                                        val item = m.removeAt(idx)
-                                        m.add(idx - 1, item)
-                                        onUpdateHeaders(m)
-                                    },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    enabled = idx < effective.lastIndex,
-                                    onClick = {
-                                        val m = effective.toMutableList()
-                                        val item = m.removeAt(idx)
-                                        m.add(idx + 1, item)
-                                        onUpdateHeaders(m)
-                                    },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = { editing = col },
-                                    modifier = Modifier.size(34.dp).testTag("r33_col_edit_${col.id}")
-                                ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit column", modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        onUpdateHeaders(effective.map { if (it.id == col.id) it.copy(deleted = true, visible = false) else it })
-                                    },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        contentDescription = "Delete column",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
                             }
                         }
                     }
@@ -341,17 +346,19 @@ private fun Report33ColumnEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         modifier = Modifier
             .fillMaxWidth(0.96f)
-            .padding(vertical = 12.dp),
+            .systemBarsPadding()
+            .imePadding()
+            .padding(vertical = 8.dp),
         title = { Text("Edit 33 kV Col: ${initial.label.ifBlank { initial.id }} (${initial.id})", fontSize = 14.5.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 470.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(

@@ -87,16 +87,19 @@ fun ExtraColumnsEditor(
     val columns = when (target) {
         ExtraTarget.EVENTS -> eventsColumns
         ExtraTarget.FEEDERS -> feedersColumns
+        ExtraTarget.REGISTER -> emptyList()
         ExtraTarget.REPORT33 -> report33Columns
     }
     val builtInFields = when (target) {
         ExtraTarget.EVENTS -> ExtraAndHighlightEngine.builtInFieldsForEvents()
         ExtraTarget.FEEDERS -> ExtraAndHighlightEngine.builtInFieldsForFeeders()
+        ExtraTarget.REGISTER -> ExtraAndHighlightEngine.builtInFieldsForRegister()
         ExtraTarget.REPORT33 -> ExtraAndHighlightEngine.builtInFieldsForReport33()
     }
     val rulesForTarget = when (target) {
         ExtraTarget.EVENTS -> eventsRules
         ExtraTarget.FEEDERS -> feedersRules
+        ExtraTarget.REGISTER -> emptyList()
         ExtraTarget.REPORT33 -> report33Rules
     }
 
@@ -126,9 +129,9 @@ fun ExtraColumnsEditor(
     }
 
     LazyColumn(
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 140.dp),
         modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 240.dp, max = 400.dp),
+            .fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
@@ -139,7 +142,7 @@ fun ExtraColumnsEditor(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ExtraTarget.entries.forEach { t ->
+                    listOf(ExtraTarget.EVENTS, ExtraTarget.FEEDERS, ExtraTarget.REPORT33).forEach { t ->
                         FilterChip(
                             selected = target == t,
                             onClick = {
@@ -484,6 +487,7 @@ fun ExtraColumnsEditor(
                         val defaultSource = when (target) {
                             ExtraTarget.EVENTS -> TokenSources.EVENTS
                             ExtraTarget.FEEDERS -> TokenSources.FEEDERS
+                            ExtraTarget.REGISTER -> TokenSources.REGISTER
                             ExtraTarget.REPORT33 -> TokenSources.REPORT33
                         }
 

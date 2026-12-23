@@ -160,9 +160,8 @@ fun TableLayoutEditor(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 220.dp, max = 380.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 140.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {

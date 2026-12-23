@@ -16,7 +16,8 @@ val TEXT_BUILT_IN_KEYS = setOf(
     "evcbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur",
     "fdcbno", "kv", "name", "hidein33kv", "isjackbus",
     "inputkey", "inputlabel", "inputvalue", "inputunit",
-    "tokenkey", "tokenlabel", "tokenvalue", "tokensource"
+    "tokenkey", "tokenlabel", "tokenvalue", "tokensource",
+    "evremark", "fdremark", "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
 )
 
 fun matchesSkipRowCondition(
@@ -113,7 +114,8 @@ private fun buildRegisterBlockRowMaps(
 
 private fun buildEventRowMap(
     ev: com.example.core.model.ParsedValidEvent,
-    includeLegacyCbNo: Boolean
+    includeLegacyCbNo: Boolean,
+    context: TokenEvalContext? = null
 ): LinkedHashMap<String, String> {
     val m = LinkedHashMap<String, String>()
     m["evCbNo"] = ev.cbNo
@@ -125,12 +127,14 @@ private fun buildEventRowMap(
     m["side"] = if (ev.side != com.example.core.model.SideCode.NONE) ev.side.code else ev.rawSide
     m["jackBusCb"] = ev.resolvedJbCb.orEmpty()
     m["dur"] = minutesToHHMM((ev.takMin - ev.seMin).coerceAtLeast(0))
+    m["evRemark"] = context?.remarkForEvent(ev).orEmpty()
     return m
 }
 
 private fun buildFeederRowMap(
     fd: com.example.core.model.FeederRow,
-    includeLegacyCbNo: Boolean
+    includeLegacyCbNo: Boolean,
+    context: TokenEvalContext? = null
 ): LinkedHashMap<String, String> {
     val m = LinkedHashMap<String, String>()
     m["fdCbNo"] = fd.cbNo
@@ -139,19 +143,26 @@ private fun buildFeederRowMap(
     m["name"] = fd.name
     m["hideIn33kV"] = fd.hideIn33kV
     m["isJackBus"] = fd.isJackBus
+    m["fdRemark"] = context?.remarkForCb(fd.cbNo).orEmpty()
     fd.customValues.forEach { (k, v) -> m[k] = v }
     return m
 }
 
-private fun buildMetaMap(date: String, context: TokenEvalContext, totalRows: Int): LinkedHashMap<String, String> =
-    linkedMapOf(
+private fun buildMetaMap(date: String, context: TokenEvalContext, totalRows: Int): LinkedHashMap<String, String> {
+    val summary = context.universalSummaryTokens
+    return linkedMapOf(
         "date" to date,
         "totalRows" to totalRows.toString(),
         "mode" to context.mode,
         "validCount" to context.validCount.toString(),
         "errorCount" to context.errorCount.toString(),
-        "historyCount" to context.historyCount.toString()
+        "historyCount" to context.historyCount.toString(),
+        "allRemarks" to summary["allRemarks"].orEmpty(),
+        "kv132Remarks" to summary["kv132Remarks"].orEmpty(),
+        "kv33Remarks" to summary["kv33Remarks"].orEmpty(),
+        "otherKvRemarks" to summary["otherKvRemarks"].orEmpty()
     )
+}
 
 private fun buildCustomTabRowMaps(
     tabId: String,
@@ -230,10 +241,10 @@ fun generateTextReportForSource(
             }
         }
         primaryRaw == "events" -> context.parsedValidEvents.map { ev ->
-            ev.cbNo to buildEventRowMap(ev, includeLegacyCbNo)
+            ev.cbNo to buildEventRowMap(ev, includeLegacyCbNo, context)
         }
         primaryRaw == "feeders" -> context.feeders.filter { it.cbNo.isNotBlank() }.map { fd ->
-            fd.cbNo to buildFeederRowMap(fd, includeLegacyCbNo)
+            fd.cbNo to buildFeederRowMap(fd, includeLegacyCbNo, context)
         }
         primaryRaw == "meta" -> listOf(null to buildMetaMap(date, context, context.report33Rows.size))
         primaryRaw == "inputs" -> customTokens.filter { it.manualSpec != null }.map { tok ->
@@ -272,7 +283,7 @@ fun generateTextReportForSource(
             context.registerBlocks.flatMap { buildRegisterBlockRowMaps(it, false) }
         } else emptyList()
         val evByCb = if (secondarySources.any { it.equals("events", true) }) {
-            context.parsedValidEvents.map { it.cbNo to buildEventRowMap(it, false) }
+            context.parsedValidEvents.map { it.cbNo to buildEventRowMap(it, false, context) }
         } else emptyList()
         val fdList = if (secondarySources.any { it.equals("feeders", true) }) {
             context.feeders.filter { it.cbNo.isNotBlank() }
@@ -320,7 +331,7 @@ fun generateTextReportForSource(
                         val match = if (!cbNo.isNullOrBlank()) {
                             fdList.firstOrNull { compareCb(it.cbNo, cbNo) == 0 }
                         } else fdList.getOrNull(idx)
-                        if (match != null) mergeSecondaryFields(target, buildFeederRowMap(match, false))
+                        if (match != null) mergeSecondaryFields(target, buildFeederRowMap(match, false, context))
                     }
                     secLow == "meta" -> mergeSecondaryFields(target, buildMetaMap(date, context, rowMaps.size))
                     secLow == "inputs" -> mergeSecondaryFields(target, manualTokenMap)
@@ -491,7 +502,7 @@ fun generateTextReport(
     return lines.joinToString("\n").trim()
 }
 
-private fun interpolateTemplate(template: String, fields: Map<String, String>): String {
+fun interpolateTemplate(template: String, fields: Map<String, String>): String {
     if (template.isEmpty()) return ""
     val lowerMap = fields.entries.associate { (k, v) -> k.lowercase() to v }
 

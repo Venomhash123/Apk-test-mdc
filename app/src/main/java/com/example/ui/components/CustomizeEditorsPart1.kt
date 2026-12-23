@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,8 +13,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -88,38 +92,78 @@ fun DropdownsEditor(
         onUpdate(updated)
     }
 
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val groupTitle = when (selectedGroup) {
+        DropdownGroup.FLAG -> "Flag"
+        DropdownGroup.TYPE -> "Type"
+        DropdownGroup.SIDE -> "Side"
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(
                 selected = selectedGroup == DropdownGroup.FLAG,
                 onClick = { selectedGroup = DropdownGroup.FLAG },
-                label = { Text("Flag (${dropdowns.flag.size})") },
+                label = { Text("Flag (${dropdowns.flag.size})", fontSize = 11.5.sp) },
                 modifier = Modifier.testTag("cust_dd_flag")
             )
             FilterChip(
                 selected = selectedGroup == DropdownGroup.TYPE,
                 onClick = { selectedGroup = DropdownGroup.TYPE },
-                label = { Text("Type (${dropdowns.type.size})") },
+                label = { Text("Type (${dropdowns.type.size})", fontSize = 11.5.sp) },
                 modifier = Modifier.testTag("cust_dd_type")
             )
             FilterChip(
                 selected = selectedGroup == DropdownGroup.SIDE,
                 onClick = { selectedGroup = DropdownGroup.SIDE },
-                label = { Text("Side (${dropdowns.side.size})") },
+                label = { Text("Side (${dropdowns.side.size})", fontSize = 11.5.sp) },
                 modifier = Modifier.testTag("cust_dd_side")
             )
         }
 
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$groupTitle options (${items.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            androidx.compose.material3.Button(
+                onClick = {
+                    val nextIdx = items.size
+                    updateCurrentList(items + DropdownOptionItem(code = "", fullForm = ""))
+                    scope.launch { listState.animateScrollToItem(nextIdx) }
+                },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("cust_dd_add_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Add $groupTitle",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Add $groupTitle", fontSize = 12.sp)
+            }
+        }
+
         LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 140.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 180.dp, max = 330.dp),
+                .weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             itemsIndexed(items) { idx, item ->
@@ -185,21 +229,6 @@ fun DropdownsEditor(
                     }
                 }
             }
-        }
-
-        OutlinedButton(
-            onClick = { updateCurrentList(items + DropdownOptionItem(code = "", fullForm = "")) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cust_dd_add_button")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(stringResource(R.string.btn_add_item))
         }
     }
 
@@ -287,9 +316,10 @@ fun ColumnRulesEditor(
         HorizontalDivider(color = extra.gridBorder)
 
         LazyColumn(
+            contentPadding = PaddingValues(bottom = 140.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 200.dp, max = 330.dp),
+                .weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
@@ -493,6 +523,7 @@ fun ColumnRulesEditor(
                     onValueChange = { saveRule(activeRule.copy(customErrorMsg = it)) },
                     label = { Text(stringResource(R.string.label_custom_error)) },
                     minLines = 2,
+                    maxLines = 6,
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(min = 120.dp)

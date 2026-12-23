@@ -30,11 +30,30 @@ data class TokenEvalContext(
     val historyCount: Int = 0,
     val errorCount: Int = validatedEvents.count { !it.isEmpty && !it.isValid },
     val customTabs: List<CustomTabConfig> = emptyList(),
-    val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
+    val customTabData: Map<String, List<CustomTabRow>> = emptyMap(),
+    val remarksTemplates: com.example.core.model.RemarksTemplateConfig = com.example.core.config.DefaultConfig.defaultRemarksTemplates(),
+    val dropdowns: com.example.core.model.DropdownConfig = com.example.core.config.DefaultConfig.defaultDropdowns()
 ) {
     val validCount: Int get() = validatedEvents.count { !it.isEmpty && it.isValid }
     val isReportMode: Boolean get() = mode.trim().equals("R", ignoreCase = true)
     val parsedValidEvents: List<ParsedValidEvent> by lazy { toParsedValidEvents(validatedEvents) }
+    val universalRemarkEntries: List<FeederRemarkEntry> by lazy {
+        UniversalRemarksEngine.buildFeedersRemarks(
+            validEvents = parsedValidEvents,
+            feeders = feeders,
+            remarksTemplates = remarksTemplates,
+            dropdowns = dropdowns
+        )
+    }
+    val universalSummaryTokens: Map<String, String> by lazy {
+        UniversalRemarksEngine.buildSummaryTokens(universalRemarkEntries, remarksTemplates)
+    }
+    fun remarkForCb(cbNo: String): String =
+        universalRemarkEntries.firstOrNull { compareCb(it.cbNo, cbNo) == 0 }?.remark.orEmpty()
+    fun remarkForEvent(ev: ParsedValidEvent): String {
+        val feeder = feeders.firstOrNull { compareCb(it.cbNo, ev.cbNo) == 0 }
+        return UniversalRemarksEngine.buildEventRemark(ev, feeder, remarksTemplates, dropdowns)
+    }
 }
 
 private val TOKEN_REF_REGEX = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)\\}")
@@ -129,7 +148,14 @@ object TokenEngine {
         "remarkflag" to "Remarks Template",
         "remarkside" to "Remarks Template",
         "remarktype" to "Remarks Template",
-        "remarkkv" to "Remarks Template"
+        "remarkkv" to "Remarks Template",
+        // Universal Remarks (132 kV, 33 kV & All Feeders)
+        "allremarks" to "Universal Remarks",
+        "kv132remarks" to "Universal Remarks",
+        "kv33remarks" to "Universal Remarks",
+        "otherkvremarks" to "Universal Remarks",
+        "evremark" to "Events",
+        "fdremark" to "Feeders"
     )
 
     fun findReservedBuiltInSource(
@@ -179,8 +205,12 @@ object TokenEngine {
     fun isReasonOrRemarksToken(token: CustomTokenConfig): Boolean {
         val spec = token.spec ?: return false
         val col = spec.column.lowercase()
-        return spec.source.equals(TokenSources.REPORT33, ignoreCase = true) &&
-            (col == "reason" || col == "remarks")
+        val src = spec.source.uppercase()
+        if (src == TokenSources.REPORT33 && (col == "reason" || col == "remarks")) return true
+        if (src == TokenSources.FEEDERS && col == "fdremark") return true
+        if (src == TokenSources.EVENTS && col == "evremark") return true
+        if (src == TokenSources.META && col in UniversalRemarksEngine.BUILT_IN_SUMMARY_KEYS) return true
+        return false
     }
 
     fun findTokensUsingFeeder(tokens: List<CustomTokenConfig>, feeder: FeederRow): List<CustomTokenConfig> {
@@ -615,6 +645,10 @@ object TokenEngine {
                 "validcount" -> context.validCount.toString()
                 "errorcount" -> context.errorCount.toString()
                 "historycount" -> context.historyCount.toString()
+                "allremarks" -> context.universalSummaryTokens["allRemarks"].orEmpty()
+                "kv132remarks" -> context.universalSummaryTokens["kv132Remarks"].orEmpty()
+                "kv33remarks" -> context.universalSummaryTokens["kv33Remarks"].orEmpty()
+                "otherkvremarks" -> context.universalSummaryTokens["otherKvRemarks"].orEmpty()
                 else -> return broken(token, spec, label, "Unknown summary field: ${spec.column}")
             }
             return TokenEvalResult(
@@ -773,6 +807,7 @@ object TokenEngine {
                     col == "name" -> feeder.name.trim()
                     col == "hidein33kv" -> feeder.hideIn33kV.trim()
                     col == "isjackbus" -> feeder.isJackBus.trim()
+                    col == "fdremark" -> context.remarkForCb(feeder.cbNo)
                     col.startsWith("extra:") -> {
                         val cid = spec.column.substringAfter(":")
                         feeder.customValues.entries.firstOrNull { it.key.equals(cid, ignoreCase = true) }?.value.orEmpty().trim()

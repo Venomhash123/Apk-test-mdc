@@ -27,14 +27,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Assignment
@@ -398,6 +401,7 @@ fun ReportsScreen(
                         feeders = state.feeders,
                         registerHeaders = state.config.registerHeaders,
                         customColumns = state.config.customRegisterColumns,
+                        highlights = state.registerHighlights,
                         layout = state.config.registerLayout,
                         appS = appS,
                         sheetS = (scale.screenScale * registerZoom).coerceIn(0.65f, 1.9f),
@@ -689,6 +693,7 @@ private fun RegisterTableView(
     feeders: List<FeederRow>,
     registerHeaders: List<RegisterHeaderConfig>,
     customColumns: List<CustomRegisterColumnConfig>,
+    highlights: Map<String, com.example.core.model.HighlightResult> = emptyMap(),
     layout: com.example.core.model.TableLayoutConfig = com.example.core.model.TableLayoutConfig(),
     appS: Float,
     sheetS: Float,
@@ -782,6 +787,8 @@ private fun RegisterTableView(
         val showUseful = regHdrMap["usefulSupply"]?.let { it.visible && !it.deleted } ?: true
         val visibleCustomCols = remember(customColumns) { customColumns.filter { it.visible } }
         val customColW = (62f * sheetS).dp
+        val hasHlNote = remember(highlights) { highlights.values.any { it.message.isNotBlank() } }
+        val hlNoteW = (110f * sheetS).dp
 
         val cbLabel = regHdrMap["cb"]?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_cb)
         val tripLabel = regHdrMap["trip"]?.let { it.groupLabel.ifBlank { it.label } }?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_group_trip)
@@ -967,6 +974,9 @@ private fun RegisterTableView(
                         )
                     }
                 }
+                if (hasHlNote) {
+                    RegSingleTallHeader("Rule Note", hlNoteW, groupH + subH, hdrFont, extra.colCheck, hairline)
+                }
             }
         }
 
@@ -1077,12 +1087,14 @@ private fun RegisterTableView(
                     }
 
                     // Data rows (25dp)
-                    block.rows.forEachIndexed { _, r ->
+                    block.rows.forEachIndexed { rIdx, r ->
+                        val hl = highlights[com.example.core.engine.ExtraAndHighlightEngine.registerRowHighlightKey(block.cbNo, rIdx)]
+                        val rowBg = if (hl != null) highlightRowBgColor(hl.color) else MaterialTheme.colorScheme.surface
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(dataRowH)
-                                .background(MaterialTheme.colorScheme.surface),
+                                .background(rowBg),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (showCb) {
@@ -1090,7 +1102,7 @@ private fun RegisterTableView(
                                     modifier = Modifier
                                         .width(cbW)
                                         .height(dataRowH)
-                                        .background(extra.frozenColBg)
+                                        .background(if (hl != null) rowBg else extra.frozenColBg)
                                         .border(hairline, borderColor)
                                         .padding(horizontal = 3.dp),
                                     contentAlignment = Alignment.Center
@@ -1100,7 +1112,7 @@ private fun RegisterTableView(
                                         fontFamily = JetBrainsMonoFont,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = cellFont,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        color = if (hl != null) highlightAccentColor(hl.color) else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1
                                     )
                                 }
@@ -1182,6 +1194,26 @@ private fun RegisterTableView(
                                             borderColor = borderColor,
                                             hairline = hairline
                                         )
+                                    }
+                                    if (hasHlNote) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(hlNoteW)
+                                                .height(dataRowH)
+                                                .border(hairline, borderColor)
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (hl != null && hl.message.isNotBlank()) {
+                                                Text(
+                                                    text = hl.message,
+                                                    fontSize = (7.8f * sheetS).sp,
+                                                    color = highlightAccentColor(hl.color),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1818,11 +1850,13 @@ internal fun TextReportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 580.dp)
-            .padding(horizontal = 12.dp, vertical = 16.dp),
+            .systemBarsPadding()
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
@@ -1833,7 +1867,9 @@ internal fun TextReportDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (templates.size > 1) {
@@ -1875,9 +1911,10 @@ internal fun TextReportDialog(
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     ),
+                    maxLines = 12,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 220.dp, max = 360.dp)
+                        .heightIn(min = 160.dp)
                         .testTag("text_report_editor")
                 )
 

@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,10 +91,15 @@ fun ManualTokenBuilderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ),
         modifier = Modifier
             .fillMaxWidth(0.95f)
-            .padding(vertical = 14.dp),
+            .systemBarsPadding()
+            .imePadding()
+            .padding(vertical = 10.dp),
         title = {
             Text(
                 if (existingToken == null) "Naya Manual Entry Global Token" else "Edit Manual Token: {${existingToken.key}}",
@@ -104,8 +111,8 @@ fun ManualTokenBuilderDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
@@ -345,10 +352,15 @@ fun ConditionalTokenBuilderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        ),
         modifier = Modifier
             .fillMaxWidth(0.96f)
-            .padding(vertical = 12.dp),
+            .systemBarsPadding()
+            .imePadding()
+            .padding(vertical = 10.dp),
         title = {
             Text(
                 if (existingToken == null) "Cross-Tab / Conditional Token" else "Edit Conditional Token: {${existingToken.key}}",
@@ -360,8 +372,8 @@ fun ConditionalTokenBuilderDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 490.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(

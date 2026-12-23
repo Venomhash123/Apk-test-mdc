@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,44 +115,47 @@ fun BuiltInRegisterColumnsSection(
                     .fillMaxWidth()
                     .testTag("reg_builtin_card_${h.id}")
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = h.label.replace("\n", " ").ifBlank { h.id } + if (h.deleted) " (Deleted)" else "",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (h.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = buildString {
-                                append("ID: ${h.id}")
-                                append(" · ${h.inputType.label}")
-                                if (h.groupLabel.isNotBlank()) append(" · Grp: ${h.groupLabel}")
-                                if (h.widthDp > 0) append(" · W:${h.widthDp}dp")
-                                if (h.required) append(" · Req")
-                                if (h.staticOverride.isNotBlank()) append(" · Override")
-                                if (h.conditionalRules.isNotEmpty()) append(" · ${h.conditionalRules.size} Rule(s)")
-                            },
-                            fontSize = 9.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (h.deleted) {
-                        OutlinedButton(
-                            onClick = {
-                                onUpdateHeaders(effective.map { if (it.id == h.id) it.copy(deleted = false, visible = true) else it })
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.heightIn(min = 34.dp)
-                        ) { Text("Restore", fontSize = 10.sp) }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${idx + 1}. " + h.label.replace("\n", " ").ifBlank { h.id } + if (h.deleted) " (Deleted)" else "",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (h.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = buildString {
+                                    append("ID: ${h.id}")
+                                    append(" · ${h.inputType.label}")
+                                    if (h.groupLabel.isNotBlank()) append(" · Grp: ${h.groupLabel}")
+                                    if (h.widthDp > 0) append(" · W:${h.widthDp}dp")
+                                    if (h.required) append(" · Req")
+                                    if (h.staticOverride.isNotBlank()) append(" · Override")
+                                    if (h.conditionalRules.isNotEmpty()) append(" · ${h.conditionalRules.size} Rule(s)")
+                                },
+                                fontSize = 9.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (h.deleted) {
+                            OutlinedButton(
+                                onClick = {
+                                    onUpdateHeaders(effective.map { if (it.id == h.id) it.copy(deleted = false, visible = true) else it })
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 38.dp)
+                            ) { Text("Restore", fontSize = 10.5.sp) }
+                        } else {
                             Switch(
                                 checked = h.visible,
                                 onCheckedChange = { c ->
@@ -158,6 +163,15 @@ fun BuiltInRegisterColumnsSection(
                                 },
                                 modifier = Modifier.testTag("reg_builtin_vis_${h.id}")
                             )
+                        }
+                    }
+                    if (!h.deleted) {
+                        HorizontalDivider(color = extra.gridBorder.copy(alpha = 0.55f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
                             IconButton(
                                 enabled = idx > 0,
                                 onClick = {
@@ -166,7 +180,7 @@ fun BuiltInRegisterColumnsSection(
                                     m.add(idx - 1, itm)
                                     onUpdateHeaders(m)
                                 }
-                            ) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(15.dp)) }
+                            ) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
                             IconButton(
                                 enabled = idx < effective.lastIndex,
                                 onClick = {
@@ -175,16 +189,19 @@ fun BuiltInRegisterColumnsSection(
                                     m.add(idx + 1, itm)
                                     onUpdateHeaders(m)
                                 }
-                            ) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(15.dp)) }
-                            IconButton(onClick = { editing = h }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Register column", modifier = Modifier.size(15.dp))
+                            ) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
+                            IconButton(
+                                onClick = { editing = h },
+                                modifier = Modifier.testTag("reg_builtin_edit_${h.id}")
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Edit Register column", modifier = Modifier.size(18.dp))
                             }
                             IconButton(
                                 onClick = {
                                     onUpdateHeaders(effective.map { if (it.id == h.id) it.copy(deleted = true, visible = false) else it })
                                 }
                             ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete column", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.Delete, contentDescription = "Delete column", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -238,17 +255,19 @@ private fun BuiltInRegisterColEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         modifier = Modifier
             .fillMaxWidth(0.96f)
-            .padding(vertical = 12.dp),
+            .systemBarsPadding()
+            .imePadding()
+            .padding(vertical = 8.dp),
         title = { Text("Edit Register Col: ${initial.id}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 470.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(

@@ -59,6 +59,33 @@ object ExtraAndHighlightEngine {
         FieldOption("remarks", "Remarks")
     )
 
+    fun builtInFieldsForRegister(): List<FieldOption> = listOf(
+        FieldOption("cbNo", "CB no."),
+        FieldOption("feederName", "Feeder Name"),
+        FieldOption("heading", "Block Heading"),
+        FieldOption("note", "Block Note"),
+        FieldOption("tripSe", "Trip Se"),
+        FieldOption("tripTak", "Trip Tak"),
+        FieldOption("tripDur", "Trip Avadhi"),
+        FieldOption("bdSe", "BD Se"),
+        FieldOption("bdTak", "BD Tak"),
+        FieldOption("bdDur", "BD Avadhi"),
+        FieldOption("bdFlag", "BD Flag"),
+        FieldOption("sdSe", "SD Se"),
+        FieldOption("sdTak", "SD Tak"),
+        FieldOption("sdDur", "SD Avadhi"),
+        FieldOption("sdReason", "SD Reason"),
+        FieldOption("roSe", "R/O Se"),
+        FieldOption("roTak", "R/O Tak"),
+        FieldOption("roDur", "R/O Avadhi"),
+        FieldOption("roType", "R/O Type"),
+        FieldOption("totalWithRo", "Kul (R/O sahit)"),
+        FieldOption("totalWithoutRo", "Kul (bina R/O)"),
+        FieldOption("usefulSupply", "Upyogi Supply")
+    )
+
+    fun registerRowHighlightKey(cbNo: String, rowIndex: Int): String = "${cbNo.trim()}#$rowIndex"
+
     fun allFields(
         builtIns: List<FieldOption>,
         extraCols: List<ExtraColumnConfig>
@@ -266,6 +293,41 @@ object ExtraAndHighlightEngine {
         "reason" to row.reason.trim(),
         "remarks" to row.remarks.trim()
     )
+
+    fun buildRegisterRowFields(
+        block: com.example.core.model.RegisterBlock,
+        row: com.example.core.model.RegisterRow
+    ): Map<String, String> {
+        val m = linkedMapOf(
+            "cbNo" to block.cbNo.trim(),
+            "feederName" to block.feederName.trim(),
+            "heading" to block.heading.trim(),
+            "note" to block.note.trim(),
+            "tripSe" to row.trip?.se.orEmpty().trim(),
+            "tripTak" to row.trip?.tak.orEmpty().trim(),
+            "tripDur" to row.trip?.dur.orEmpty().trim(),
+            "bdSe" to row.bd?.se.orEmpty().trim(),
+            "bdTak" to row.bd?.tak.orEmpty().trim(),
+            "bdDur" to row.bd?.dur.orEmpty().trim(),
+            "bdFlag" to row.bd?.flag.orEmpty().trim(),
+            "sdSe" to row.sd?.se.orEmpty().trim(),
+            "sdTak" to row.sd?.tak.orEmpty().trim(),
+            "sdDur" to row.sd?.dur.orEmpty().trim(),
+            "sdReason" to row.sd?.reason.orEmpty().trim(),
+            "roSe" to row.ro?.se.orEmpty().trim(),
+            "roTak" to row.ro?.tak.orEmpty().trim(),
+            "roDur" to row.ro?.dur.orEmpty().trim(),
+            "roType" to row.ro?.type.orEmpty().trim(),
+            "totalWithRo" to row.totalWithRo.trim(),
+            "totalWithoutRo" to row.totalWithoutRo.trim(),
+            "usefulSupply" to row.usefulSupply.trim()
+        )
+        for ((k, v) in row.customValues) {
+            m[k] = v
+            m["custom:$k"] = v
+        }
+        return m
+    }
 
     fun evaluateHighlightRules(
         rules: List<HighlightRuleConfig>,

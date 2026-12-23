@@ -118,7 +118,12 @@ class TokensPhase7Test {
 
     @Test
     fun complexDayMatchesExpectedCb1AndCb5Values() {
-        val config = DefaultConfig.create()
+        val base = DefaultConfig.create()
+        val config = base.copy(
+            dropdowns = base.dropdowns.copy(
+                flag = base.dropdowns.flag + com.example.core.model.DropdownOptionItem("oc,ef", "Over Current,Earth Fault")
+            )
+        )
         val events = listOf(
             ev(1, "1", "0500", "oc", "0630", "TR", "D"),
             ev(2, "1", "0500", "ef", "0630", "BD", "D"),

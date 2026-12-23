@@ -11,6 +11,7 @@ import com.example.core.engine.TokenSources
 import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.formatRemarkTemplate
 import com.example.core.engine.generateTextReportForSource
+import com.example.core.engine.ExtraAndHighlightEngine
 import com.example.core.model.BackupPayload
 import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTabRow
@@ -18,6 +19,11 @@ import com.example.core.model.CustomTokenConfig
 import com.example.core.model.EventRow
 import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.FeederRow
+import com.example.core.model.HighlightColor
+import com.example.core.model.HighlightCondition
+import com.example.core.model.HighlightJoin
+import com.example.core.model.HighlightOp
+import com.example.core.model.HighlightRuleConfig
 import com.example.core.model.ManualTokenSpec
 import com.example.core.model.RemarkCustomPlaceholder
 import com.example.core.model.TextTemplateConfig
@@ -329,5 +335,79 @@ class MultiSourceAndUniqueTokenTest {
         assertEquals(1.5f, base.copy(activeTab = MainTab.REPORTS, activeReportTab = ReportSubTab.REPORT_33KV).currentSheetZoom, 0.001f)
         assertEquals(0.9f, base.copy(activeTab = MainTab.INPUTS).currentSheetZoom, 0.001f)
         assertEquals(1.2f, base.copy(activeCustomTabId = "notes_tab").currentSheetZoom, 0.001f)
+    }
+
+    @Test
+    fun registerHighlightRulesEvaluateAndRoundTrip() {
+        val feeders = sampleFeeders()
+        val events = sampleEvents()
+        val rule = HighlightRuleConfig(
+            id = "reg_hl_1",
+            name = "CB 1 Trip",
+            enabled = true,
+            join = HighlightJoin.AND,
+            conditions = listOf(
+                HighlightCondition(field = "cbNo", op = HighlightOp.EQ, value = "1")
+            ),
+            color = HighlightColor.RED,
+            message = "Check CB 1"
+        )
+        val cfg = DefaultConfig.create().copy(
+            feeders = feeders,
+            registerHighlightRules = listOf(rule)
+        )
+        val out = evaluateWorkbook("R", events, feeders, cfg, emptyMap())
+        val key = ExtraAndHighlightEngine.registerRowHighlightKey("1", 0)
+        val hl = out.registerHighlights[key]
+        assertNotNull("Expected register highlight for $key", hl)
+        assertEquals(HighlightColor.RED, hl?.color)
+        assertEquals("Check CB 1", hl?.message)
+
+        val payload = BackupPayload(
+            exportedAt = "2026-12-23T00:00:00.000Z",
+            date = "23/12/2026",
+            mode = "R",
+            isDarkTheme = true,
+            events = events,
+            feeders = feeders,
+            config = cfg,
+            history = emptyList(),
+            askSaveHistory = true
+        )
+        val json = BackupCodec.exportBackup(payload, payload.exportedAt)
+        val imported = BackupCodec.importBackup(json).getOrThrow().payload
+        assertEquals(1, imported.config.registerHighlightRules.size)
+        assertEquals("reg_hl_1", imported.config.registerHighlightRules.first().id)
+        assertEquals("Check CB 1", imported.config.registerHighlightRules.first().message)
+    }
+
+    @Test
+    fun defaultConfigFromUserBackupIsCleanAndComplete() {
+        val cfg = DefaultConfig.create()
+        assertEquals(15, cfg.feeders.size)
+        assertEquals(6, cfg.dropdowns.flag.size)
+        assertEquals(
+            cfg.dropdowns.flag.size,
+            cfg.dropdowns.flag.map { it.code.trim().lowercase() }.distinct().size
+        )
+        assertEquals(5, cfg.customTokens.size)
+        assertTrue(cfg.customTokens.all { it.key.startsWith("usefulsupply_") && it.spec?.fallbackText == "2400" })
+        assertTrue(cfg.textTemplate.footerTemplate.contains("40-MVA T/F I-"))
+        assertTrue(cfg.textTemplate.footerTemplate.contains("CB NO 74 STB NAGAR - 2400"))
+
+        val out = evaluateWorkbook("R", emptyList(), cfg.feeders, cfg, emptyMap())
+        val ctx = TokenEvalContext(
+            date = "23/12/2026",
+            mode = "R",
+            feeders = cfg.feeders,
+            validatedEvents = out.validatedEvents,
+            registerBlocks = out.registerBlocks,
+            report33Rows = out.report33Rows,
+            historyCount = 0,
+            errorCount = out.errorCount
+        )
+        val errors = HealthInspector.inspectAll(cfg, emptyList(), ctx)
+            .filter { it.severity == HealthSeverity.ERROR }
+        assertTrue("Expected zero Health errors on default config, got: $errors", errors.isEmpty())
     }
 }

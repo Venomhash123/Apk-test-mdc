@@ -163,7 +163,8 @@ fun TokensEditor(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 320.dp),
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filteredDefaults, key = { "${it.category}_${it.key}" }) { info ->
@@ -257,7 +258,8 @@ fun TokensEditor(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 340.dp),
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(bottom = 140.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(shownTokens, key = { it.id }) { tok ->
