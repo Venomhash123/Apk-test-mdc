@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Keep Toolkit data models and enums intact for backup/restore and state serialization
+-keep class com.example.core.model.** { *; }
+-keepclassmembers enum com.example.core.model.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+

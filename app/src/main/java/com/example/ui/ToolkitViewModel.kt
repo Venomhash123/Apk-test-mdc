@@ -48,6 +48,7 @@ import com.example.data.ToolkitStorage
 import com.example.data.currentIsoTimestamp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -180,12 +182,14 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    @OptIn(FlowPreview::class)
     private fun observeForEvaluation() {
         viewModelScope.launch {
             _uiState
                 .map { CalcInputs(it.mode, it.events, it.feeders, it.config, it.report33CustomCells) }
                 .distinctUntilChanged()
                 .drop(1)
+                .debounce(90L)
                 .collectLatest { inputs ->
                     val output = withContext(Dispatchers.Default) {
                         evaluateWorkbook(
@@ -231,6 +235,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         customTabData = customTabData
     )
 
+    @OptIn(FlowPreview::class)
     private fun observeForPersistence() {
         viewModelScope.launch {
             _uiState
@@ -238,6 +243,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 .map { it.toPersisted() }
                 .distinctUntilChanged()
                 .drop(1)
+                .debounce(300L)
                 .conflate()
                 .collect { persisted ->
                     withContext(NonCancellable + Dispatchers.IO) {

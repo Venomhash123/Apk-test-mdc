@@ -1,4 +1,4 @@
-name: Build Android 7 APK (v1 + v2 Signed)
+name: Build Optimized Release APK (Android 7+ v1 + v2 Signed)
 
 on:
   push:
@@ -71,11 +71,32 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run pure Kotlin unit tests (Phase 1-5)
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ValidationT4Test" --tests "com.example.ReportsPhase2Test" --tests "com.example.BackupPhase3Test" --tests "com.example.PdfPhase4Test" --tests "com.example.ExcelPhase5Test" --no-daemon
+      - name: Run full Kotlin unit test suite
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Prepare temporary release keystore for Gradle
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          TEMP_KS="${GITHUB_WORKSPACE}/out/temp-build-release.jks"
+          TEMP_PASS="$(openssl rand -hex 16)"
+          echo "::add-mask::${TEMP_PASS}"
+          rm -f "$TEMP_KS"
+          keytool -genkeypair -noprompt \
+            -keystore "$TEMP_KS" \
+            -storepass "$TEMP_PASS" \
+            -alias upload \
+            -keypass "$TEMP_PASS" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 365 \
+            -dname "CN=Toolkit Build,O=Toolkit,C=US"
+          echo "KEYSTORE_PATH=${TEMP_KS}" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=${TEMP_PASS}" >> "$GITHUB_ENV"
+
+      - name: Build optimized Release APK (R8 + Resource Shrinking)
+        run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Align & Sign APK with v1 (JAR) + v2 (Android 7+)
         env:
@@ -86,9 +107,9 @@ jobs:
         run: |
           set -euo pipefail
 
-          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          RAW_APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$RAW_APK" ]; then
-            echo "Error: APK not found at $RAW_APK"
+            echo "Error: Release APK not found at $RAW_APK"
             exit 1
           fi
 
@@ -148,7 +169,10 @@ jobs:
           }
           echo "=== Verifying Android 7.0+ (minSdk 24) ==="
           "$APKSIGNER" verify --min-sdk-version 24 --verbose "$SIGNED_APK"
-          echo "SUCCESS: APK verified with v1 (JAR), v2 (Android 7+), and v3 signatures."
+          rm -f out/temp-build-release.jks out/custom.jks
+          echo "=== Final APK size ==="
+          ls -lh "$SIGNED_APK"
+          echo "SUCCESS: Optimized Release APK verified with v1 (JAR), v2 (Android 7+), and v3 signatures."
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
