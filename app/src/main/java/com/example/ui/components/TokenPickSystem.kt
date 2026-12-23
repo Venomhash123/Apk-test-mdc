@@ -72,6 +72,7 @@ import com.example.core.model.TokenFormat
 import com.example.core.model.TokenIssue
 import com.example.core.model.TokenPick
 import com.example.core.model.TokenScope
+import com.example.core.model.TokenSourceRef
 import com.example.core.model.TokenSpec
 import com.example.core.model.TokenStatus
 import com.example.ui.theme.JetBrainsMonoFont
@@ -555,6 +556,9 @@ fun TokenCreateDialog(
     var combine by remember { mutableStateOf(initialToken?.spec?.combine ?: TokenCombine.PER_LINE) }
     var fallback by remember { mutableStateOf(initialToken?.spec?.fallback ?: TokenFallback.DASH) }
     var fallbackText by remember { mutableStateOf(initialToken?.spec?.fallbackText.orEmpty()) }
+    var extraSources by remember { mutableStateOf(initialToken?.spec?.extraSources.orEmpty()) }
+    var combineSources by remember { mutableStateOf(initialToken?.spec?.combineSources ?: "fallback") }
+    var sourcesSeparator by remember { mutableStateOf(initialToken?.spec?.sourcesSeparator ?: ", ") }
     var staticValue by remember { mutableStateOf(initialToken?.value.orEmpty()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -564,12 +568,13 @@ fun TokenCreateDialog(
             val fName = feeders.firstOrNull { it.id == selectedFeederId }?.name.orEmpty()
             val base = when {
                 source == TokenSources.STATIC -> "custom_text"
-                source == TokenSources.META -> column.lowercase()
+                source == TokenSources.META -> "my_${column.lowercase()}"
                 scope == TokenScope.ALL -> "all_${column.lowercase()}"
                 fName.isNotBlank() -> "${column}_${fName}"
                 else -> "${source}_${column}"
             }
-            TokenEngine.makeUniqueKey(base, existingTokens.map { it.key })
+            val taken = existingTokens.map { it.key } + TokenEngine.RESERVED_BUILT_IN_KEYS.keys
+            TokenEngine.makeUniqueKey(base, taken)
         }
     }
     var keyText by remember { mutableStateOf(suggestedKey) }
@@ -586,7 +591,10 @@ fun TokenCreateDialog(
         format = format,
         combine = combine,
         fallback = fallback,
-        fallbackText = fallbackText
+        fallbackText = fallbackText,
+        extraSources = extraSources,
+        combineSources = combineSources,
+        sourcesSeparator = sourcesSeparator
     )
     val candidate = CustomTokenConfig(
         id = initialToken?.id ?: "tok-${System.currentTimeMillis()}-${keyText.hashCode()}",
@@ -944,6 +952,149 @@ fun TokenCreateDialog(
 
                 // Fallback when value missing
                 if (source != TokenSources.STATIC) {
+                    SectionLabel("Extra Data Sources (multiple source jodein)")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = combineSources == "fallback",
+                            onClick = { combineSources = "fallback" },
+                            label = { Text("Fallback (pehla non-empty)", fontSize = 10.sp) }
+                        )
+                        FilterChip(
+                            selected = combineSources == "join",
+                            onClick = { combineSources = "join" },
+                            label = { Text("Join (sab jodein)", fontSize = 10.sp) }
+                        )
+                    }
+                    if (extraSources.isNotEmpty() && combineSources == "join") {
+                        OutlinedTextField(
+                            value = sourcesSeparator,
+                            onValueChange = { sourcesSeparator = it },
+                            label = { Text("Separator (e.g. ,  ya  | )") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    val allExtraSourceOptions = remember(tokenContext.customTabs) {
+                        listOf(
+                            TokenSources.REGISTER to "Register",
+                            TokenSources.REPORT33 to "33 kV",
+                            TokenSources.EVENTS to "Events",
+                            TokenSources.FEEDERS to "Feeders",
+                            TokenSources.META to "Meta",
+                            "TOKEN" to "Token"
+                        ) + tokenContext.customTabs.map { t ->
+                            "${com.example.core.engine.CustomTabEngine.SOURCE_PREFIX}${t.id}" to t.name.ifBlank { t.id }
+                        }
+                    }
+                    extraSources.forEachIndexed { idx, ref ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, extra.gridBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Source #${idx + 2}",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    TextButton(
+                                        onClick = { extraSources = extraSources.filterIndexed { i, _ -> i != idx } }
+                                    ) {
+                                        Text("Remove", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    allExtraSourceOptions.forEach { (code, lbl) ->
+                                        FilterChip(
+                                            selected = ref.source.equals(code, true),
+                                            onClick = {
+                                                val defaultCol = when {
+                                                    code.equals("TOKEN", true) -> existingTokens.firstOrNull { it.id != initialToken?.id }?.key.orEmpty()
+                                                    code.startsWith(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX, true) -> {
+                                                        val tid = code.substringAfter(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX)
+                                                        tokenContext.customTabs.firstOrNull { it.id.equals(tid, true) }?.columns?.firstOrNull()?.id.orEmpty()
+                                                    }
+                                                    else -> columnsForSource(code).firstOrNull()?.first.orEmpty()
+                                                }
+                                                val updated = ref.copy(
+                                                    source = code,
+                                                    column = defaultCol,
+                                                    rowIdentity = if (code.equals(TokenSources.META, true)) "" else selectedFeederId,
+                                                    fallbackCb = if (code.equals(TokenSources.META, true)) "" else (activeFeeder?.cbNo ?: selectedFeederCb),
+                                                    scope = if (code.equals(TokenSources.META, true)) TokenScope.SINGLE else scope
+                                                )
+                                                extraSources = extraSources.toMutableList().also { it[idx] = updated }
+                                            },
+                                            label = { Text(lbl, fontSize = 10.sp) }
+                                        )
+                                    }
+                                }
+                                val colOptions: List<Pair<String, String>> = when {
+                                    ref.source.equals("TOKEN", true) -> existingTokens.filter { it.id != initialToken?.id }.map { it.key to "{${it.key}}" }
+                                    ref.source.startsWith(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX, true) -> {
+                                        val tid = ref.source.substringAfter(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX)
+                                        tokenContext.customTabs.firstOrNull { it.id.equals(tid, true) }?.columns?.map { it.id to it.label }.orEmpty()
+                                    }
+                                    else -> columnsForSource(ref.source)
+                                }
+                                if (colOptions.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        colOptions.forEach { (ck, cl) ->
+                                            FilterChip(
+                                                selected = ref.column.equals(ck, true),
+                                                onClick = {
+                                                    extraSources = extraSources.toMutableList().also { it[idx] = ref.copy(column = ck) }
+                                                },
+                                                label = { Text(cl, fontSize = 10.sp) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            extraSources = extraSources + TokenSourceRef(
+                                source = TokenSources.REPORT33,
+                                column = "actualSupply",
+                                rowIdentity = selectedFeederId,
+                                fallbackCb = activeFeeder?.cbNo ?: selectedFeederCb,
+                                scope = scope
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Add Data Source", fontSize = 11.sp)
+                    }
+
                     SectionLabel("Value na mile to")
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

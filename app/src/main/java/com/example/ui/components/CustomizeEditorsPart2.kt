@@ -69,7 +69,10 @@ private val TEXT_SOURCES = listOf(
     "report33" to "33 kV Report",
     "register" to "Register",
     "events" to "Events",
-    "feeders" to "Feeders"
+    "feeders" to "Feeders",
+    "inputs" to "Inputs",
+    "tokens" to "Tokens",
+    "meta" to "Meta"
 )
 
 private val SKIP_OPS = listOf(
@@ -481,6 +484,7 @@ fun TextTemplateEditor(
                                     id = id,
                                     name = "Template ${list.size + 1}",
                                     source = "report33",
+                                    sources = listOf("report33"),
                                     headerTemplate = "*Date: {date}*",
                                     itemTemplate = "{feederDisplay}: {actualSupply}",
                                     skipCondition = "",
@@ -527,12 +531,13 @@ fun TextTemplateEditor(
 
         if (tokenContext != null) {
             item {
-                val txtFeedback = remember(active, date, tokenContext, customTokens) {
+                val txtFeedback = remember(active, date, tokenContext, customTokens, customTabs) {
                     HealthInspector.previewTextTemplate(
                         template = active,
                         date = date,
                         context = tokenContext,
-                        customTokens = customTokens
+                        customTokens = customTokens,
+                        customTabs = customTabs
                     )
                 }
                 LivePreviewFeedbackCard(
@@ -543,35 +548,95 @@ fun TextTemplateEditor(
         }
 
         item {
-            Text(
-                text = "Data source",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TEXT_SOURCES.forEach { (key, lbl) ->
-                    val sel = active.source.ifBlank { "report33" }.equals(key, ignoreCase = true)
-                    FilterChip(
-                        selected = sel,
-                        onClick = { commitActive(active.copy(source = key)) },
-                        label = { Text(lbl, fontSize = 11.sp) }
-                    )
+            val allSourceOptions = remember(customTabs) {
+                TEXT_SOURCES + customTabs.map { tab ->
+                    "${com.example.core.engine.CustomTabEngine.SOURCE_PREFIX}${tab.id}" to tab.name.ifBlank { tab.id }
+                }
+            }
+            val selectedSources = active.effectiveSources()
+            val labelByKey = remember(allSourceOptions) {
+                allSourceOptions.associate { (k, v) -> k.lowercase() to v }
+            }
+            val primaryLabel = labelByKey[selectedSources.first().lowercase()] ?: selectedSources.first()
+            val linkedLabels = selectedSources.drop(1).map { labelByKey[it.lowercase()] ?: it }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Data sources (multiple chunein)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = if (linkedLabels.isEmpty()) {
+                        "Primary row: $primaryLabel"
+                    } else {
+                        "Primary row: $primaryLabel · Linked: ${linkedLabels.joinToString(", ")}"
+                    },
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    allSourceOptions.forEach { (key, lbl) ->
+                        val isSelected = selectedSources.any { it.equals(key, ignoreCase = true) }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                val next = if (isSelected) {
+                                    if (selectedSources.size > 1) {
+                                        selectedSources.filterNot { it.equals(key, ignoreCase = true) }
+                                    } else {
+                                        selectedSources
+                                    }
+                                } else {
+                                    selectedSources + key
+                                }
+                                commitActive(active.copy(source = next.first(), sources = next))
+                            },
+                            label = { Text(lbl, fontSize = 11.sp) }
+                        )
+                    }
                 }
             }
         }
 
         item {
-            Text(
-                text = sourcePlaceholdersHint(active.source),
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 10.sp,
-                lineHeight = 13.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            val selectedSources = active.effectiveSources()
+            val tokensList = remember(selectedSources, customTabs) {
+                sourcePlaceholdersList(selectedSources, customTabs)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = "Available tokens (tap karke Item line me dalein):",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    tokensList.forEach { tk ->
+                        val ref = "{$tk}"
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val cur = active.itemTemplate
+                                commitActive(active.copy(itemTemplate = if (cur.isEmpty()) ref else "$cur $ref"))
+                            },
+                            label = {
+                                Text(
+                                    text = ref,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        )
+                    }
+                }
+            }
         }
 
         item {
@@ -741,11 +806,45 @@ fun TextTemplateEditor(
     }
 }
 
-private fun sourcePlaceholdersHint(source: String): String = when (source.trim().lowercase()) {
-    "register" -> "{cbNo} {feederName} {tripSe} {tripTak} {tripDur} {bdSe} {bdTak} {bdDur} {bdFlag} {sdSe} {sdTak} {sdDur} {sdReason} {roSe} {roTak} {roDur} {roType} {totalWithRo} {totalWithoutRo} {usefulSupply}"
-    "events" -> "{cbNo} {se} {tak} {dur} {flag} {type} {side} {jackBusCb}"
-    "feeders" -> "{cbNo} {kv} {name} {hideIn33kV} {isJackBus}"
-    else -> "{rowIndex} {date} {cbNo} {substation} {feederDisplay} {scheduledSupply} {actualSupply} {compensated} {reason} {remarks}"
+private fun sourcePlaceholdersList(
+    sources: List<String>,
+    customTabs: List<CustomTabConfig>
+): List<String> {
+    val out = LinkedHashSet<String>()
+    out.addAll(listOf("rowIndex", "date", "totalRows"))
+    for (source in sources) {
+        val raw = source.trim()
+        val low = raw.lowercase()
+        when {
+            low == "report33" -> out.addAll(
+                listOf("cbNo", "substation", "feederDisplay", "scheduledSupply", "actualSupply", "compensated", "reason", "remarks")
+            )
+            low == "register" -> out.addAll(
+                listOf("regCbNo", "feederName", "heading", "note", "tripSe", "tripTak", "tripDur", "bdSe", "bdTak", "bdDur", "bdFlag", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "totalWithRo", "totalWithoutRo", "usefulSupply")
+            )
+            low == "events" -> out.addAll(
+                listOf("evCbNo", "se", "tak", "dur", "flag", "type", "side", "jackBusCb")
+            )
+            low == "feeders" -> out.addAll(
+                listOf("fdCbNo", "kv", "name", "hideIn33kV", "isJackBus")
+            )
+            low == "meta" -> out.addAll(
+                listOf("date", "mode", "validCount", "errorCount", "historyCount", "totalRows")
+            )
+            low == "inputs" -> out.addAll(
+                listOf("inputKey", "inputLabel", "inputValue", "inputUnit")
+            )
+            low == "tokens" -> out.addAll(
+                listOf("tokenKey", "tokenLabel", "tokenValue", "tokenSource")
+            )
+            low.startsWith(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX.lowercase()) -> {
+                val tabId = raw.substring(com.example.core.engine.CustomTabEngine.SOURCE_PREFIX.length)
+                val tab = customTabs.firstOrNull { it.id.equals(tabId, ignoreCase = true) }
+                tab?.columns?.forEach { out.add(it.id) }
+            }
+        }
+    }
+    return out.toList()
 }
 
 @Composable

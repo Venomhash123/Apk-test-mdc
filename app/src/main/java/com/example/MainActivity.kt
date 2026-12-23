@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity() {
                     onZoomTargetChange = vm::setZoomTarget,
                     onZoomOut = vm::zoomOut,
                     onZoomIn = vm::zoomIn,
-                    onSheetZoomChange = vm::setZoomScale,
+                    onSheetZoomChange = { scale, tabKey -> vm.setZoomScale(scale, tabKey) },
                     onToggleTheme = vm::toggleTheme,
                     onDateChange = vm::updateDate,
                     onTodayClick = vm::resetDateToToday,
@@ -233,7 +233,7 @@ private fun ToolkitApp(
     onZoomTargetChange: (ZoomTarget) -> Unit,
     onZoomOut: () -> Unit,
     onZoomIn: () -> Unit,
-    onSheetZoomChange: (Float) -> Unit,
+    onSheetZoomChange: (Float, String?) -> Unit,
     onToggleTheme: () -> Unit,
     onDateChange: (String) -> Unit,
     onTodayClick: () -> Unit,
@@ -330,11 +330,13 @@ private fun ToolkitApp(
     ) {
         val screenScale = (maxWidth.value / 360f).coerceIn(0.85f, 1.45f)
         val useRail = maxWidth >= 600.dp
-        val toolkitScale = remember(screenScale, state.appZoomScale, state.sheetZoomScale) {
+        val activeSheetZoom = state.currentSheetZoom
+        val activeSheetLabel = state.activeSheetZoomLabel()
+        val toolkitScale = remember(screenScale, state.appZoomScale, activeSheetZoom) {
             ToolkitScale(
                 screenScale = screenScale,
                 appZoom = state.appZoomScale,
-                sheetZoom = state.sheetZoomScale
+                sheetZoom = activeSheetZoom
             )
         }
 
@@ -352,7 +354,8 @@ private fun ToolkitApp(
                             ToolkitTopHeader(
                                 zoomTarget = state.zoomTarget,
                                 appZoomScale = state.appZoomScale,
-                                sheetZoomScale = state.sheetZoomScale,
+                                sheetZoomScale = activeSheetZoom,
+                                sheetZoomLabel = activeSheetLabel,
                                 isDarkTheme = state.isDarkTheme,
                                 onZoomTargetChange = onZoomTargetChange,
                                 onZoomOut = onZoomOut,
@@ -461,7 +464,7 @@ private fun ToolkitApp(
                                                 else -> onSelectCustomTab(targetId)
                                             }
                                         },
-                                        onZoomChange = onSheetZoomChange
+                                        onZoomChange = { z -> onSheetZoomChange(z, "custom:${activeCustomTab.id}") }
                                     )
                                 } else when (state.activeTab) {
                                     MainTab.EVENTS -> EventsScreen(
@@ -477,7 +480,7 @@ private fun ToolkitApp(
                                         onMoveUp = onMoveEventUp,
                                         onMoveDown = onMoveEventDown,
                                         onDeleteRow = onDeleteEventRow,
-                                        onZoomChange = onSheetZoomChange
+                                        onZoomChange = { z -> onSheetZoomChange(z, "events") }
                                     )
                                     MainTab.REPORTS -> ReportsScreen(
                                         state = state,
@@ -499,7 +502,11 @@ private fun ToolkitApp(
                                         },
                                         onSaveHistory = onSaveHistory,
                                         onReport33CustomCellChange = onReport33CustomCellChange,
-                                        onZoomChange = onSheetZoomChange
+                                        onZoomChange = { z -> onSheetZoomChange(z, null) },
+                                        registerZoom = state.zoomForKey("register"),
+                                        report33Zoom = state.zoomForKey("report33"),
+                                        onRegisterZoomChange = { z -> onSheetZoomChange(z, "register") },
+                                        onReport33ZoomChange = { z -> onSheetZoomChange(z, "report33") }
                                     )
                                     MainTab.FEEDERS -> FeedersScreen(
                                         state = state,
@@ -510,7 +517,7 @@ private fun ToolkitApp(
                                         onResetDefaults = onResetFeeders,
                                         countEventsUsingCb = countEventsUsingCb,
                                         findTokensUsingFeeder = onFindTokensUsingFeeder,
-                                        onZoomChange = onSheetZoomChange
+                                        onZoomChange = { z -> onSheetZoomChange(z, "feeders") }
                                     )
                                     MainTab.INPUTS -> ManualInputsScreen(
                                         tokens = state.config.customTokens,
@@ -518,7 +525,9 @@ private fun ToolkitApp(
                                         onOpenTokensManager = {
                                             customizeInitialTarget = CustomizeFixTarget.TOKENS
                                             showCustomizeDialog = true
-                                        }
+                                        },
+                                        sheetZoom = state.zoomForKey("inputs"),
+                                        onZoomChange = { z -> onSheetZoomChange(z, "inputs") }
                                     )
                                 }
                             }
@@ -614,6 +623,7 @@ private fun ToolkitTopHeader(
     zoomTarget: ZoomTarget,
     appZoomScale: Float,
     sheetZoomScale: Float,
+    sheetZoomLabel: String,
     isDarkTheme: Boolean,
     onZoomTargetChange: (ZoomTarget) -> Unit,
     onZoomOut: () -> Unit,
@@ -742,7 +752,7 @@ private fun ToolkitTopHeader(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = "Sheet (${(sheetZoomScale * 100f).roundToInt()}%)",
+                                        text = "Sheet · $sheetZoomLabel (${(sheetZoomScale * 100f).roundToInt()}%)",
                                         fontSize = 11.sp,
                                         fontWeight = if (zoomTarget == ZoomTarget.SHEET) FontWeight.Bold else FontWeight.Normal
                                     )

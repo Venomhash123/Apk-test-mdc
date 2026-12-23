@@ -371,7 +371,7 @@ fun FeedersScreen(
                             reverseDirection = true
                         )
                         .pinchToZoom(
-                            currentZoom = state.sheetZoomScale,
+                            currentZoom = scale.sheetZoom,
                             onZoomChange = onZoomChange
                         )
                 ) {

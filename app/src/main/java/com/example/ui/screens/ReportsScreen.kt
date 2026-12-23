@@ -128,7 +128,11 @@ fun ReportsScreen(
     onOpenRemarksFix: () -> Unit = {},
     onSaveHistory: () -> Unit,
     onReport33CustomCellChange: (String, String, String) -> Unit = { _, _, _ -> },
-    onZoomChange: (Float) -> Unit
+    onZoomChange: (Float) -> Unit,
+    registerZoom: Float = state.zoomForKey("register"),
+    report33Zoom: Float = state.zoomForKey("report33"),
+    onRegisterZoomChange: (Float) -> Unit = onZoomChange,
+    onReport33ZoomChange: (Float) -> Unit = onZoomChange
 ) {
     val extra = LocalToolkitColors.current
     val scale = LocalToolkitScale.current
@@ -396,9 +400,9 @@ fun ReportsScreen(
                         customColumns = state.config.customRegisterColumns,
                         layout = state.config.registerLayout,
                         appS = appS,
-                        sheetS = sheetS,
-                        rawSheetZoom = state.sheetZoomScale,
-                        onZoomChange = onZoomChange
+                        sheetS = (scale.screenScale * registerZoom).coerceIn(0.65f, 1.9f),
+                        rawSheetZoom = registerZoom,
+                        onZoomChange = onRegisterZoomChange
                     )
                     ReportSubTab.REPORT_33KV -> Report33TableView(
                         date = state.date,
@@ -411,9 +415,9 @@ fun ReportsScreen(
                         layout = state.config.report33Layout,
                         onCustomCellChange = onReport33CustomCellChange,
                         appS = appS,
-                        sheetS = sheetS,
-                        rawSheetZoom = state.sheetZoomScale,
-                        onZoomChange = onZoomChange
+                        sheetS = (scale.screenScale * report33Zoom).coerceIn(0.65f, 1.9f),
+                        rawSheetZoom = report33Zoom,
+                        onZoomChange = onReport33ZoomChange
                     )
                 }
             }

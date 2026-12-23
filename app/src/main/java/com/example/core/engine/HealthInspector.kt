@@ -83,7 +83,7 @@ object HealthInspector {
             emptyMap()
         }
 
-        // 1. Custom Tokens (BROKEN, CYCLE, MODE_E, duplicate key, manual validation, conditional checks)
+        // 1. Custom Tokens (BROKEN, CYCLE, MODE_E, duplicate key across data sources, manual validation, conditional checks)
         val seenKeys = HashSet<String>()
         for (tok in config.customTokens) {
             val kLow = tok.key.trim().lowercase()
@@ -97,6 +97,20 @@ object HealthInspector {
                         reason = "{${tok.key}} naam ka token ek se zyada baar bana hua hai.",
                         fixTarget = CustomizeFixTarget.TOKENS,
                         solution = "Customize > Tokens me jaakar duplicate token ka naam badlein ya ek copy delete karein."
+                    )
+                )
+            }
+            val reservedSource = TokenEngine.findReservedBuiltInSource(tok.key, config.remarksTemplates.customPlaceholders)
+            if (reservedSource != null) {
+                issues.add(
+                    HealthIssue(
+                        id = "tok_res_${tok.id}",
+                        severity = HealthSeverity.ERROR,
+                        category = "Tokens",
+                        title = "Duplicate token across data sources: {${tok.key}}",
+                        reason = "{${tok.key}} pehle se \"$reservedSource\" data source me maujood hai. Do alag data source me same token naam allowed nahi hai.",
+                        fixTarget = CustomizeFixTarget.TOKENS,
+                        solution = "Customize > Tokens me is token ka naam edit karke alag unique naam rakhein (e.g. my_${tok.key.trim().lowercase()})."
                     )
                 )
             }
@@ -415,9 +429,83 @@ object HealthInspector {
             }
         }
 
-        // 5. Text Templates (unknown placeholder for source + broken tokens)
+        // 1b. Self-check DefaultTokensCatalog & Remarks Custom Placeholders for cross-source duplicate keys
+        val catalogSeen = LinkedHashMap<String, String>()
+        for (info in DefaultTokensCatalog.buildCatalog(tokenContext)) {
+            val low = info.key.trim().lowercase()
+            val prevCat = catalogSeen[low]
+            if (prevCat != null && prevCat != info.category) {
+                issues.add(
+                    HealthIssue(
+                        id = "cat_dup_$low",
+                        severity = HealthSeverity.ERROR,
+                        category = "Tokens",
+                        title = "Built-in duplicate token: {${info.key}}",
+                        reason = "{${info.key}} token \"$prevCat\" aur \"${info.category}\" dono me defined hai.",
+                        fixTarget = CustomizeFixTarget.TOKENS,
+                        solution = "Default Tokens list check karein — har data source ke liye alag token naam hona chahiye."
+                    )
+                )
+            } else {
+                catalogSeen[low] = info.category
+            }
+        }
+        val seenRemPh = HashSet<String>()
+        for (ph in config.remarksTemplates.customPlaceholders) {
+            val pk = ph.key.trim()
+            val pLow = pk.lowercase()
+            if (pLow.isEmpty()) continue
+            val builtInSrc = TokenEngine.RESERVED_BUILT_IN_KEYS[pLow]
+            if (builtInSrc != null) {
+                issues.add(
+                    HealthIssue(
+                        id = "rem_ph_dup_bi_$pLow",
+                        severity = HealthSeverity.ERROR,
+                        category = "Remarks",
+                        title = "Duplicate placeholder across data sources: {$pk}",
+                        reason = "Remarks placeholder {$pk} pehle se \"$builtInSrc\" data source me reserved hai.",
+                        fixTarget = CustomizeFixTarget.REMARKS,
+                        solution = "Customize > Remarks > Custom Placeholders me {$pk} ka naam badalkar unique naam rakhein."
+                    )
+                )
+            } else if (!seenRemPh.add(pLow)) {
+                issues.add(
+                    HealthIssue(
+                        id = "rem_ph_dup_$pLow",
+                        severity = HealthSeverity.ERROR,
+                        category = "Remarks",
+                        title = "Duplicate Remarks placeholder: {$pk}",
+                        reason = "Remarks Custom Placeholders me {$pk} ek se zyada baar defined hai.",
+                        fixTarget = CustomizeFixTarget.REMARKS,
+                        solution = "Customize > Remarks me duplicate placeholder ka naam badlein ya extra row delete karein."
+                    )
+                )
+            } else if (pLow in tokenByKey) {
+                issues.add(
+                    HealthIssue(
+                        id = "rem_ph_dup_tok_$pLow",
+                        severity = HealthSeverity.ERROR,
+                        category = "Remarks",
+                        title = "Duplicate placeholder vs custom token: {$pk}",
+                        reason = "Remarks placeholder {$pk} pehle se Custom Tokens me defined hai.",
+                        fixTarget = CustomizeFixTarget.REMARKS,
+                        solution = "Remarks placeholder ya Custom Token me se kisi ek ka naam badal kar unique karein."
+                    )
+                )
+            }
+        }
+
+        // 5. Text Templates (unknown placeholder for selected sources + broken tokens)
         for (tpl in config.effectiveTextTemplates()) {
-            val tplIssues = validateTextTemplateIssues(tpl, config.customTokens, tokenContext)
+            val tplIssues = validateTextTemplateIssues(
+                template = tpl,
+                customTokens = config.customTokens,
+                tokenContext = tokenContext,
+                customTabs = config.customTabs,
+                eventsExtraColumns = config.eventsExtraColumns,
+                feedersExtraColumns = config.feedersExtraColumns,
+                report33ExtraColumns = config.report33ExtraColumns
+            )
             for (err in tplIssues) {
                 issues.add(
                     HealthIssue(
@@ -427,7 +515,7 @@ object HealthInspector {
                         title = "Template \"${tpl.name.ifBlank { tpl.id }}\" me galti",
                         reason = err,
                         fixTarget = CustomizeFixTarget.TEXT_TEMPLATE,
-                        solution = "Text Tpl tab me template kholkar sirf valid built-in tokens (Default Tokens list dekhein) ya active custom tokens use karein."
+                        solution = "Text Tpl tab me template kholkar zaroori Data Sources select karein ya sirf valid built-in/custom tokens use karein."
                     )
                 )
             }
@@ -1366,33 +1454,87 @@ object HealthInspector {
 
     // ---------------- Text Template Validation & Live Preview ----------------
 
-    fun validPlaceholdersForSource(source: String): Set<String> = when (source.trim().lowercase()) {
-        "register" -> setOf(
-            "rowindex", "date", "totalrows", "cbno", "feedername", "heading", "note",
-            "tripse", "triptak", "tripdur", "bdse", "bdtak", "bddur", "bdflag",
-            "sdse", "sdtak", "sddur", "sdreason", "rose", "rotak", "rodur", "rotype",
-            "totalwithro", "totalwithoutro", "usefulsupply"
-        )
-        "events" -> setOf(
-            "rowindex", "date", "totalrows", "cbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur"
-        )
-        "feeders" -> setOf(
-            "rowindex", "date", "totalrows", "cbno", "kv", "name", "hidein33kv", "isjackbus"
-        )
-        else -> setOf(
-            "rowindex", "date", "totalrows", "cbno", "substation", "feederdisplay",
-            "scheduledsupply", "actualsupply", "compensated", "reason", "remarks"
-        )
+    fun validPlaceholdersForSource(source: String): Set<String> {
+        val raw = source.trim().lowercase()
+        return when {
+            raw == "register" -> setOf(
+                "rowindex", "date", "totalrows", "regcbno", "cbno", "feedername", "heading", "note",
+                "tripse", "triptak", "tripdur", "bdse", "bdtak", "bddur", "bdflag",
+                "sdse", "sdtak", "sddur", "sdreason", "rose", "rotak", "rodur", "rotype",
+                "totalwithro", "totalwithoutro", "usefulsupply"
+            )
+            raw == "events" -> setOf(
+                "rowindex", "date", "totalrows", "evcbno", "cbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur"
+            )
+            raw == "feeders" -> setOf(
+                "rowindex", "date", "totalrows", "fdcbno", "cbno", "kv", "name", "hidein33kv", "isjackbus"
+            )
+            raw == "meta" -> setOf(
+                "rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount"
+            )
+            raw == "inputs" -> setOf(
+                "rowindex", "date", "totalrows", "inputkey", "inputlabel", "inputvalue", "inputunit"
+            )
+            raw == "tokens" -> setOf(
+                "rowindex", "date", "totalrows", "tokenkey", "tokenlabel", "tokenvalue", "tokensource"
+            )
+            raw.startsWith(CustomTabEngine.SOURCE_PREFIX.lowercase()) -> setOf("rowindex", "date", "totalrows")
+            else -> setOf(
+                "rowindex", "date", "totalrows", "cbno", "substation", "feederdisplay",
+                "scheduledsupply", "actualsupply", "compensated", "reason", "remarks"
+            )
+        }
+    }
+
+    fun validPlaceholdersForSources(
+        sources: List<String>,
+        customTabs: List<CustomTabConfig> = emptyList(),
+        eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
+    ): Set<String> {
+        val out = LinkedHashSet<String>()
+        out.addAll(setOf("rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount"))
+        val effective = sources.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("report33") }
+        for (src in effective) {
+            val low = src.lowercase()
+            out.addAll(validPlaceholdersForSource(low))
+            when {
+                low == "events" -> eventsExtraColumns.forEach { out.add(it.id.lowercase()) }
+                low == "feeders" -> feedersExtraColumns.forEach { out.add(it.id.lowercase()) }
+                low == "report33" -> report33ExtraColumns.forEach { out.add(it.id.lowercase()) }
+                low.startsWith(CustomTabEngine.SOURCE_PREFIX.lowercase()) -> {
+                    val tabId = src.substring(CustomTabEngine.SOURCE_PREFIX.length)
+                    val tab = customTabs.firstOrNull { it.id.equals(tabId, ignoreCase = true) }
+                    tab?.columns?.forEach { col ->
+                        out.add(col.id.lowercase())
+                        val safe = col.label.trim().lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_')
+                        if (safe.isNotEmpty()) out.add(safe)
+                    }
+                }
+            }
+        }
+        return out
     }
 
     fun validateTextTemplateIssues(
         template: TextTemplateConfig,
         customTokens: List<CustomTokenConfig>,
-        tokenContext: TokenEvalContext
+        tokenContext: TokenEvalContext,
+        customTabs: List<CustomTabConfig> = tokenContext.customTabs,
+        eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
     ): List<String> {
         val errors = ArrayList<String>()
-        val src = template.source.trim().lowercase().ifEmpty { "report33" }
-        val builtInsForSrc = validPlaceholdersForSource(src)
+        val effectiveSources = template.effectiveSources()
+        val builtInsForSrc = validPlaceholdersForSources(
+            sources = effectiveSources,
+            customTabs = customTabs,
+            eventsExtraColumns = eventsExtraColumns,
+            feedersExtraColumns = feedersExtraColumns,
+            report33ExtraColumns = report33ExtraColumns
+        )
         val tokenMap = customTokens.associateBy { it.key.trim().lowercase() }
 
         // Check token errors (BROKEN / CYCLE / MODE_E) via TokenEngine
@@ -1403,21 +1545,21 @@ object HealthInspector {
             textsToScan = listOf(rawCombined),
             tokens = customTokens,
             context = tokenContext,
-            builtInKeysLower = builtInsForSrc + setOf("date", "totalrows", "rowindex")
+            builtInKeysLower = builtInsForSrc
         )
         for (iss in exportIssues) {
             errors.add(iss.message)
         }
 
-        // Check header / footer allowed placeholders (only date, totalRows, or valid token)
-        val rootKeys = setOf("date", "totalrows")
+        // Check header / footer allowed placeholders (meta keys or valid custom token)
+        val rootKeys = setOf("date", "totalrows", "mode", "validcount", "errorcount", "historycount")
         val headerFooterText = template.headerTemplate + "\n" + template.footerTemplate
         val cleanHf = headerFooterText.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
         for (m in BRACED_KEY_REGEX.findAll(cleanHf)) {
             val rawKey = m.groupValues[1].trim()
             val low = rawKey.lowercase()
             if (low !in rootKeys && low !in tokenMap) {
-                errors.add("Header/Footer me {$rawKey} nahi chalega (yahan sirf {date}, {totalRows} ya custom token use karein).")
+                errors.add("Header/Footer me {$rawKey} nahi chalega (yahan {date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount} ya custom token use karein).")
             }
         }
 
@@ -1428,7 +1570,7 @@ object HealthInspector {
             val rawKey = m.groupValues[1].trim()
             val low = rawKey.lowercase()
             if (low !in builtInsForSrc && low !in tokenMap && seenUnknown.add(low)) {
-                errors.add("Item line me {$rawKey} \"$src\" source ke liye available nahi hai aur koi saved token bhi nahi hai.")
+                errors.add("Item line me {$rawKey} chune hue sources (${effectiveSources.joinToString(", ")}) me available nahi hai aur koi saved token bhi nahi hai.")
             }
         }
         return errors.distinct()
@@ -1438,12 +1580,14 @@ object HealthInspector {
         template: TextTemplateConfig,
         date: String,
         context: TokenEvalContext,
-        customTokens: List<CustomTokenConfig>
+        customTokens: List<CustomTokenConfig>,
+        customTabs: List<CustomTabConfig> = context.customTabs
     ): ValidationFeedback {
-        val errors = validateTextTemplateIssues(template, customTokens, context)
+        val errors = validateTextTemplateIssues(template, customTokens, context, customTabs = customTabs)
         val rendered = generateTextReportForSource(template, date, context, customTokens)
+        val primary = template.effectiveSources().first()
         val previewSnippet = rendered.ifBlank {
-            if (!context.mode.equals("R", true) && (template.source.equals("report33", true) || template.source.equals("register", true))) {
+            if (!context.mode.equals("R", true) && (primary.equals("report33", true) || primary.equals("register", true))) {
                 "Mode E me report data khali hai — Report (R) mode me poora preview dikhega."
             } else {
                 "(Abhi koi output line nahi bani)"
@@ -1578,6 +1722,11 @@ object HealthInspector {
             errors.add("Token naam me sirf English letters, digits aur '_' chalega (pehle digit nahi).")
         } else if (existingTokens.any { it.id != editingTokenId && it.key.equals(trimmedKey, ignoreCase = true) }) {
             errors.add("'{$trimmedKey}' naam ka token pehle se bana hai.")
+        } else {
+            val reserved = TokenEngine.findReservedBuiltInSource(trimmedKey)
+            if (reserved != null) {
+                errors.add("'{$trimmedKey}' token pehle se '$reserved' data source me defined hai — alag naam rakhein.")
+            }
         }
 
         val tokenMap = existingTokens.associateBy { it.key.trim().lowercase() }

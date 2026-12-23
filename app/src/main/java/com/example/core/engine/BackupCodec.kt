@@ -49,6 +49,7 @@ import com.example.core.model.TokenFallback
 import com.example.core.model.TokenFormat
 import com.example.core.model.TokenPick
 import com.example.core.model.TokenScope
+import com.example.core.model.TokenSourceRef
 import com.example.core.model.TokenSpec
 import com.example.core.model.ToolkitConfig
 
@@ -497,10 +498,14 @@ object BackupCodec {
 
     private fun parseTextTemplate(obj: JsonVal.Obj?, fallback: TextTemplateConfig): TextTemplateConfig? {
         if (obj == null) return null
+        val src = obj.entries["source"]?.asStr()?.ifBlank { "report33" } ?: fallback.source
+        val parsedSources = parseStringList(obj.entries["sources"]?.asArr())
+            .distinctBy { it.lowercase() }
+        val effectiveSrcs = if (parsedSources.isNotEmpty()) parsedSources else listOf(src)
         return TextTemplateConfig(
             id = obj.entries["id"]?.asStr()?.takeIf { it.isNotBlank() } ?: fallback.id,
             name = obj.entries["name"]?.asStr() ?: fallback.name,
-            source = obj.entries["source"]?.asStr()?.ifBlank { "report33" } ?: fallback.source,
+            source = effectiveSrcs.first(),
             headerTemplate = obj.entries["headerTemplate"]?.asStr() ?: fallback.headerTemplate,
             itemTemplate = obj.entries["itemTemplate"]?.asStr() ?: fallback.itemTemplate,
             skipCondition = obj.entries["skipCondition"]?.asStr() ?: fallback.skipCondition,
@@ -508,7 +513,8 @@ object BackupCodec {
             footerTemplate = obj.entries["footerTemplate"]?.asStr() ?: fallback.footerTemplate,
             skipField = obj.entries["skipField"]?.asStr().orEmpty(),
             skipOp = obj.entries["skipOp"]?.asStr().orEmpty(),
-            skipValue = obj.entries["skipValue"]?.asStr().orEmpty()
+            skipValue = obj.entries["skipValue"]?.asStr().orEmpty(),
+            sources = effectiveSrcs
         )
     }
 
@@ -516,7 +522,8 @@ object BackupCodec {
         JsonVal.Obj(linkedMapOf(
             "id" to JsonVal.Str(t.id),
             "name" to JsonVal.Str(t.name),
-            "source" to JsonVal.Str(t.source),
+            "source" to JsonVal.Str(t.effectiveSources().first()),
+            "sources" to JsonVal.Arr(ArrayList(t.effectiveSources().map { JsonVal.Str(it) })),
             "headerTemplate" to JsonVal.Str(t.headerTemplate),
             "itemTemplate" to JsonVal.Str(t.itemTemplate),
             "skipCondition" to JsonVal.Str(t.skipCondition),
@@ -828,7 +835,8 @@ object BackupCodec {
         val knownTokenKeys = setOf("id", "key", "value", "description", "spec", "manualSpec", "conditionalSpec")
         val knownSpecKeys = setOf(
             "source", "column", "rowIdentity", "fallbackCb",
-            "scope", "types", "pick", "format", "combine", "fallback", "fallbackText"
+            "scope", "types", "pick", "format", "combine", "fallback", "fallbackText",
+            "extraSources", "combineSources", "sourcesSeparator"
         )
         return arr.items.mapIndexedNotNull { idx, item ->
             val obj = item.asObj() ?: return@mapIndexedNotNull null
@@ -844,6 +852,21 @@ object BackupCodec {
                 val types = specObj.entries["types"]?.asArr()?.items
                     ?.mapNotNull { it.asStr()?.trim()?.takeIf { s -> s.isNotEmpty() } }
                     ?: emptyList()
+                val extraSources = specObj.entries["extraSources"]?.asArr()?.items?.mapNotNull { esItem ->
+                    val esObj = esItem.asObj() ?: return@mapNotNull null
+                    val esSrc = esObj.entries["source"]?.asStr()?.trim().orEmpty()
+                    if (esSrc.isEmpty()) return@mapNotNull null
+                    TokenSourceRef(
+                        source = esSrc,
+                        column = esObj.entries["column"]?.asStr().orEmpty(),
+                        rowIdentity = esObj.entries["rowIdentity"]?.asStr().orEmpty(),
+                        fallbackCb = esObj.entries["fallbackCb"]?.asStr().orEmpty(),
+                        scope = TokenScope.fromRaw(esObj.entries["scope"]?.asStr()),
+                        types = parseStringList(esObj.entries["types"]?.asArr()),
+                        pick = TokenPick.fromRaw(esObj.entries["pick"]?.asStr()),
+                        format = TokenFormat.fromRaw(esObj.entries["format"]?.asStr())
+                    )
+                } ?: emptyList()
                 TokenSpec(
                     source = specObj.entries["source"]?.asStr().orEmpty(),
                     column = specObj.entries["column"]?.asStr().orEmpty(),
@@ -856,7 +879,10 @@ object BackupCodec {
                     combine = TokenCombine.fromRaw(specObj.entries["combine"]?.asStr()),
                     fallback = TokenFallback.fromRaw(specObj.entries["fallback"]?.asStr()),
                     fallbackText = specObj.entries["fallbackText"]?.asStr().orEmpty(),
-                    extraJson = specExtras
+                    extraJson = specExtras,
+                    extraSources = extraSources,
+                    combineSources = specObj.entries["combineSources"]?.asStr()?.ifBlank { "fallback" } ?: "fallback",
+                    sourcesSeparator = specObj.entries["sourcesSeparator"]?.asStr() ?: ", "
                 )
             } else {
                 null
@@ -1019,6 +1045,22 @@ object BackupCodec {
                 specMap["combine"] = JsonVal.Str(s.combine.raw)
                 specMap["fallback"] = JsonVal.Str(s.fallback.raw)
                 specMap["fallbackText"] = JsonVal.Str(s.fallbackText)
+                if (s.extraSources.isNotEmpty()) {
+                    specMap["combineSources"] = JsonVal.Str(s.combineSources)
+                    specMap["sourcesSeparator"] = JsonVal.Str(s.sourcesSeparator)
+                    specMap["extraSources"] = JsonVal.Arr(ArrayList(s.extraSources.map { ref ->
+                        JsonVal.Obj(linkedMapOf(
+                            "source" to JsonVal.Str(ref.source),
+                            "column" to JsonVal.Str(ref.column),
+                            "rowIdentity" to JsonVal.Str(ref.rowIdentity),
+                            "fallbackCb" to JsonVal.Str(ref.fallbackCb),
+                            "scope" to JsonVal.Str(ref.scope.raw),
+                            "types" to JsonVal.Arr(ArrayList(ref.types.map { JsonVal.Str(it) })),
+                            "pick" to JsonVal.Str(ref.pick.raw),
+                            "format" to JsonVal.Str(ref.format.raw)
+                        ))
+                    }))
+                }
                 for ((k, rawVal) in s.extraJson) {
                     try {
                         specMap[k] = PureJson.parse(rawVal)

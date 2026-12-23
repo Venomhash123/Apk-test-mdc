@@ -30,6 +30,13 @@ private val PLACEHOLDER_TYPE = Regex("\\{type\\}", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_CB = Regex("\\{cb\\}", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_FEEDER = Regex("\\{feeder\\}", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_KV = Regex("\\{kv\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_SE = Regex("\\{remarkSe\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_TAK = Regex("\\{remarkTak\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_DUR = Regex("\\{remarkDur\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_FLAG = Regex("\\{remarkFlag\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_SIDE = Regex("\\{remarkSide\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_TYPE = Regex("\\{remarkType\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_KV = Regex("\\{remarkKv\\}", RegexOption.IGNORE_CASE)
 
 fun formatRemarkTemplate(
     template: String,
@@ -60,17 +67,24 @@ fun formatRemarkTemplate(
 
     var out = template
         .replace(PLACEHOLDER_RANGE) { range }
+        .replace(PLACEHOLDER_REMARK_SE) { seHHMM }
         .replace(PLACEHOLDER_SE) { seHHMM }
+        .replace(PLACEHOLDER_REMARK_TAK) { takHHMM }
         .replace(PLACEHOLDER_TAK) { takHHMM }
+        .replace(PLACEHOLDER_REMARK_DUR) { dur }
         .replace(PLACEHOLDER_DUR) { dur }
         .replace(PLACEHOLDER_FLAG_FULL) { flagFull }
+        .replace(PLACEHOLDER_REMARK_FLAG) { flag }
         .replace(PLACEHOLDER_FLAG) { flag }
         .replace(PLACEHOLDER_SIDE_END) { sideEnd }
+        .replace(PLACEHOLDER_REMARK_SIDE) { if (side != SideCode.NONE) side.code else rawSide }
         .replace(PLACEHOLDER_SIDE) { if (side != SideCode.NONE) side.code else rawSide }
         .replace(PLACEHOLDER_TYPE_FULL) { typeFull }
+        .replace(PLACEHOLDER_REMARK_TYPE) { typeCode }
         .replace(PLACEHOLDER_TYPE) { typeCode }
         .replace(PLACEHOLDER_CB) { cbNo }
         .replace(PLACEHOLDER_FEEDER) { feederName }
+        .replace(PLACEHOLDER_REMARK_KV) { kv }
         .replace(PLACEHOLDER_KV) { kv }
 
     for (ph in customPlaceholders) {
@@ -160,16 +174,18 @@ private fun buildRemarkPhrase(
 }
 
 val BUILTIN_REMARK_PLACEHOLDERS = listOf(
-    "{range}", "{se}", "{tak}", "{dur}",
-    "{flag}", "{flagFull}",
-    "{side}", "{sideEnd}",
-    "{type}", "{typeFull}",
-    "{cb}", "{feeder}", "{kv}"
+    "{range}", "{remarkSe}", "{remarkTak}", "{remarkDur}",
+    "{remarkFlag}", "{flagFull}",
+    "{remarkSide}", "{sideEnd}",
+    "{remarkType}", "{typeFull}",
+    "{cb}", "{feeder}", "{remarkKv}"
 )
 
 private val REMARK_BUILT_IN_KEYS_LOWER = setOf(
-    "range", "se", "tak", "dur", "flagfull", "flag",
-    "sideend", "side", "typefull", "type", "cb", "feeder", "kv"
+    "range", "remarkse", "remarktak", "remarkdur", "remarkflag", "flagfull",
+    "remarkside", "sideend", "remarktype", "typefull", "cb", "feeder", "remarkkv",
+    // Legacy aliases preserved for existing saved templates
+    "se", "tak", "dur", "flag", "side", "type", "kv"
 )
 
 private val BRACED_KEY_REGEX = Regex("\\{([^{}]+)\\}")

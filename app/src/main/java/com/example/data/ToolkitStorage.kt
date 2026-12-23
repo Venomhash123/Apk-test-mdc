@@ -27,6 +27,7 @@ data class PersistedToolkitState(
     val zoomScale: Float = 1.0f,
     val appZoomScale: Float = 1.0f,
     val sheetZoomScale: Float = 1.0f,
+    val tabZoomScales: Map<String, Float> = emptyMap(),
     val zoomTarget: String = "APP",
     val events: List<EventRow> = DefaultConfig.createEmptyEvents(12),
     val feeders: List<FeederRow> = DefaultConfig.defaultFeeders(),
@@ -62,6 +63,11 @@ class ToolkitStorage(context: Context) {
             val appZoom = root.entries["appZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
             val sheetZoom = root.entries["sheetZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(zoom) } ?: zoom
             val zoomTarget = root.entries["zoomTarget"]?.asStr()?.uppercase()?.let { if (it == "SHEET") "SHEET" else "APP" } ?: "APP"
+            val tabZoomScales = LinkedHashMap<String, Float>()
+            root.entries["tabZoomScales"]?.asObj()?.entries?.forEach { (k, v) ->
+                val f = (v as? JsonVal.Num)?.toFloatOrDefault(1.0f) ?: return@forEach
+                tabZoomScales[k] = f.coerceIn(0.7f, 1.6f)
+            }
 
             // Re-use BackupCodec to parse events, feeders, customization, history, theme, mode, askSaveHistory.
             // Wrap legacy v1 `config` key into `customization` if upgrading from Phase 1/2 saves.
@@ -103,6 +109,7 @@ class ToolkitStorage(context: Context) {
                 zoomScale = zoom.coerceIn(0.7f, 1.6f),
                 appZoomScale = appZoom.coerceIn(0.7f, 1.6f),
                 sheetZoomScale = sheetZoom.coerceIn(0.7f, 1.6f),
+                tabZoomScales = tabZoomScales,
                 zoomTarget = zoomTarget,
                 events = payload.events,
                 feeders = payload.feeders,
@@ -141,6 +148,11 @@ class ToolkitStorage(context: Context) {
                 obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
                 obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
                 obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+                val tabZoomMap = LinkedHashMap<String, JsonVal>()
+                state.tabZoomScales.forEach { (k, v) ->
+                    tabZoomMap[k] = JsonVal.Num(v.coerceIn(0.7f, 1.6f).toString())
+                }
+                obj.entries["tabZoomScales"] = JsonVal.Obj(tabZoomMap)
                 obj.entries["zoomTarget"] = JsonVal.Str(state.zoomTarget)
                 obj.entries["preservedBackupRawJson"] = JsonVal.Str(state.preservedBackupRawJson)
 

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.config.DefaultConfig
 import com.example.core.engine.BackupCodec
 import com.example.core.engine.CustomTabEngine
+import com.example.core.engine.HealthInspector
 import com.example.core.engine.HistoryEngine
 import com.example.core.engine.JsonVal
 import com.example.core.engine.PureJson
@@ -104,6 +105,7 @@ data class ToolkitUiState(
     val zoomScale: Float = 1.0f,
     val appZoomScale: Float = 1.0f,
     val sheetZoomScale: Float = 1.0f,
+    val tabZoomScales: Map<String, Float> = emptyMap(),
     val zoomTarget: ZoomTarget = ZoomTarget.APP,
     val events: List<EventRow> = DefaultConfig.createEmptyEvents(12),
     val feeders: List<FeederRow> = DefaultConfig.defaultFeeders(),
@@ -124,7 +126,45 @@ data class ToolkitUiState(
     val feederExtraValues: Map<String, Map<String, String>> = emptyMap(),
     val activeCustomTabId: String? = null,
     val customTabData: Map<String, List<CustomTabRow>> = emptyMap()
-)
+) {
+    fun activeSheetZoomKey(): String {
+        val cId = activeCustomTabId
+        if (!cId.isNullOrBlank() && config.customTabs.any { it.id == cId }) {
+            return "custom:$cId"
+        }
+        return when (activeTab) {
+            MainTab.EVENTS -> "events"
+            MainTab.FEEDERS -> "feeders"
+            MainTab.INPUTS -> "inputs"
+            MainTab.REPORTS -> when (activeReportTab) {
+                ReportSubTab.REGISTER -> "register"
+                ReportSubTab.REPORT_33KV -> "report33"
+            }
+        }
+    }
+
+    fun activeSheetZoomLabel(): String {
+        val cId = activeCustomTabId
+        if (!cId.isNullOrBlank()) {
+            config.customTabs.firstOrNull { it.id == cId }?.let { return it.name.ifBlank { "Tab" } }
+        }
+        return when (activeTab) {
+            MainTab.EVENTS -> "Events"
+            MainTab.FEEDERS -> "Feeders"
+            MainTab.INPUTS -> "Inputs"
+            MainTab.REPORTS -> when (activeReportTab) {
+                ReportSubTab.REGISTER -> "Register"
+                ReportSubTab.REPORT_33KV -> "33 kV"
+            }
+        }
+    }
+
+    fun zoomForKey(key: String): Float =
+        (tabZoomScales[key] ?: sheetZoomScale).coerceIn(0.7f, 1.6f)
+
+    val currentSheetZoom: Float
+        get() = zoomForKey(activeSheetZoomKey())
+}
 
 fun getTodayMmDdYyyy(): String {
     val formatter = SimpleDateFormat("MM/dd/yyyy", Locale.US)
@@ -156,6 +196,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 zoomScale = saved.sheetZoomScale,
                 appZoomScale = saved.appZoomScale,
                 sheetZoomScale = saved.sheetZoomScale,
+                tabZoomScales = saved.tabZoomScales,
                 zoomTarget = if (saved.zoomTarget == "SHEET") ZoomTarget.SHEET else ZoomTarget.APP,
                 events = saved.events,
                 feeders = saved.feeders,
@@ -224,6 +265,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         zoomScale = sheetZoomScale,
         appZoomScale = appZoomScale,
         sheetZoomScale = sheetZoomScale,
+        tabZoomScales = tabZoomScales,
         zoomTarget = zoomTarget.name,
         events = events,
         feeders = feeders,
@@ -303,8 +345,10 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     state.copy(appZoomScale = next)
                 }
                 ZoomTarget.SHEET -> {
-                    val next = (((state.sheetZoomScale + 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
-                    state.copy(sheetZoomScale = next, zoomScale = next)
+                    val key = state.activeSheetZoomKey()
+                    val cur = state.zoomForKey(key)
+                    val next = (((cur + 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
+                    state.copy(tabZoomScales = state.tabZoomScales + (key to next))
                 }
             }
         }
@@ -318,18 +362,21 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     state.copy(appZoomScale = next)
                 }
                 ZoomTarget.SHEET -> {
-                    val next = (((state.sheetZoomScale - 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
-                    state.copy(sheetZoomScale = next, zoomScale = next)
+                    val key = state.activeSheetZoomKey()
+                    val cur = state.zoomForKey(key)
+                    val next = (((cur - 0.1f) * 10f).roundToInt() / 10f).coerceIn(0.7f, 1.6f)
+                    state.copy(tabZoomScales = state.tabZoomScales + (key to next))
                 }
             }
         }
     }
 
-    fun setZoomScale(scale: Float) {
+    fun setZoomScale(scale: Float, tabKey: String? = null) {
         val clamped = ((scale * 100f).roundToInt() / 100f).coerceIn(0.7f, 1.6f)
         _uiState.update { state ->
-            if (state.sheetZoomScale == clamped && state.zoomScale == clamped) state
-            else state.copy(sheetZoomScale = clamped, zoomScale = clamped)
+            val key = tabKey?.takeIf { it.isNotBlank() } ?: state.activeSheetZoomKey()
+            if (state.tabZoomScales[key] == clamped) state
+            else state.copy(tabZoomScales = state.tabZoomScales + (key to clamped))
         }
     }
 
@@ -383,11 +430,18 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             state.config.effectiveTextTemplates().firstOrNull { it.id == templateId }
                 ?: state.config.activeTextTemplate()
         }
+        val builtIns = HealthInspector.validPlaceholdersForSources(
+            sources = tpl.effectiveSources(),
+            customTabs = state.config.customTabs,
+            eventsExtraColumns = state.config.eventsExtraColumns,
+            feedersExtraColumns = state.config.feedersExtraColumns,
+            report33ExtraColumns = state.config.report33ExtraColumns
+        )
         return TokenEngine.validateBeforeExport(
             textsToScan = listOf(tpl.headerTemplate, tpl.itemTemplate, tpl.footerTemplate),
             tokens = state.config.customTokens,
             context = buildTokenContext(state),
-            builtInKeysLower = TEXT_BUILT_IN_KEYS
+            builtInKeysLower = builtIns
         )
     }
 
@@ -910,7 +964,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             state.copy(
                 config = state.config.copy(customTabs = nextTabs),
                 customTabData = nextData,
-                activeCustomTabId = nextActive
+                activeCustomTabId = nextActive,
+                tabZoomScales = state.tabZoomScales - "custom:$tabId"
             )
         }
     }
@@ -997,7 +1052,19 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             it.key.equals(cleanKey, ignoreCase = true) && it.id != token.id
         }
         if (duplicate != null) {
-            return "\"$cleanKey\" naam ka token pehle se hai."
+            val dupSource = when {
+                duplicate.manualSpec != null -> "Manual Inputs"
+                duplicate.conditionalSpec != null -> "Conditional Token"
+                else -> TokenEngine.buildPlainSourceLabel(duplicate.spec, state.feeders, state.config.customTabs)
+            }
+            return "\"{$cleanKey}\" token pehle se \"$dupSource\" me bana hua hai. Do alag data source me same token nahi bana sakte — alag naam rakhein."
+        }
+        val reservedSource = TokenEngine.findReservedBuiltInSource(
+            cleanKey,
+            state.config.remarksTemplates.customPlaceholders
+        )
+        if (reservedSource != null) {
+            return "\"{$cleanKey}\" token pehle se \"$reservedSource\" data source me defined hai. Do alag data source me same token nahi bana sakte — alag naam rakhein."
         }
         val cycle = TokenEngine.detectCycle(token.copy(key = cleanKey), state.config.customTokens)
         if (cycle != null) {

@@ -211,6 +211,13 @@ fun TokensEditor(
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = "Returns (data type & example): ${info.returnType}" +
+                                    if (info.returnExample.isNotBlank()) " · e.g. ${info.returnExample}" else "",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
                             if (info.liveSample.isNotBlank()) {
                                 Text(
                                     text = "Live value: ${info.liveSample}",

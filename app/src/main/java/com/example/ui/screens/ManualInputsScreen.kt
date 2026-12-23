@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.engine.ManualTokenValidator
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.ManualInputType
+import com.example.ui.components.pinchToZoom
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 
@@ -65,7 +66,9 @@ fun ManualInputsScreen(
     tokens: List<CustomTokenConfig>,
     onUpdateValue: (tokenId: String, value: String) -> Unit,
     onOpenTokensManager: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sheetZoom: Float = 1f,
+    onZoomChange: (Float) -> Unit = {}
 ) {
     val extra = LocalToolkitColors.current
     val manualTokens = remember(tokens) { tokens.filter { it.manualSpec != null } }
@@ -80,6 +83,7 @@ fun ManualInputsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .pinchToZoom(currentZoom = sheetZoom, onZoomChange = onZoomChange)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

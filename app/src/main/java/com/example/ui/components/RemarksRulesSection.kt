@@ -332,33 +332,42 @@ fun RemarksCustomRulesSection(
         }
 
         templates.customPlaceholders.forEachIndexed { idx, ph ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                OutlinedTextField(
-                    value = ph.key,
-                    onValueChange = { k ->
-                        val next = templates.customPlaceholders.toMutableList()
-                        next[idx] = ph.copy(key = k)
-                        onUpdate(templates.copy(customPlaceholders = next))
-                    },
-                    label = { Text("Key") },
-                    singleLine = true,
-                    modifier = Modifier.weight(0.8f)
-                )
-                OutlinedTextField(
-                    value = ph.value,
-                    onValueChange = { v ->
-                        val next = templates.customPlaceholders.toMutableList()
-                        next[idx] = ph.copy(value = v)
-                        onUpdate(templates.copy(customPlaceholders = next))
-                    },
-                    label = { Text("Value") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1.2f)
-                )
+            val reservedSrc = com.example.core.engine.TokenEngine.findReservedBuiltInSource(ph.key)
+            val collidesCustom = ph.key.isNotBlank() && customTokens.any { it.key.trim().equals(ph.key.trim(), ignoreCase = true) }
+            val keyConflict = when {
+                reservedSrc != null -> "Reserved in $reservedSrc"
+                collidesCustom -> "Used in Custom Tokens"
+                else -> null
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = ph.key,
+                        onValueChange = { k ->
+                            val next = templates.customPlaceholders.toMutableList()
+                            next[idx] = ph.copy(key = k)
+                            onUpdate(templates.copy(customPlaceholders = next))
+                        },
+                        label = { Text("Key") },
+                        isError = keyConflict != null,
+                        singleLine = true,
+                        modifier = Modifier.weight(0.8f)
+                    )
+                    OutlinedTextField(
+                        value = ph.value,
+                        onValueChange = { v ->
+                            val next = templates.customPlaceholders.toMutableList()
+                            next[idx] = ph.copy(value = v)
+                            onUpdate(templates.copy(customPlaceholders = next))
+                        },
+                        label = { Text("Value") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.2f)
+                    )
                 IconButton(
                     onClick = {
                         val usages = HealthInspector.findPlaceholderUsages(ph.key, templates)
@@ -366,6 +375,14 @@ fun RemarksCustomRulesSection(
                     }
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete placeholder", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                }
+                }
+                if (keyConflict != null) {
+                    Text(
+                        text = "{${ph.key}} pehle se maujood hai ($keyConflict) — alag unique naam rakhein.",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

@@ -131,8 +131,14 @@ data class TextTemplateConfig(
     val footerTemplate: String,
     val skipField: String = "",
     val skipOp: String = "",
-    val skipValue: String = ""
-)
+    val skipValue: String = "",
+    val sources: List<String> = emptyList()
+) {
+    fun effectiveSources(): List<String> {
+        val cleaned = sources.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        return if (cleaned.isNotEmpty()) cleaned else listOf(source.trim().ifEmpty { "report33" })
+    }
+}
 
 data class Report33HeaderConfig(
     val id: String,
@@ -544,6 +550,17 @@ enum class TokenStatus {
     CYCLE
 }
 
+data class TokenSourceRef(
+    val source: String,
+    val column: String,
+    val rowIdentity: String = "",
+    val fallbackCb: String = "",
+    val scope: TokenScope = TokenScope.SINGLE,
+    val types: List<String> = emptyList(),
+    val pick: TokenPick = TokenPick.FIRST,
+    val format: TokenFormat = TokenFormat.RAW
+)
+
 data class TokenSpec(
     val source: String,
     val column: String,
@@ -556,7 +573,10 @@ data class TokenSpec(
     val combine: TokenCombine = TokenCombine.PER_LINE,
     val fallback: TokenFallback = TokenFallback.DASH,
     val fallbackText: String = "",
-    val extraJson: Map<String, String> = emptyMap()
+    val extraJson: Map<String, String> = emptyMap(),
+    val extraSources: List<TokenSourceRef> = emptyList(),
+    val combineSources: String = "fallback",
+    val sourcesSeparator: String = ", "
 )
 
 enum class ManualInputType(val raw: String, val label: String, val hint: String) {

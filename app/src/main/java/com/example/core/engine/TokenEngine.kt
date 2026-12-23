@@ -54,6 +54,97 @@ object TokenSources {
 
 object TokenEngine {
 
+    /**
+     * Canonical built-in token key (lowercase) -> owning data source name.
+     * Every built-in data source owns strictly unique canonical token keys so
+     * no two data sources define the same token name.
+     */
+    val RESERVED_BUILT_IN_KEYS: Map<String, String> = mapOf(
+        // Summary (Meta)
+        "date" to "Summary (Meta)",
+        "mode" to "Summary (Meta)",
+        "validcount" to "Summary (Meta)",
+        "errorcount" to "Summary (Meta)",
+        "historycount" to "Summary (Meta)",
+        "totalrows" to "Summary (Meta)",
+        "rowindex" to "Summary (Meta)",
+        // 33 kV Report
+        "cbno" to "33 kV Report",
+        "substation" to "33 kV Report",
+        "feederdisplay" to "33 kV Report",
+        "scheduledsupply" to "33 kV Report",
+        "actualsupply" to "33 kV Report",
+        "compensated" to "33 kV Report",
+        "reason" to "33 kV Report",
+        "remarks" to "33 kV Report",
+        // Register
+        "regcbno" to "Register",
+        "feedername" to "Register",
+        "heading" to "Register",
+        "note" to "Register",
+        "tripse" to "Register",
+        "triptak" to "Register",
+        "tripdur" to "Register",
+        "bdse" to "Register",
+        "bdtak" to "Register",
+        "bddur" to "Register",
+        "bdflag" to "Register",
+        "sdse" to "Register",
+        "sdtak" to "Register",
+        "sddur" to "Register",
+        "sdreason" to "Register",
+        "rose" to "Register",
+        "rotak" to "Register",
+        "rodur" to "Register",
+        "rotype" to "Register",
+        "totalwithro" to "Register",
+        "totalwithoutro" to "Register",
+        "usefulsupply" to "Register",
+        // Events
+        "evcbno" to "Events",
+        "se" to "Events",
+        "tak" to "Events",
+        "dur" to "Events",
+        "flag" to "Events",
+        "type" to "Events",
+        "side" to "Events",
+        "jackbuscb" to "Events",
+        // Feeders
+        "fdcbno" to "Feeders",
+        "kv" to "Feeders",
+        "name" to "Feeders",
+        "hidein33kv" to "Feeders",
+        "isjackbus" to "Feeders",
+        // Remarks Template
+        "range" to "Remarks Template",
+        "sideend" to "Remarks Template",
+        "duration" to "Remarks Template",
+        "cb" to "Remarks Template",
+        "flagfull" to "Remarks Template",
+        "typefull" to "Remarks Template",
+        "feeder" to "Remarks Template",
+        "remarkse" to "Remarks Template",
+        "remarktak" to "Remarks Template",
+        "remarkdur" to "Remarks Template",
+        "remarkflag" to "Remarks Template",
+        "remarkside" to "Remarks Template",
+        "remarktype" to "Remarks Template",
+        "remarkkv" to "Remarks Template"
+    )
+
+    fun findReservedBuiltInSource(
+        key: String,
+        remarkCustomPlaceholders: List<com.example.core.model.RemarkCustomPlaceholder> = emptyList()
+    ): String? {
+        val low = key.trim().lowercase()
+        if (low.isEmpty()) return null
+        RESERVED_BUILT_IN_KEYS[low]?.let { return it }
+        if (remarkCustomPlaceholders.any { it.key.trim().equals(low, ignoreCase = true) }) {
+            return "Remarks Custom Placeholder"
+        }
+        return null
+    }
+
     fun isValidKey(key: String): Boolean = VALID_KEY_REGEX.matches(key.trim())
 
     fun sanitizeKey(raw: String): String {
@@ -120,6 +211,16 @@ object TokenEngine {
             val refs = ArrayList<String>()
             refs.addAll(extractTokenKeys(tok.value))
             tok.spec?.fallbackText?.let { refs.addAll(extractTokenKeys(it)) }
+            tok.spec?.let { s ->
+                if (s.source.equals("TOKEN", true) || s.source.equals("INPUTS", true) || s.source.equals("TOKENS", true)) {
+                    if (s.column.isNotBlank()) refs.add(s.column.trim())
+                }
+                s.extraSources.forEach { es ->
+                    if (es.source.equals("TOKEN", true) || es.source.equals("INPUTS", true) || es.source.equals("TOKENS", true)) {
+                        if (es.column.isNotBlank()) refs.add(es.column.trim())
+                    }
+                }
+            }
             tok.conditionalSpec?.let { cs ->
                 refs.addAll(extractTokenKeys(cs.elseValue))
                 if (cs.elseSource.equals("TOKEN", true) && cs.elseColumn.isNotBlank()) refs.add(cs.elseColumn.trim())
@@ -206,9 +307,15 @@ object TokenEngine {
         } else {
             ""
         }
-        return listOf(sourceName, scopePart, colName, typePart)
+        val baseLabel = listOf(sourceName, scopePart, colName, typePart)
             .filter { it.isNotBlank() }
             .joinToString(" > ")
+        return if (spec.extraSources.isNotEmpty()) {
+            val modeLbl = if (spec.combineSources.equals("join", true)) "join" else "fallback"
+            "$baseLabel (+${spec.extraSources.size} source · $modeLbl)"
+        } else {
+            baseLabel
+        }
     }
 
     fun friendlyColumnLabel(source: String, column: String): String = when (column.lowercase()) {
@@ -412,86 +519,165 @@ object TokenEngine {
                 )
             }
 
-            val src = spec.source.uppercase()
             val invalidNote = if (context.errorCount > 0) "${context.errorCount} galat entry chhodi gayi" else ""
+            val primaryRes = evaluateSingleSpec(token, spec, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
+            if (spec.extraSources.isEmpty()) return primaryRes
 
-            // Meta tokens work in both E and R mode
-            if (src == TokenSources.META) {
-                val valStr = when (spec.column.lowercase()) {
-                    "date" -> context.date
-                    "mode" -> context.mode
-                    "validcount" -> context.validCount.toString()
-                    "errorcount" -> context.errorCount.toString()
-                    "historycount" -> context.historyCount.toString()
-                    else -> return broken(token, spec, label, "Unknown summary field: ${spec.column}")
+            val joinMode = spec.combineSources.equals("join", ignoreCase = true)
+            val sep = spec.sourcesSeparator.replace("\\n", "\n").ifEmpty { ", " }
+            val extraSpecs = spec.extraSources.map { ref ->
+                TokenSpec(
+                    source = ref.source,
+                    column = ref.column,
+                    rowIdentity = ref.rowIdentity,
+                    fallbackCb = ref.fallbackCb,
+                    scope = ref.scope,
+                    types = ref.types,
+                    pick = ref.pick,
+                    format = ref.format,
+                    combine = spec.combine,
+                    fallback = TokenFallback.BLANK,
+                    fallbackText = ""
+                )
+            }
+            val collected = ArrayList<String>()
+            if (primaryRes.status == TokenStatus.OK && primaryRes.resolvedValue.isNotBlank()) {
+                if (!joinMode) {
+                    return primaryRes.copy(sourceLabel = label)
                 }
-                return TokenEvalResult(
+                collected.add(primaryRes.resolvedValue)
+            }
+            var firstNonOk: TokenEvalResult? = if (primaryRes.status != TokenStatus.OK) primaryRes else null
+            for (es in extraSpecs) {
+                val eRes = evaluateSingleSpec(token, es, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                if (eRes.status == TokenStatus.OK && eRes.resolvedValue.isNotBlank()) {
+                    if (!joinMode) {
+                        return eRes.copy(sourceLabel = label)
+                    }
+                    if (eRes.resolvedValue !in collected) collected.add(eRes.resolvedValue)
+                } else if (firstNonOk == null) {
+                    firstNonOk = eRes
+                }
+            }
+            return if (collected.isNotEmpty()) {
+                val combined = collected.joinToString(sep)
+                TokenEvalResult(
                     token = token,
                     status = TokenStatus.OK,
-                    displayValue = valStr,
-                    resolvedValue = valStr,
+                    displayValue = combined,
+                    resolvedValue = combined,
                     reason = invalidNote,
                     sourceLabel = label
                 )
-            }
-
-            // Custom tab tokens work in both E and R mode
-            if (spec.source.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)) {
-                return evaluateCustomTabToken(token, spec, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
-            }
-
-            // Report-derived sources require R mode
-            if ((src == TokenSources.REGISTER || src == TokenSources.REPORT33) && !context.isReportMode) {
+            } else {
                 val fb = resolveFallback(spec, context, allTokensByKey, rowFeederId, rowCbNo, visiting)
-                return TokenEvalResult(
+                TokenEvalResult(
                     token = token,
-                    status = TokenStatus.MODE_E,
-                    displayValue = "R mode on karein",
+                    status = firstNonOk?.status ?: TokenStatus.MISSING,
+                    displayValue = fb.first.ifBlank { firstNonOk?.displayValue ?: "-" },
                     resolvedValue = fb.first,
-                    reason = "R mode on karein",
+                    reason = firstNonOk?.reason.orEmpty().ifBlank { "Kisi bhi selected data source se value nahi mili" },
                     shouldRemoveLine = fb.second,
                     sourceLabel = label
                 )
             }
-
-            // Scope handling
-            return when (spec.scope) {
-                TokenScope.ALL -> evaluateAllScope(token, spec, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
-                TokenScope.ROW -> {
-                    val targetFeeder = resolveRowFeeder(rowFeederId, rowCbNo, context.feeders)
-                    if (targetFeeder == null) {
-                        TokenEvalResult(
-                            token = token,
-                            status = TokenStatus.MISSING,
-                            displayValue = "-",
-                            resolvedValue = "-",
-                            reason = "Header/footer me feeder row nahi hai",
-                            sourceLabel = label
-                        )
-                    } else {
-                        evaluateSingleFeeder(token, spec, targetFeeder, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
-                    }
-                }
-                TokenScope.SINGLE -> {
-                    val targetFeeder = matchFeeder(spec.rowIdentity, spec.fallbackCb, context.feeders)
-                    if (targetFeeder == null) {
-                        val fb = resolveFallback(spec, context, allTokensByKey, rowFeederId, rowCbNo, visiting)
-                        TokenEvalResult(
-                            token = token,
-                            status = TokenStatus.BROKEN,
-                            displayValue = "Broken: Feeder nahi mila",
-                            resolvedValue = fb.first,
-                            reason = "Feeder delete ho gaya hai — dobara chuno",
-                            shouldRemoveLine = fb.second,
-                            sourceLabel = label
-                        )
-                    } else {
-                        evaluateSingleFeeder(token, spec, targetFeeder, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
-                    }
-                }
-            }
         } finally {
             visiting.remove(keyLower)
+        }
+    }
+
+    private fun evaluateSingleSpec(
+        token: CustomTokenConfig,
+        spec: TokenSpec,
+        context: TokenEvalContext,
+        label: String,
+        invalidNote: String,
+        allTokensByKey: Map<String, CustomTokenConfig>,
+        rowFeederId: String?,
+        rowCbNo: String?,
+        visiting: MutableSet<String>
+    ): TokenEvalResult {
+        val src = spec.source.uppercase()
+        // Allow referencing another manual/custom token directly as a source
+        if (src == "TOKEN" || src == "INPUTS" || src == "TOKENS") {
+            val target = allTokensByKey[spec.column.trim().lowercase()]
+                ?: return broken(token, spec, label, "Referenced token {${spec.column}} nahi mila")
+            return evaluateToken(target, context, allTokensByKey, rowFeederId, rowCbNo, visiting).copy(
+                token = token,
+                sourceLabel = label
+            )
+        }
+        // Meta tokens work in both E and R mode
+        if (src == TokenSources.META) {
+            val valStr = when (spec.column.lowercase()) {
+                "date" -> context.date
+                "mode" -> context.mode
+                "validcount" -> context.validCount.toString()
+                "errorcount" -> context.errorCount.toString()
+                "historycount" -> context.historyCount.toString()
+                else -> return broken(token, spec, label, "Unknown summary field: ${spec.column}")
+            }
+            return TokenEvalResult(
+                token = token,
+                status = TokenStatus.OK,
+                displayValue = valStr,
+                resolvedValue = valStr,
+                reason = invalidNote,
+                sourceLabel = label
+            )
+        }
+        // Custom tab tokens work in both E and R mode
+        if (spec.source.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)) {
+            return evaluateCustomTabToken(token, spec, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
+        }
+        // Report-derived sources require R mode
+        if ((src == TokenSources.REGISTER || src == TokenSources.REPORT33) && !context.isReportMode) {
+            val fb = resolveFallback(spec, context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+            return TokenEvalResult(
+                token = token,
+                status = TokenStatus.MODE_E,
+                displayValue = "R mode on karein",
+                resolvedValue = fb.first,
+                reason = "R mode on karein",
+                shouldRemoveLine = fb.second,
+                sourceLabel = label
+            )
+        }
+        // Scope handling
+        return when (spec.scope) {
+            TokenScope.ALL -> evaluateAllScope(token, spec, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
+            TokenScope.ROW -> {
+                val targetFeeder = resolveRowFeeder(rowFeederId, rowCbNo, context.feeders)
+                if (targetFeeder == null) {
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.MISSING,
+                        displayValue = "-",
+                        resolvedValue = "-",
+                        reason = "Header/footer me feeder row nahi hai",
+                        sourceLabel = label
+                    )
+                } else {
+                    evaluateSingleFeeder(token, spec, targetFeeder, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                }
+            }
+            TokenScope.SINGLE -> {
+                val targetFeeder = matchFeeder(spec.rowIdentity, spec.fallbackCb, context.feeders)
+                if (targetFeeder == null) {
+                    val fb = resolveFallback(spec, context, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.BROKEN,
+                        displayValue = "Broken: Feeder nahi mila",
+                        resolvedValue = fb.first,
+                        reason = "Feeder delete ho gaya hai — dobara chuno",
+                        shouldRemoveLine = fb.second,
+                        sourceLabel = label
+                    )
+                } else {
+                    evaluateSingleFeeder(token, spec, targetFeeder, context, label, invalidNote, allTokensByKey, rowFeederId, rowCbNo, visiting)
+                }
+            }
         }
     }
 
