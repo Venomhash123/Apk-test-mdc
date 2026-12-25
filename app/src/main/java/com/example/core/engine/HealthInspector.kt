@@ -1599,15 +1599,18 @@ object HealthInspector {
             errors.add(iss.message)
         }
 
-        // Check header / footer allowed placeholders (meta keys or valid custom token)
-        val rootKeys = setOf("date", "totalrows", "mode", "validcount", "errorcount", "historycount")
+        // Check header / footer allowed placeholders (meta keys, universal remark summaries, or valid custom token)
+        val rootKeys = setOf(
+            "date", "totalrows", "mode", "validcount", "errorcount", "historycount",
+            "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
+        )
         val headerFooterText = template.headerTemplate + "\n" + template.footerTemplate
         val cleanHf = headerFooterText.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
         for (m in BRACED_KEY_REGEX.findAll(cleanHf)) {
             val rawKey = m.groupValues[1].trim()
             val low = rawKey.lowercase()
             if (low !in rootKeys && low !in tokenMap) {
-                errors.add("Header/Footer me {$rawKey} nahi chalega (yahan {date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount} ya custom token use karein).")
+                errors.add("Header/Footer me {$rawKey} nahi chalega (yahan {date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} ya custom token use karein).")
             }
         }
 

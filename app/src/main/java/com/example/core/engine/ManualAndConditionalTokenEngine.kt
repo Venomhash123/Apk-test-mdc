@@ -695,6 +695,10 @@ object ConditionalTokenEvaluator {
                 "validcount" -> context.validCount.toString()
                 "errorcount" -> context.errorCount.toString()
                 "historycount" -> context.historyCount.toString()
+                "allremarks" -> context.universalSummaryTokens["allRemarks"].orEmpty()
+                "kv132remarks" -> context.universalSummaryTokens["kv132Remarks"].orEmpty()
+                "kv33remarks" -> context.universalSummaryTokens["kv33Remarks"].orEmpty()
+                "otherkvremarks" -> context.universalSummaryTokens["otherKvRemarks"].orEmpty()
                 else -> ""
             }
             TokenSources.FEEDERS -> {
@@ -706,6 +710,7 @@ object ConditionalTokenEvaluator {
                     "name" -> f.name
                     "hidein33kv" -> f.hideIn33kV
                     "isjackbus" -> f.isJackBus
+                    "fdremark" -> context.remarkForCb(f.cbNo)
                     else -> f.customValues[column].orEmpty()
                 }
             }

@@ -200,6 +200,21 @@ fun RemarksTemplatesEditor(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        listOf("33", "132", "11", "220").forEach { kv ->
+                            FilterChip(
+                                selected = sampleKv == kv,
+                                onClick = {
+                                    sampleKv = kv
+                                    feeders.firstOrNull { it.kv.trim() == kv }?.cbNo?.let { sampleCb = it }
+                                },
+                                label = { Text("$kv kV", fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         listOf("TR", "BD", "TRBD", "SD", "RO", "OP", "FR").forEach { t ->
                             FilterChip(
                                 selected = sampleType.equals(t, true),
@@ -374,6 +389,16 @@ fun RemarksTemplatesEditor(
             TemplateField(stringResource(R.string.label_separator), templates.separator, "cust_rt_sep") {
                 onUpdate(templates.copy(separator = it))
             }
+        }
+        item { HorizontalDivider(color = extra.gridBorder, modifier = Modifier.padding(vertical = 4.dp)) }
+        item {
+            UniversalRemarksSettingsSection(
+                templates = templates,
+                feeders = feeders,
+                dropdowns = dropdowns,
+                tokenContext = tokenContext,
+                onUpdate = onUpdate
+            )
         }
         item { HorizontalDivider(color = extra.gridBorder, modifier = Modifier.padding(vertical = 4.dp)) }
         item {
@@ -710,6 +735,12 @@ fun TextTemplateEditor(
                         }
                         .testTag("cust_txt_header")
                 )
+                SummaryUniversalTokenChips(
+                    targetLabel = "Header",
+                    onInsert = { ref ->
+                        commitActive(active.copy(headerTemplate = active.headerTemplate + if (active.headerTemplate.isEmpty()) ref else "\n$ref"))
+                    }
+                )
                 if (tokenContext != null && customTokens.isNotEmpty()) {
                     InsertTokenButton(
                         tokens = customTokens,
@@ -835,6 +866,12 @@ fun TextTemplateEditor(
                         }
                         .testTag("cust_txt_footer")
                 )
+                SummaryUniversalTokenChips(
+                    targetLabel = "Footer",
+                    onInsert = { ref ->
+                        commitActive(active.copy(footerTemplate = active.footerTemplate + if (active.footerTemplate.isEmpty()) ref else "\n$ref"))
+                    }
+                )
                 if (tokenContext != null && customTokens.isNotEmpty()) {
                     InsertTokenButton(
                         tokens = customTokens,
@@ -868,6 +905,45 @@ fun TextTemplateEditor(
             },
             onDismiss = { pendingDeleteTpl = null }
         )
+    }
+}
+
+private val UNIVERSAL_AND_META_HEADER_FOOTER_TOKENS = listOf(
+    "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks",
+    "date", "totalRows", "mode", "validCount", "errorCount", "historyCount"
+)
+
+@Composable
+private fun SummaryUniversalTokenChips(
+    targetLabel: String,
+    onInsert: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = "$targetLabel me jodein (Universal & Summary tokens):",
+            fontSize = 9.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            UNIVERSAL_AND_META_HEADER_FOOTER_TOKENS.forEach { tk ->
+                val ref = "{$tk}"
+                val isUniversal = tk.endsWith("Remarks")
+                FilterChip(
+                    selected = isUniversal,
+                    onClick = { onInsert(ref) },
+                    label = {
+                        Text(
+                            text = ref,
+                            fontFamily = JetBrainsMonoFont,
+                            fontSize = 10.sp
+                        )
+                    }
+                )
+            }
+        }
     }
 }
 

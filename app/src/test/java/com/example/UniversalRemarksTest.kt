@@ -158,6 +158,13 @@ class UniversalRemarksTest {
         assertTrue("kv132remarks" in valid)
         assertTrue("allremarks" in valid)
         assertTrue(TokenEngine.RESERVED_BUILT_IN_KEYS.containsKey("kv132remarks"))
+
+        val hfTpl = tpl.copy(
+            headerTemplate = "DATE {date}\n132kV: {kv132Remarks}\n33kV: {kv33Remarks}",
+            footerTemplate = "OTHER: {otherKvRemarks}\nALL: {allRemarks}"
+        )
+        val issues = HealthInspector.validateTextTemplateIssues(hfTpl, emptyList(), ctx)
+        assertTrue("Universal remark summary tokens must not error in Header/Footer: $issues", issues.isEmpty())
     }
 
     @Test
