@@ -403,16 +403,6 @@ fun RemarksTemplatesEditor(
         }
         item { HorizontalDivider(color = extra.gridBorder, modifier = Modifier.padding(vertical = 4.dp)) }
         item {
-            UniversalRemarksSettingsSection(
-                templates = templates,
-                feeders = feeders,
-                dropdowns = dropdowns,
-                tokenContext = tokenContext,
-                onUpdate = onUpdate
-            )
-        }
-        item { HorizontalDivider(color = extra.gridBorder, modifier = Modifier.padding(vertical = 4.dp)) }
-        item {
             RemarksCustomRulesSection(
                 templates = templates,
                 customTokens = customTokens,
