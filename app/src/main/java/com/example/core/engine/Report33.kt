@@ -803,7 +803,7 @@ fun evaluateWorkbook(
         }
     }
 
-    val finalBlocks = if (hasStaticTokens && reportTokenCtx != null) {
+    val rawFinalBlocks = if (hasStaticTokens && reportTokenCtx != null) {
         buildRegisterBlocks(
             validEvents = validEvents,
             feeders = feeders,
@@ -813,6 +813,36 @@ fun evaluateWorkbook(
         )
     } else {
         baseBlocks
+    }
+
+    val hasRegColRules = config.registerHeaders.any { h ->
+        !h.deleted && (
+            h.staticOverride.isNotBlank() ||
+                h.conditionalRules.isNotEmpty() ||
+                (h.id != "cb" && h.format != com.example.core.model.TokenFormat.RAW && h.format != com.example.core.model.TokenFormat.HHMM)
+            )
+    }
+    val finalBlocks = if (!hasRegColRules) {
+        rawFinalBlocks
+    } else {
+        val regRulesCtx = TokenEvalContext(
+            date = "",
+            mode = "R",
+            feeders = feeders,
+            validatedEvents = finalValidated,
+            registerBlocks = rawFinalBlocks,
+            report33Rows = finalReport33Rows,
+            errorCount = errorCount,
+            remarksTemplates = config.remarksTemplates,
+            dropdowns = config.dropdowns
+        )
+        applyRegisterColumnRules(
+            blocks = rawFinalBlocks,
+            headers = config.registerHeaders,
+            feeders = feeders,
+            customTokens = config.customTokens,
+            tokenContext = regRulesCtx
+        )
     }
 
     val registerHighlights = LinkedHashMap<String, com.example.core.model.HighlightResult>()
@@ -954,6 +984,154 @@ fun applyReport33ColumnRules(
     }
 }
 
+val REGISTER_OVERRIDE_BUILT_INS: Set<String> = setOf(
+    "value", "cb", "cbno", "feeder", "feedername", "heading", "note",
+    "tripse", "triptak", "tripdur",
+    "bdse", "bdtak", "bddur", "bdflag",
+    "sdse", "sdtak", "sddur", "sdreason",
+    "rose", "rotak", "rodur", "rotype",
+    "totalwithro", "totalwithoutro", "usefulsupply"
+)
+
+fun applyRegisterColumnRules(
+    blocks: List<com.example.core.model.RegisterBlock>,
+    headers: List<com.example.core.model.RegisterHeaderConfig>,
+    feeders: List<FeederRow>,
+    customTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext
+): List<com.example.core.model.RegisterBlock> {
+    val activeById = headers.filter { !it.deleted }.associateBy { it.id }
+    val feederByCb = feeders.associateBy { it.cbNo.trim() }
+    val allTokensByKey = customTokens.associateBy { it.key.lowercase() }
+
+    fun resolveExpr(
+        rawExpr: String,
+        block: com.example.core.model.RegisterBlock,
+        row: com.example.core.model.RegisterRow,
+        currentVal: String,
+        feederId: String?
+    ): String {
+        val withRow = rawExpr
+            .replace(Regex("\\{value\\}", RegexOption.IGNORE_CASE), currentVal)
+            .replace(Regex("\\{cb\\}", RegexOption.IGNORE_CASE), block.cbNo)
+            .replace(Regex("\\{cbNo\\}", RegexOption.IGNORE_CASE), block.cbNo)
+            .replace(Regex("\\{feeder\\}", RegexOption.IGNORE_CASE), block.feederName)
+            .replace(Regex("\\{feederName\\}", RegexOption.IGNORE_CASE), block.feederName)
+            .replace(Regex("\\{heading\\}", RegexOption.IGNORE_CASE), block.heading)
+            .replace(Regex("\\{note\\}", RegexOption.IGNORE_CASE), block.note)
+            .replace(Regex("\\{tripSe\\}", RegexOption.IGNORE_CASE), row.trip?.se.orEmpty())
+            .replace(Regex("\\{tripTak\\}", RegexOption.IGNORE_CASE), row.trip?.tak.orEmpty())
+            .replace(Regex("\\{tripDur\\}", RegexOption.IGNORE_CASE), row.trip?.dur.orEmpty())
+            .replace(Regex("\\{bdSe\\}", RegexOption.IGNORE_CASE), row.bd?.se.orEmpty())
+            .replace(Regex("\\{bdTak\\}", RegexOption.IGNORE_CASE), row.bd?.tak.orEmpty())
+            .replace(Regex("\\{bdDur\\}", RegexOption.IGNORE_CASE), row.bd?.dur.orEmpty())
+            .replace(Regex("\\{bdFlag\\}", RegexOption.IGNORE_CASE), row.bd?.flag.orEmpty())
+            .replace(Regex("\\{sdSe\\}", RegexOption.IGNORE_CASE), row.sd?.se.orEmpty())
+            .replace(Regex("\\{sdTak\\}", RegexOption.IGNORE_CASE), row.sd?.tak.orEmpty())
+            .replace(Regex("\\{sdDur\\}", RegexOption.IGNORE_CASE), row.sd?.dur.orEmpty())
+            .replace(Regex("\\{sdReason\\}", RegexOption.IGNORE_CASE), row.sd?.reason.orEmpty())
+            .replace(Regex("\\{roSe\\}", RegexOption.IGNORE_CASE), row.ro?.se.orEmpty())
+            .replace(Regex("\\{roTak\\}", RegexOption.IGNORE_CASE), row.ro?.tak.orEmpty())
+            .replace(Regex("\\{roDur\\}", RegexOption.IGNORE_CASE), row.ro?.dur.orEmpty())
+            .replace(Regex("\\{roType\\}", RegexOption.IGNORE_CASE), row.ro?.type.orEmpty())
+            .replace(Regex("\\{totalWithRo\\}", RegexOption.IGNORE_CASE), row.totalWithRo)
+            .replace(Regex("\\{totalWithoutRo\\}", RegexOption.IGNORE_CASE), row.totalWithoutRo)
+            .replace(Regex("\\{usefulSupply\\}", RegexOption.IGNORE_CASE), row.usefulSupply)
+        return if (withRow.contains('{') && customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = withRow,
+                tokens = customTokens,
+                context = tokenContext,
+                rowFeederId = feederId,
+                rowCbNo = block.cbNo,
+                builtInKeysLower = REGISTER_OVERRIDE_BUILT_INS
+            )
+        } else {
+            withRow
+        }
+    }
+
+    fun formatValue(value: String, fmt: com.example.core.model.TokenFormat): String {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty() || trimmed == "-" || trimmed.equals("NIL", ignoreCase = true) || fmt == com.example.core.model.TokenFormat.RAW) {
+            return value
+        }
+        val mins = parseReport33DurationMinutes(trimmed) ?: return value
+        return when (fmt) {
+            com.example.core.model.TokenFormat.HHMM -> minutesToHHMM(mins)
+            com.example.core.model.TokenFormat.DOT -> formatSupplyHoursDotMinutes(mins)
+            com.example.core.model.TokenFormat.MINUTES -> mins.toString()
+            com.example.core.model.TokenFormat.RAW -> value
+        }
+    }
+
+    fun applyForCol(
+        colId: String,
+        currentVal: String,
+        block: com.example.core.model.RegisterBlock,
+        row: com.example.core.model.RegisterRow,
+        feederId: String?
+    ): String {
+        val h = activeById[colId] ?: return currentVal
+        var out = currentVal
+        if (h.staticOverride.isNotBlank()) {
+            out = resolveExpr(h.staticOverride, block, row, out, feederId)
+        }
+        if (h.conditionalRules.isNotEmpty()) {
+            val spec = com.example.core.model.ConditionalTokenSpec(
+                branches = h.conditionalRules,
+                elseValue = out
+            )
+            val synthetic = CustomTokenConfig(
+                id = "reg_col_${colId}",
+                key = "reg_col_${colId}",
+                description = h.label.ifBlank { colId },
+                conditionalSpec = spec
+            )
+            val res = ConditionalTokenEvaluator.evaluate(
+                token = synthetic,
+                spec = spec,
+                context = tokenContext,
+                allTokensByKey = allTokensByKey,
+                rowFeederId = feederId,
+                rowCbNo = block.cbNo,
+                visiting = mutableSetOf("reg_col_${colId.lowercase()}"),
+                resolveNested = { resolveExpr(it, block, row, out, feederId) }
+            )
+            out = res.resolvedValue
+        }
+        if (colId != "cb" && h.format != com.example.core.model.TokenFormat.RAW) {
+            out = formatValue(out, h.format)
+        }
+        return out
+    }
+
+    return blocks.map { block ->
+        val feederId = feederByCb[block.cbNo.trim()]?.id
+        val updatedRows = block.rows.mapIndexed { rIdx, row ->
+            val newCb = if (rIdx == 0) applyForCol("cb", row.cbDisplay, block, row, feederId) else row.cbDisplay
+            val newTrip = row.trip?.let { it.copy(dur = applyForCol("trip", it.dur, block, row, feederId)) }
+            val newBd = row.bd?.let { it.copy(dur = applyForCol("bd", it.dur, block, row, feederId)) }
+            val newSd = row.sd?.let { it.copy(dur = applyForCol("sd", it.dur, block, row, feederId)) }
+            val newRo = row.ro?.let { it.copy(dur = applyForCol("ro", it.dur, block, row, feederId)) }
+            val newWithRo = if (rIdx == 0) applyForCol("totalWithRo", row.totalWithRo, block, row, feederId) else row.totalWithRo
+            val newWithoutRo = if (rIdx == 0) applyForCol("totalWithoutRo", row.totalWithoutRo, block, row, feederId) else row.totalWithoutRo
+            val newUseful = if (rIdx == 0) applyForCol("usefulSupply", row.usefulSupply, block, row, feederId) else row.usefulSupply
+            row.copy(
+                cbDisplay = newCb,
+                trip = newTrip,
+                bd = newBd,
+                sd = newSd,
+                ro = newRo,
+                totalWithRo = newWithRo,
+                totalWithoutRo = newWithoutRo,
+                usefulSupply = newUseful
+            )
+        }
+        block.copy(rows = updatedRows)
+    }
+}
+
 private fun parseReport33DurationMinutes(raw: String): Int? {
     val s = raw.trim()
     if (s.isEmpty()) return null
@@ -971,5 +1149,10 @@ private fun parseReport33DurationMinutes(raw: String): Int? {
         return h * 60 + m
     }
     val n = s.toIntOrNull() ?: return null
-    return if (s.length == 4 && n >= 100) (n / 100) * 60 + (n % 100) else n * 60
+    if (s.length == 4 && n >= 0) {
+        val hh = n / 100
+        val mm = n % 100
+        return if (hh in 0..24 && mm in 0..59 && !(hh == 24 && mm > 0)) hh * 60 + mm else null
+    }
+    return n * 60
 }

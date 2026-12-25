@@ -201,21 +201,6 @@ fun RemarksTemplatesEditor(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        listOf("33", "132", "11", "220").forEach { kv ->
-                            FilterChip(
-                                selected = sampleKv == kv,
-                                onClick = {
-                                    sampleKv = kv
-                                    feeders.firstOrNull { it.kv.trim() == kv }?.cbNo?.let { sampleCb = it }
-                                },
-                                label = { Text("$kv kV", fontSize = 10.sp) }
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
                         listOf("TR", "BD", "TRBD", "SD", "RO", "OP", "FR").forEach { t ->
                             FilterChip(
                                 selected = sampleType.equals(t, true),

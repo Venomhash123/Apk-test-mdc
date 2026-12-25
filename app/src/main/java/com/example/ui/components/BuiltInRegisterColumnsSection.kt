@@ -56,6 +56,7 @@ import com.example.core.engine.TokenSources
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.TokenFormat
+import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 
 @Composable
@@ -301,11 +302,21 @@ private fun BuiltInRegisterColEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Format", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = if (initial.id == "cb") {
+                        "Safety: CB number par time format nahi lagta (purani setting me HHMM dikhe tab bhi CB nahi badlega; default RAW rakhein)."
+                    } else {
+                        "Safety: Sirf duration (dur) aur totals par lagta hai — clock time (se/tak), \"NIL\", \"-\", aur CB number safe rehte hain. Format / Override / Rules ab live table, PDF aur Text Report me chalte hain."
+                    },
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(TokenFormat.HHMM, TokenFormat.DOT, TokenFormat.MINUTES, TokenFormat.RAW).forEach { f ->
+                    listOf(TokenFormat.RAW, TokenFormat.HHMM, TokenFormat.DOT, TokenFormat.MINUTES).forEach { f ->
                         FilterChip(
                             selected = format == f,
                             onClick = { format = f },
@@ -317,9 +328,30 @@ private fun BuiltInRegisterColEditDialog(
                     value = staticOverride,
                     onValueChange = { staticOverride = it },
                     label = { Text("Static Override / {token} (optional)") },
+                    placeholder = { Text("e.g. {value} ya {custom_token}") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                val rowPlaceholders = remember {
+                    listOf(
+                        "{value}", "{cb}", "{feeder}",
+                        "{tripDur}", "{bdDur}", "{sdDur}", "{roDur}",
+                        "{totalWithRo}", "{totalWithoutRo}", "{usefulSupply}"
+                    )
+                }
+                val tokenKeys = remember(customTokens) { customTokens.map { it.key }.filter { it.isNotBlank() } }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    (rowPlaceholders + tokenKeys.map { "{$it}" }).forEach { ph ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { staticOverride = if (staticOverride.isBlank()) ph else "$staticOverride $ph" },
+                            label = { Text(ph, fontSize = 9.sp, fontFamily = JetBrainsMonoFont) }
+                        )
+                    }
+                }
 
                 HorizontalDivider(color = extra.gridBorder)
                 DataTypeAndValidationSection(

@@ -50,8 +50,11 @@ import com.example.ui.theme.LocalToolkitColors
 private val KV_PRESETS = listOf("132", "33", "11", "220")
 private val SKIP_TYPE_PRESETS = listOf("TR", "BD", "TRBD", "SD", "RO", "OP", "FR", "JB")
 private val SORT_OPTIONS = listOf("TIME" to "Time Order", "REVERSE" to "Latest First", "TYPE" to "By Type")
-private val UNIVERSAL_OUTPUT_TOKENS = listOf(
-    "{allRemarks}", "{kv132Remarks}", "{kv33Remarks}", "{otherKvRemarks}", "{fdRemark}", "{evRemark}"
+private val SUMMARY_OUTPUT_TOKENS = listOf(
+    "{allRemarks}", "{kv132Remarks}", "{kv33Remarks}", "{otherKvRemarks}"
+)
+private val ROW_OUTPUT_TOKENS = listOf(
+    "{fdRemark}", "{evRemark}"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -291,13 +294,17 @@ fun UniversalRemarksSettingsSection(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Copyable output tokens
-                Text("Kahain bhi use karein (tap karke copy karein):", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Copyable output tokens (clearly separated by where they work)
+                Text(
+                    text = "Summary tokens — Header / Footer / Item / Excel / Meta token (tap karke copy karein):",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    UNIVERSAL_OUTPUT_TOKENS.forEach { tok ->
+                    SUMMARY_OUTPUT_TOKENS.forEach { tok ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -318,11 +325,52 @@ fun UniversalRemarksSettingsSection(
                         }
                     }
                 }
-                copiedToken?.let {
-                    Text("Copied: $it — Text Tpl Header/Item/Footer ya Token me paste karein.", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = "Row-only tokens — Sirf Item line ya Token me (Text Tpl Header/Footer me NAHI chalte):",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    ROW_OUTPUT_TOKENS.forEach { tok ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                            onClick = {
+                                clipboard.setText(AnnotatedString(tok))
+                                copiedToken = tok
+                            }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(tok, fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Spacer(Modifier.width(3.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy $tok", modifier = Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                        }
+                    }
+                }
+                copiedToken?.let { tok ->
+                    val hint = when (tok) {
+                        "{fdRemark}" -> "Copied: $tok — Sirf Text Tpl Item line (Feeders source) ya Single Token (Feeders → Feeder Remark) me use karein. Header/Footer me nahi chalega."
+                        "{evRemark}" -> "Copied: $tok — Sirf Text Tpl Item line (Events source) ya Events Token me use karein. Header/Footer me nahi chalega."
+                        else -> "Copied: $tok — Text Tpl Header/Item/Footer, Meta Token ya Excel me paste karein."
+                    }
+                    Text(hint, fontSize = 9.5.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.primary)
                 }
 
                 // Live summary preview
+                Text(
+                    text = "Live Output Preview (neeche kaunse token ka output dekhna hai):",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf("132" to "132 kV", "33" to "33 kV", "OTHER" to "Other kV", "ALL" to "All").forEach { (k, lbl) ->
                         FilterChip(

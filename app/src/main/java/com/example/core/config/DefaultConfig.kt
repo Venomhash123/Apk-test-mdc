@@ -309,7 +309,7 @@ object DefaultConfig {
     )
 
     fun defaultRegisterHeaders(): List<RegisterHeaderConfig> = listOf(
-        RegisterHeaderConfig("cb", "CB", true),
+        RegisterHeaderConfig("cb", "CB", true, format = TokenFormat.RAW),
         RegisterHeaderConfig("trip", "ट्रिपिंग", true),
         RegisterHeaderConfig("bd", "ब्रेक डाउन", true),
         RegisterHeaderConfig("sd", "शट डाउन", true),

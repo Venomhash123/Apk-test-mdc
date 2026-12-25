@@ -553,6 +553,7 @@ object HealthInspector {
             }
             if (rh.staticOverride.contains('{')) {
                 for (k in TokenEngine.extractTokenKeys(rh.staticOverride)) {
+                    if (k.lowercase() in REGISTER_OVERRIDE_BUILT_INS) continue
                     val ev = tokenEvals[k.lowercase()]
                     if (k.lowercase() !in tokenByKey) {
                         issues.add(

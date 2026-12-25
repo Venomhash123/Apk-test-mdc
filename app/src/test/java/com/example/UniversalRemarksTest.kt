@@ -11,6 +11,7 @@ import com.example.core.engine.UniversalRemarksEngine
 import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.generateTextReportForSource
 import com.example.core.model.BackupPayload
+import com.example.core.model.ConditionalTokenBranch
 import com.example.core.model.CustomRegOp
 import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
@@ -18,10 +19,13 @@ import com.example.core.model.EventRow
 import com.example.core.model.EventTypeCode
 import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.FeederRow
+import com.example.core.model.HighlightJoin
 import com.example.core.model.ParsedValidEvent
 import com.example.core.model.RemarkCustomRule
 import com.example.core.model.SideCode
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenConditionClause
+import com.example.core.model.TokenFormat
 import com.example.core.model.TokenScope
 import com.example.core.model.TokenSpec
 import com.example.core.model.ValidatedEvent
@@ -340,5 +344,63 @@ class UniversalRemarksTest {
         )
         val staticVal = wbOut.registerBlocks.firstOrNull { it.cbNo == "1" }?.rows?.firstOrNull()?.customValues?.get("c1").orEmpty()
         assertTrue("Register static fdRemark token must reflect user remarksTemplates, got '$staticVal'", staticVal.contains("CUSTOM_TR"))
+    }
+
+    @Test
+    fun builtInRegisterColumnRulesApplyLive() {
+        val defaults = DefaultConfig.defaultRegisterHeaders()
+        assertEquals(TokenFormat.RAW, defaults.first { it.id == "cb" }.format)
+
+        val headers = defaults.map { h ->
+            when (h.id) {
+                // Simulate legacy saved config where cb had HHMM
+                "cb" -> h.copy(format = TokenFormat.HHMM)
+                "trip" -> h.copy(format = TokenFormat.MINUTES)
+                "totalWithRo" -> h.copy(staticOverride = "{value}m", format = TokenFormat.RAW)
+                "usefulSupply" -> h.copy(
+                    format = TokenFormat.DOT,
+                    conditionalRules = listOf(
+                        ConditionalTokenBranch(
+                            name = "Short outage check",
+                            join = HighlightJoin.AND,
+                            clauses = listOf(
+                                TokenConditionClause(
+                                    source = TokenSources.REGISTER,
+                                    column = "tripDur",
+                                    op = "not_empty"
+                                )
+                            ),
+                            resultValue = "2345"
+                        )
+                    )
+                )
+                else -> h
+            }
+        }
+        val cfg = DefaultConfig.create().copy(registerHeaders = headers)
+        val out = evaluateWorkbook(
+            mode = "R",
+            events = listOf(EventRow(id = "er1", cbNo = "1", se = "0800", flag = "oc", tak = "0815", type = "TR", side = "D")),
+            feeders = feeders,
+            config = cfg
+        )
+        val row = out.registerBlocks.first { it.cbNo == "1" }.rows.first()
+        assertEquals("CB-1", row.cbDisplay)
+        assertEquals("15", row.trip?.dur)
+        assertEquals("0015m", row.totalWithRo)
+        assertEquals("23.45", row.usefulSupply)
+
+        // HealthInspector must accept built-in row placeholders in staticOverride
+        val ctx = TokenEvalContext(
+            date = "23/12/2026", mode = "R", feeders = feeders,
+            validatedEvents = out.validatedEvents,
+            registerBlocks = out.registerBlocks,
+            report33Rows = out.report33Rows
+        )
+        val issues = HealthInspector.inspectAll(cfg, emptyList(), ctx)
+        assertFalse(
+            "Built-in {value} placeholder in Register staticOverride must not fail Health check: $issues",
+            issues.any { it.id.startsWith("reg_ov_miss_totalWithRo_") }
+        )
     }
 }
