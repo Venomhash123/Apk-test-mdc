@@ -65,6 +65,7 @@ import com.example.core.engine.validateRemarkTemplate
 import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
+import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
@@ -500,6 +501,9 @@ fun TextTemplateEditor(
     activeTemplateId: String = template.id,
     date: String = "",
     customTabs: List<CustomTabConfig> = emptyList(),
+    eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+    feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+    report33ExtraColumns: List<ExtraColumnConfig> = emptyList(),
     onUpdateTemplates: ((List<TextTemplateConfig>, String) -> Unit)? = null
 ) {
     val list = if (templates.isNotEmpty()) templates else listOf(template)
@@ -597,13 +601,16 @@ fun TextTemplateEditor(
 
         if (tokenContext != null) {
             item {
-                val txtFeedback = remember(active, date, tokenContext, customTokens, customTabs) {
+                val txtFeedback = remember(active, date, tokenContext, customTokens, customTabs, eventsExtraColumns, feedersExtraColumns, report33ExtraColumns) {
                     HealthInspector.previewTextTemplate(
                         template = active,
                         date = date,
                         context = tokenContext,
                         customTokens = customTokens,
-                        customTabs = customTabs
+                        customTabs = customTabs,
+                        eventsExtraColumns = eventsExtraColumns,
+                        feedersExtraColumns = feedersExtraColumns,
+                        report33ExtraColumns = report33ExtraColumns
                     )
                 }
                 LivePreviewFeedbackCard(

@@ -731,6 +731,7 @@ object ConditionalTokenEvaluator {
                     "type" -> first.customTypeCode ?: first.normalizedType.name
                     "side" -> first.rawSide.ifBlank { first.side.code }
                     "jackbuscb" -> first.resolvedJbCb.orEmpty()
+                    "evremark" -> context.remarkForEvent(first)
                     else -> ""
                 }
             }
@@ -914,7 +915,15 @@ object DefaultTokensCatalog {
             DefaultTokenInfo("remarkFlag", "{remarkFlag}", "Remarks Template", "Remark Flag", "Event flag code (Remarks)", "Customize > Remarks templates", ev?.flag.orEmpty(), "Code", "OC"),
             DefaultTokenInfo("remarkSide", "{remarkSide}", "Remarks Template", "Remark Side", "Event side code (Remarks)", "Customize > Remarks templates", ev?.rawSide.orEmpty(), "Code (1 Letter)", "D ya T"),
             DefaultTokenInfo("remarkType", "{remarkType}", "Remarks Template", "Remark Type", "Event type code (Remarks)", "Customize > Remarks templates", ev?.customTypeCode ?: ev?.normalizedType?.name.orEmpty(), "Code", "TR"),
-            DefaultTokenInfo("remarkKv", "{remarkKv}", "Remarks Template", "Remark Voltage (kV)", "Event feeder kV (Remarks)", "Customize > Remarks templates", fd?.kv.orEmpty(), "Number / Text", "33")
+            DefaultTokenInfo("remarkKv", "{remarkKv}", "Remarks Template", "Remark Voltage (kV)", "Event feeder kV (Remarks)", "Customize > Remarks templates", fd?.kv.orEmpty(), "Number / Text", "33"),
+
+            // Universal Remarks summary & per-row tokens
+            DefaultTokenInfo("allRemarks", "{allRemarks}", "Universal Remarks", "All Feeders Remarks", "Events + Feeders + Rules/Templates se merge hokar", "Text Tpl (Header/Item/Footer), Tokens (META), Excel", context.universalSummaryTokens["allRemarks"].orEmpty(), "Text (Multi-feeder)", "Civil Line: 08:00 to 08:15 TR"),
+            DefaultTokenInfo("kv132Remarks", "{kv132Remarks}", "Universal Remarks", "132 kV Remarks", "Sirf 132 kV feeders ke Events + Rules se", "Text Tpl (Header/Item/Footer), Tokens (META), Excel", context.universalSummaryTokens["kv132Remarks"].orEmpty(), "Text (Multi-feeder)", "132kV Main: 05:00 to 05:22 TR & BD"),
+            DefaultTokenInfo("kv33Remarks", "{kv33Remarks}", "Universal Remarks", "33 kV Remarks", "Sirf 33 kV feeders ke Events + Rules se", "Text Tpl (Header/Item/Footer), Tokens (META), Excel", context.universalSummaryTokens["kv33Remarks"].orEmpty(), "Text (Multi-feeder)", "Civil Line: 08:00 to 08:15 TR"),
+            DefaultTokenInfo("otherKvRemarks", "{otherKvRemarks}", "Universal Remarks", "Other kV Remarks", "11/220/baaki kV feeders ke Events + Rules se", "Text Tpl (Header/Item/Footer), Tokens (META), Excel", context.universalSummaryTokens["otherKvRemarks"].orEmpty(), "Text (Multi-feeder)", "Aux 11kV: 12:00 to 13:00 SD"),
+            DefaultTokenInfo("evRemark", "{evRemark}", "Events", "Event Remark", "Is single event ka formatted remark (Events + Feeders + Rules)", "Text Tpl item line (Events source), Tokens (EVENTS)", ev?.let { context.remarkForEvent(it) }.orEmpty(), "Text", "05:00 to 05:20 TR"),
+            DefaultTokenInfo("fdRemark", "{fdRemark}", "Feeders", "Feeder Remark", "Is feeder ke sabhi events ka formatted remark (Events + Feeders + Rules)", "Text Tpl item line (Feeders source), Single custom token", fd?.let { context.remarkForCb(it.cbNo) }.orEmpty(), "Text", "05:00 to 05:22 TR & BD")
         )
     }
 }

@@ -271,6 +271,9 @@ fun CustomizeDialog(
                         activeTemplateId = config.activeTextTemplate().id,
                         date = state.date,
                         customTabs = config.customTabs,
+                        eventsExtraColumns = config.eventsExtraColumns,
+                        feedersExtraColumns = config.feedersExtraColumns,
+                        report33ExtraColumns = config.report33ExtraColumns,
                         onUpdateTemplates = onUpdateTextTemplates
                     )
                     CustomizeTab.HEADERS -> Report33HeadersEditor(

@@ -2,18 +2,28 @@ package com.example
 
 import com.example.core.config.DefaultConfig
 import com.example.core.engine.BackupCodec
+import com.example.core.engine.DefaultTokensCatalog
 import com.example.core.engine.HealthInspector
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
+import com.example.core.engine.TokenSources
 import com.example.core.engine.UniversalRemarksEngine
+import com.example.core.engine.evaluateWorkbook
 import com.example.core.engine.generateTextReportForSource
 import com.example.core.model.BackupPayload
+import com.example.core.model.CustomRegOp
+import com.example.core.model.CustomRegisterColumnConfig
+import com.example.core.model.CustomTokenConfig
+import com.example.core.model.EventRow
 import com.example.core.model.EventTypeCode
+import com.example.core.model.ExtraColumnConfig
 import com.example.core.model.FeederRow
 import com.example.core.model.ParsedValidEvent
 import com.example.core.model.RemarkCustomRule
 import com.example.core.model.SideCode
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TokenScope
+import com.example.core.model.TokenSpec
 import com.example.core.model.ValidatedEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,5 +235,110 @@ class UniversalRemarksTest {
         assertEquals(listOf("132", "220"), rt.customRules.first().kvList)
         assertEquals(60, rt.customRules.first().maxMinutes)
         assertEquals("SEPARATE", rt.customRules.first().mergeMode)
+    }
+
+    @Test
+    fun crossFeatureAuditFixesAreConsistent() {
+        val validated = events.map {
+            ValidatedEvent(
+                id = it.id, entryIndex = it.entryIndex, isEmpty = false, checkMessage = "OK",
+                isValid = true, cbNo = it.cbNo, normalizedType = it.normalizedType,
+                customTypeCode = it.customTypeCode, seMin = it.seMin, takMin = it.takMin,
+                seHHMM = it.seHHMM, takHHMM = it.takHHMM, flag = it.flag,
+                side = it.side, rawSide = it.rawSide, resolvedJbCb = it.resolvedJbCb
+            )
+        }
+        val rt = DefaultConfig.defaultRemarksTemplates().copy(
+            tr = "CUSTOM_TR {range}",
+            universalPrefixTemplate = "{badPrefixKey}: "
+        )
+        val ctx = TokenEvalContext(
+            date = "23/12/2026",
+            mode = "R",
+            feeders = feeders,
+            validatedEvents = validated,
+            registerBlocks = emptyList(),
+            report33Rows = emptyList(),
+            remarksTemplates = rt,
+            dropdowns = dropdowns
+        )
+
+        // 1. DefaultTokensCatalog lists all 6 universal tokens with zero cross-category duplicates
+        val catalog = DefaultTokensCatalog.buildCatalog(ctx)
+        val keys = catalog.map { it.key.lowercase() }.toSet()
+        listOf("allremarks", "kv132remarks", "kv33remarks", "otherkvremarks", "evremark", "fdremark").forEach {
+            assertTrue("DefaultTokensCatalog missing $it", it in keys)
+        }
+        val seenCat = LinkedHashMap<String, String>()
+        for (item in catalog) {
+            val k = item.key.lowercase()
+            val prev = seenCat.putIfAbsent(k, item.category)
+            assertTrue("Duplicate catalog key $k in $prev and ${item.category}", prev == null || prev == item.category)
+        }
+
+        // 2. HealthInspector flags invalid placeholder in universalPrefixTemplate
+        val cfg = DefaultConfig.create().copy(remarksTemplates = rt)
+        val healthIssues = HealthInspector.inspectAll(cfg, emptyList(), ctx)
+        assertTrue(
+            "Expected Health error for invalid placeholder in universalPrefixTemplate",
+            healthIssues.any { it.id == "rem_Universal Prefix_badPrefixKey" }
+        )
+
+        // 3. previewTextTemplate accepts Extra Column placeholders when forwarded
+        val evExtra = listOf(ExtraColumnConfig(id = "ev_note", label = "Note"))
+        val tplWithExtra = TextTemplateConfig(
+            id = "tx", name = "Extra", source = "events", sources = listOf("events"),
+            headerTemplate = "H", itemTemplate = "{evCbNo}: {ev_note}", skipCondition = "",
+            itemSeparator = "\n", footerTemplate = "F"
+        )
+        val preview = HealthInspector.previewTextTemplate(
+            template = tplWithExtra, date = "23/12/2026", context = ctx,
+            customTokens = emptyList(), eventsExtraColumns = evExtra
+        )
+        assertTrue("previewTextTemplate should accept extra column: ${preview.errors}", preview.isSuccess)
+
+        // 4. TokenEngine resolves EVENTS/evRemark to the real remark (not start time 0500)
+        val evTok = CustomTokenConfig(
+            id = "t_ev", key = "ev_rem_101",
+            spec = TokenSpec(
+                source = TokenSources.EVENTS,
+                column = "evRemark",
+                rowIdentity = "f132",
+                fallbackCb = "101",
+                scope = TokenScope.SINGLE
+            )
+        )
+        val evRes = TokenEngine.evaluateAllTokens(listOf(evTok), ctx)["ev_rem_101"]!!
+        assertTrue("EVENTS/evRemark must resolve to custom TR phrase, got '${evRes.resolvedValue}'", evRes.resolvedValue.contains("CUSTOM_TR"))
+
+        // 5. evaluateWorkbook forwards user remarksTemplates into Register static token evaluation
+        val fdTok = CustomTokenConfig(
+            id = "t_fd", key = "fd_rem_33",
+            spec = TokenSpec(
+                source = TokenSources.FEEDERS,
+                column = "fdRemark",
+                rowIdentity = "f33",
+                fallbackCb = "1",
+                scope = TokenScope.SINGLE
+            )
+        )
+        val wbCfg = DefaultConfig.create().copy(
+            remarksTemplates = rt.copy(universalPrefixTemplate = "{feeder}: "),
+            customTokens = listOf(fdTok),
+            customRegisterColumns = listOf(
+                CustomRegisterColumnConfig(
+                    id = "c1", header = "Rem", operation = CustomRegOp.STATIC,
+                    staticText = "{fd_rem_33}", visible = true
+                )
+            )
+        )
+        val wbOut = evaluateWorkbook(
+            mode = "R",
+            events = listOf(EventRow(id = "er1", cbNo = "1", se = "0800", flag = "oc", tak = "0815", type = "TR", side = "D")),
+            feeders = feeders,
+            config = wbCfg
+        )
+        val staticVal = wbOut.registerBlocks.firstOrNull { it.cbNo == "1" }?.rows?.firstOrNull()?.customValues?.get("c1").orEmpty()
+        assertTrue("Register static fdRemark token must reflect user remarksTemplates, got '$staticVal'", staticVal.contains("CUSTOM_TR"))
     }
 }

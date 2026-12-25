@@ -379,10 +379,7 @@ fun build33KvReport(
 
     val sep = remarksTemplates.separator.ifEmpty { ", " }
 
-    val remarksBuiltInKeys = setOf(
-        "range", "se", "tak", "dur", "flagfull", "flag",
-        "sideend", "side", "typefull", "type", "cb", "feeder", "kv"
-    )
+    val remarksBuiltInKeys = REMARK_BUILT_IN_KEYS_LOWER
 
     val registerBlocksForTokens = if (customTokens.isNotEmpty()) buildRegisterBlocks(validEvents, feeders) else emptyList()
     val tokenCtx = if (customTokens.isNotEmpty()) {
@@ -412,7 +409,9 @@ fun build33KvReport(
             },
             registerBlocks = registerBlocksForTokens,
             report33Rows = emptyList(),
-            errorCount = 0
+            errorCount = 0,
+            remarksTemplates = remarksTemplates,
+            dropdowns = dropdowns
         )
     } else {
         null
@@ -592,7 +591,9 @@ fun evaluateWorkbook(
             validatedEvents = baseValidated,
             registerBlocks = emptyList(),
             report33Rows = emptyList(),
-            errorCount = baseValidated.count { !it.isEmpty && !it.isValid }
+            errorCount = baseValidated.count { !it.isEmpty && !it.isValid },
+            remarksTemplates = config.remarksTemplates,
+            dropdowns = config.dropdowns
         )
     } else {
         null
@@ -656,7 +657,9 @@ fun evaluateWorkbook(
             validatedEvents = finalValidated,
             registerBlocks = emptyList(),
             report33Rows = emptyList(),
-            errorCount = errorCount
+            errorCount = errorCount,
+            remarksTemplates = config.remarksTemplates,
+            dropdowns = config.dropdowns
         )
     } else {
         null
@@ -731,7 +734,9 @@ fun evaluateWorkbook(
             validatedEvents = finalValidated,
             registerBlocks = baseBlocks,
             report33Rows = baseReport33Rows,
-            errorCount = errorCount
+            errorCount = errorCount,
+            remarksTemplates = config.remarksTemplates,
+            dropdowns = config.dropdowns
         )
         applyReport33ColumnRules(
             rows = baseReport33Rows,
@@ -757,7 +762,9 @@ fun evaluateWorkbook(
             validatedEvents = finalValidated,
             registerBlocks = baseBlocks,
             report33Rows = rulesReport33Rows,
-            errorCount = errorCount
+            errorCount = errorCount,
+            remarksTemplates = config.remarksTemplates,
+            dropdowns = config.dropdowns
         )
     } else {
         null

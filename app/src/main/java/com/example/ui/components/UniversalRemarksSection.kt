@@ -140,6 +140,20 @@ fun UniversalRemarksSettingsSection(
             }
 
             if (templates.universalEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Remarks kaise bante hain: Events (CB, SE, TAK, Flag, Type, Side, JB) + Feeders (Name, kV) + Rules/Templates = Remarks.\n• Header / Footer / Excel: {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks}\n• Item line: {evRemark} (Events source) ya {fdRemark} (Feeders source)\n• Sirf 1 feeder ka remark: Tokens tab → Single → Feeders → Feeder Remark",
+                        fontSize = 9.5.sp,
+                        lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+
                 // Active kV levels
                 Text("Active kV Levels (khali = sab feeders)", fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

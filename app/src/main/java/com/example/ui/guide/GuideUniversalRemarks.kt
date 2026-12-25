@@ -212,8 +212,8 @@ fun UniversalRemarksGuideSection() {
     GuideCard(
         title = "4. Formatting & Where To Use Tokens Everywhere",
         whereLabel = "Text Tpl (Header/Item/Footer) · Tokens · Excel",
-        howToUse = "Prefix, Phrase Separator, Feeder Row Separator, aur No-event fallback ('Nil') chunein. Phir neeche koi bhi output token tap karke dekhein ki woh exact kya return karta hai—wahi token Text Tpl, Tokens, ya Excel me paste karein!",
-        effectText = "• {kv132Remarks}: Sirf 132 kV\n• {kv33Remarks}: Sirf 33 kV\n• {otherKvRemarks}: 11/220/baaki kV\n• {allRemarks}: Sabhi enabled feeders\n• {fdRemark}: Feeders source me us row ka remark\n• {evRemark}: Events source me us single event ka remark"
+        howToUse = "Formula: Events + Feeders + Rules/Templates = Remarks. Prefix, Phrase Separator, Feeder Row Separator, aur No-event fallback ('Nil') chunein. Sirf 1 feeder ka remark chahiye to Tokens tab me Single → Feeders → Feeder Remark banayein!",
+        effectText = "• {kv132Remarks}: Sirf 132 kV (Header/Footer/Excel)\n• {kv33Remarks}: Sirf 33 kV (Header/Footer/Excel)\n• {otherKvRemarks}: 11/220/baaki kV (Header/Footer/Excel)\n• {allRemarks}: Sabhi enabled feeders (Header/Footer/Excel)\n• {fdRemark}: Feeders Item line me us row ka remark\n• {evRemark}: Events Item line me us single event ka remark"
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("FULL" to "Prefix: Full", "CB" to "Prefix: CB only", "NONE" to "No Prefix").forEach { (k, lbl) ->

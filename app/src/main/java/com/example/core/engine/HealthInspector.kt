@@ -381,7 +381,8 @@ object HealthInspector {
             "RO" to config.remarksTemplates.ro,
             "OP" to config.remarksTemplates.op,
             "FR" to config.remarksTemplates.fr,
-            "TR+BD Merged" to config.remarksTemplates.trAndBdMerged
+            "TR+BD Merged" to config.remarksTemplates.trAndBdMerged,
+            "Universal Prefix" to config.remarksTemplates.universalPrefixTemplate
         )
         for ((lbl, tpl) in builtInRemarks) {
             val rIssues = validateRemarkTemplate(tpl, config.remarksTemplates, config.customTokens, tokenContext)
@@ -1632,9 +1633,20 @@ object HealthInspector {
         date: String,
         context: TokenEvalContext,
         customTokens: List<CustomTokenConfig>,
-        customTabs: List<CustomTabConfig> = context.customTabs
+        customTabs: List<CustomTabConfig> = context.customTabs,
+        eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
     ): ValidationFeedback {
-        val errors = validateTextTemplateIssues(template, customTokens, context, customTabs = customTabs)
+        val errors = validateTextTemplateIssues(
+            template = template,
+            customTokens = customTokens,
+            tokenContext = context,
+            customTabs = customTabs,
+            eventsExtraColumns = eventsExtraColumns,
+            feedersExtraColumns = feedersExtraColumns,
+            report33ExtraColumns = report33ExtraColumns
+        )
         val rendered = generateTextReportForSource(template, date, context, customTokens)
         val primary = template.effectiveSources().first()
         val previewSnippet = rendered.ifBlank {

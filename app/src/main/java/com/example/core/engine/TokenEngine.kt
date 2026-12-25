@@ -395,6 +395,12 @@ object TokenEngine {
         "validcount" -> "Valid count"
         "errorcount" -> "Error count"
         "historycount" -> "History count"
+        "fdremark" -> "Feeder Remark"
+        "evremark" -> "Event Remark"
+        "allremarks" -> "All Feeders Remarks"
+        "kv132remarks" -> "132 kV Remarks"
+        "kv33remarks" -> "33 kV Remarks"
+        "otherkvremarks" -> "Other kV Remarks"
         else -> column.ifBlank { "Value" }
     }
 
@@ -875,7 +881,7 @@ object TokenEngine {
 
             TokenSources.EVENTS -> {
                 val matching = filterOwnEvents(context.parsedValidEvents, cb, spec.types)
-                val valStr = evaluateEventValue(matching, col, spec.pick, spec.format)
+                val valStr = evaluateEventValue(matching, col, spec.pick, spec.format, context)
                 if (valStr == null) {
                     missing(token, spec, label, "Matching event nahi mila", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
                 } else {
@@ -1062,7 +1068,8 @@ object TokenEngine {
         events: List<ParsedValidEvent>,
         col: String,
         pick: TokenPick,
-        format: TokenFormat
+        format: TokenFormat,
+        context: TokenEvalContext? = null
     ): String? {
         val effectivePick = when (col) {
             "count" -> TokenPick.COUNT
@@ -1091,6 +1098,7 @@ object TokenEngine {
                         "side" -> ev.rawSide.ifBlank { ev.side.code }
                         "cbno" -> ev.cbNo
                         "jackbuscb" -> ev.resolvedJbCb.orEmpty()
+                        "evremark" -> context?.remarkForEvent(ev).orEmpty()
                         else -> ev.seHHMM
                     }.trim().takeIf { it.isNotEmpty() }
                 }

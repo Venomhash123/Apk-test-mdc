@@ -472,21 +472,27 @@ private fun columnsForSource(source: String): List<Pair<String, String>> = when 
         "tak" to "Tak",
         "flag" to "Flag",
         "type" to "Type",
-        "side" to "Side"
+        "side" to "Side",
+        "evRemark" to "Event Remark"
     )
     TokenSources.FEEDERS -> listOf(
         "name" to "Name",
         "cbNo" to "CB no.",
         "kv" to "kV",
         "hideIn33kV" to "33 kV me dikhaye",
-        "isJackBus" to "Jack Bus"
+        "isJackBus" to "Jack Bus",
+        "fdRemark" to "Feeder Remark (132/33/All)"
     )
     TokenSources.META -> listOf(
         "date" to "Date",
         "mode" to "Mode",
         "validCount" to "Valid count",
         "errorCount" to "Error count",
-        "historyCount" to "History count"
+        "historyCount" to "History count",
+        "allRemarks" to "All Feeders Remarks",
+        "kv132Remarks" to "132 kV Remarks",
+        "kv33Remarks" to "33 kV Remarks",
+        "otherKvRemarks" to "Other kV Remarks"
     )
     else -> emptyList()
 }

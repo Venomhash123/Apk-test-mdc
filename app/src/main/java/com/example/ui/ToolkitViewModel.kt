@@ -459,13 +459,15 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         val ruleTpls = rt.customRules.filter { it.enabled }.map { it.template }
         val customColTexts = state.config.customRegisterColumns.filter { it.visible }.map { it.staticText }
         return TokenEngine.validateBeforeExport(
-            textsToScan = listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged) +
+            textsToScan = listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged, rt.universalPrefixTemplate) +
                 ruleTpls + customColTexts + extraTexts,
             tokens = state.config.customTokens,
             context = buildTokenContext(state),
             builtInKeysLower = setOf(
                 "range", "se", "tak", "dur", "flagfull", "flag",
                 "sideend", "side", "typefull", "type", "cb", "feeder", "kv",
+                "remarkse", "remarktak", "remarkdur", "remarkflag",
+                "remarkside", "remarktype", "remarkkv",
                 "date", "totalrows"
             ) + rt.customPlaceholders.map { it.key.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
         )
