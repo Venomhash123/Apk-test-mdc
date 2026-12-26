@@ -90,8 +90,33 @@ fun PdfExportDialog(
         ).trim()
     }
 
+    fun resolveSummary(layout: com.example.core.model.TableLayoutConfig): String {
+        if (tokenContext == null || layout.pdfSummaryTemplate.isBlank()) return ""
+        return com.example.core.engine.renderTextSectionBlock(
+            section = com.example.core.model.TextTemplateSection(
+                id = "pdf_summary",
+                title = layout.pdfSummaryTitle,
+                source = layout.pdfSummarySource.ifBlank { "events" },
+                itemTemplate = layout.pdfSummaryTemplate,
+                itemSeparator = "\\n",
+                filterField = layout.pdfSummaryFilterField,
+                filterOp = layout.pdfSummaryFilterOp,
+                filterValue = layout.pdfSummaryFilterValue
+            ),
+            date = state.date,
+            context = tokenContext,
+            customTokens = state.config.customTokens
+        )
+    }
+
     fun guardAction(titleText: String, action: () -> Unit) {
-        val issues = onCheckExportIssues(listOf(titleText))
+        val summaryTexts = listOf(
+            state.config.registerLayout.pdfSummaryTitle,
+            state.config.registerLayout.pdfSummaryTemplate,
+            state.config.report33Layout.pdfSummaryTitle,
+            state.config.report33Layout.pdfSummaryTemplate
+        ).filter { it.isNotBlank() }
+        val issues = onCheckExportIssues(listOf(titleText) + summaryTexts)
         if (issues.isEmpty()) {
             action()
         } else {
@@ -122,7 +147,8 @@ fun PdfExportDialog(
                                     titleOverride = resolveTitle(registerTitleTpl),
                                     registerHeaders = state.config.registerHeaders,
                                     customRegisterColumns = state.config.customRegisterColumns,
-                                    layout = state.config.registerLayout
+                                    layout = state.config.registerLayout,
+                                    summaryText = resolveSummary(state.config.registerLayout)
                                 )
                                 PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33Pdf(
                                     date = state.date,
@@ -131,7 +157,8 @@ fun PdfExportDialog(
                                     output = out,
                                     titleOverride = resolveTitle(report33TitleTpl),
                                     extraColumns = state.config.report33ExtraColumns,
-                                    layout = state.config.report33Layout
+                                    layout = state.config.report33Layout,
+                                    summaryText = resolveSummary(state.config.report33Layout)
                                 )
                             }
                         } ?: throw IllegalStateException("Output stream unavailable")
@@ -169,7 +196,8 @@ fun PdfExportDialog(
                             titleOverride = resolveTitle(registerTitleTpl),
                             registerHeaders = state.config.registerHeaders,
                             customRegisterColumns = state.config.customRegisterColumns,
-                            layout = state.config.registerLayout
+                            layout = state.config.registerLayout,
+                            summaryText = resolveSummary(state.config.registerLayout)
                         )
                         PdfKind.REPORT_33 -> PdfReportGenerator.writeReport33PdfToCache(
                             context = context,
@@ -178,7 +206,8 @@ fun PdfExportDialog(
                             headers = state.config.report33Headers,
                             titleOverride = resolveTitle(report33TitleTpl),
                             extraColumns = state.config.report33ExtraColumns,
-                            layout = state.config.report33Layout
+                            layout = state.config.report33Layout,
+                            summaryText = resolveSummary(state.config.report33Layout)
                         )
                     }
                     FileProvider.getUriForFile(

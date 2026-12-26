@@ -111,7 +111,7 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                 options = listOf(
                     DevOptionDetail("Sirf yahi feeder (SINGLE)", "नीचे 'Kis feeder ka' से सिर्फ 1 फीडर चुनें। यह टोकन Header/Footer/Excel में कहीं भी चलता है!", "CB-1 CIL की supply = {sup_1}, remark = {rem_1}।"),
                     DevOptionDetail("Har line ka apna feeder (ROW)", "आइटम लाइन या टेबल के अंदर हर पंक्ति अपने खुद के फीडर की वैल्यू पाती है।", "33 kV या Register के कस्टम कॉलम में ऑटो वैल्यू।"),
-                    DevOptionDetail("Sabhi (ALL)", "सारे फीडरों की वैल्यू एक साथ: 'Alag line (Name: value)', 'Total', या 'Count'।", "सभी फीडरों की कुल ट्रिप गिनती।")
+                    DevOptionDetail("Sabhi (ALL) — अब Line format और Feeder filter के साथ!", "सारे फीडरों की वैल्यू एक साथ: 'Alag line', 'Total', या 'Count'। अब 'Sirf chune hue feeders' चिप्स से सिर्फ मनचाहे फीडर चुन सकते हैं और 'Line format' बॉक्स में अपना फॉर्मेट लिख सकते हैं ({name}, {cbNo}, {kv}, {value}, {feederDisplay})!", "Line format='CB-{cbNo} {name} {value}' + सिर्फ CB-1, CB-2 चुनें → सिर्फ वही 2 लाइनें नए फॉर्मेट में!")
                 )
             ),
             DevTopicBlock(
@@ -121,9 +121,34 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     DevOptionDetail("Pick (पहली वैल्यू / सभी कॉमा से / Count / Duration / Timings)", "एक फीडर में कई इवेंट हों तो क्या निकालना है।", "Count = 3, Timings = '0500 to 0520, 0800 to 0815'।"),
                     DevOptionDetail("Format (0230 / 2.30 / 150 minutes)", "अवधि को जिस रूप में दिखाना हो चुनें।", "HHMM = 0230, DOT = 2.30, MINUTES = 150।"),
                     DevOptionDetail("Fallback (Dash / Khali / Custom / Poori line hata do)", "जब आज वैल्यू खाली हो। 'Poori line hata do' (REMOVE_LINE) WhatsApp रिपोर्ट के लिए जादू जैसा है—पूरी खाली लाइन गायब!", "CB-3 में कोई घटना नहीं → {rem_3} वाली पूरी लाइन गायब!"),
-                    DevOptionDetail("Manual Input (17 टाइप) व Conditional (IF / ELSE IF)", "Manual से Inputs टैब में रोज़ भरने का फ़ॉर्म बनता है। Conditional से शर्त देखकर अलग-अलग आउटपुट निकलते हैं।", "IF usefulSupply < 2000 THEN 'LOW' ELSE 'OK'।"),
+                    DevOptionDetail("Manual Input (17 टाइप)", "Inputs टैब में रोज़ भरने का फ़ॉर्म बनता है (T/F load, Roasting, Bus Losses आदि)।", "40-MVA T/F-1 load → Number input + unit 'A'।"),
                     DevOptionDetail("Pick from Sheet + Join/Fallback Multi-source", "टेबल पर सीधे टैप करके सेल चुनें, या 2 सोर्स मिलाकर पहला नॉन-खाली उठाएँ।", "पहले Register से ढूँढो, न मिले तो Feeders से लो।")
                 )
+            ),
+            DevTopicBlock(
+                title = "4. Cross-Tab / Conditional / Comparison Rules (सभी 31 नियम — पूरी तस्वीर साफ़!)",
+                badge = "← Swipe → 3 तरह के नियम",
+                options = listOf(
+                    DevOptionDetail("समूह A — एकल (Unary) नियम (न Value बॉक्स, न Source B)", "'Data hai (not empty)' और 'Data nahi hai (empty)'। ये सिर्फ Source A को देखते हैं कि वहाँ कुछ लिखा है या खाली है।", "IF 33kV > remarks 'Data hai' → 'Remark मौजूद' ELSE 'कोई रिमार्क नहीं'।"),
+                    DevOptionDetail("समूह B — Source A बनाम Source B नियम (Value बॉक्स इसलिए नहीं दिखता!)", "Condition रो को दाईं ओर स्वाइप करें तो मिलते हैं: 'A me hai, B me NAHI', 'B me hai, A me NAHI', 'Dono me hai', 'Dono me NAHI', 'A = B', 'A != B', 'A > B', 'A >= B', 'A < B', 'A <= B', 'A contains B', 'B contains A'। इनमें Source B (दूसरी शीट/कॉलम/टोकन) खुद ही तुलना की वैल्यू है — इसलिए अलग Value बॉक्स नहीं खुलता!", "Source A: 33kV > actualSupply | Rule: 'A < B' | Source B: 33kV > scheduledSupply → कम सप्लाई पकड़ें!"),
+                    DevOptionDetail("समूह C — Source A बनाम Fixed Value नियम (Value बॉक्स खुलता है!)", "Condition रो को और दाईं ओर स्वाइप करें तो मिलते हैं: '=', '!=', 'contains', 'not contains', 'starts with', 'ends with', 'regex', 'in list (comma)', 'not in list', 'between (min..max)', '>', '>=', '<', '<=', 'count >', 'count =', 'count <'। इनमें Source B छुप जाता है और नीचे fixed Value लिखने का बॉक्स खुलता है!", "Source A: Register > usefulSupply | Rule: '<' | Value: '2200' → 'LOW SUPPLY'।"),
+                    DevOptionDetail("Source A और Source B में क्या चुनें?", "33 kV Report, Register, Events, Feeders, Meta, Token, या आपका कोई My Tab! CB (opt.) खाली छोड़ें तो ROW/सभी संदर्भ में ऑटो मैच होता है; specific CB लिखें (जैसे 9) तो सिर्फ CB-9 चेक होता है।", "Meta में allRemarks/kv132Remarks/kv33Remarks; Events में evRemark/duration; Feeders में fdRemark!"),
+                    DevOptionDetail("'+ Add Shart' + AND / OR (दोनों नियम साथ कैसे मिलाएँ?)", "अगर आप चाहते हैं 'A me hai, B me NAHI' भी चेक हो AND किसी कॉलम की वैल्यू भी 'TR' से चेक हो → Source B के नीचे '+ Add Shart' दबाएँ! Shart 1 में Source B नियम और Shart 2 में fixed Value नियम लगाएँ। ऊपर AND (सभी सच हों) या OR (कोई 1 सच हो) चुनें।", "Shart 1: actualSupply < scheduledSupply AND Shart 2: reason contains 'TR' → 'Trip Loss'!"),
+                    DevOptionDetail("'+ Add ELSE IF Branch' और THEN / ELSE आउटपुट", "कई स्तर के फैसले (जैसे 2400 = Full, 2000–2399 = Normal, वरना Critical) के लिए '+ Add ELSE IF Branch' जोड़ें। ऊपर से नीचे पहली सही ब्रांच चलती है। 'Text / {token}' से अपना टेक्स्ट/टोकन लिखें; 'Tab se live value' से सीधे किसी दूसरी शीट की लाइव वैल्यू लौटाएँ!", "IF usefulSupply = 2400 THEN 'Full' ELSE IF usefulSupply >= 2000 THEN 'OK' ELSE 'Alert'!")
+                ),
+                combos = listOf(
+                    DevComboExample(
+                        title = "उदाहरण 1: Cross-Tab तुलना (A me hai, B me NAHI)",
+                        combination = "Source A = Feeders (cbNo) | Rule = 'A me hai, B me NAHI' | Source B = 33 kV Report (remarks) | THEN = 'Clear' | ELSE = 'Check Remark'",
+                        output = "Feeders में है पर 33 kV Remarks में नहीं → 'Clear', वरना 'Check Remark'।"
+                    ),
+                    DevComboExample(
+                        title = "उदाहरण 2: 2 शीट + Fixed Value एक साथ (AND)",
+                        combination = "Shart 1: Register.usefulSupply < 2300  AND  Shart 2: Events.type = BD  THEN = 'Major BD Loss'  ELSE = 'Normal'",
+                        output = "सिर्फ जब सप्लाई 2300 से कम हो और BD इवेंट भी हो, तभी 'Major BD Loss'!"
+                    )
+                ),
+                tip = "जब भी 'A me hai, B me NAHI' जैसा नियम चुनें तो Source B का 'Col B / Token' बॉक्स खाली न छोड़ें — नीचे चिप्स से एक कॉलम ज़रूर चुनें!"
             )
         )
     )
@@ -143,14 +168,16 @@ internal fun DevanagariLayoutMyTabsBackupManual() = DevanagariManualView(
                 options = listOf(
                     DevOptionDetail("Headers (Rename / Show-Hide / Reorder)", "33 kV और Register के कॉलम का नाम, दिखाना/छुपाना और आगे-पीछे क्रम बदलें। Reg Cols व 33kV Cols से सिंक रहता है।", "जिन कॉलम की ज़रूरत नहीं उन्हें छुपा दें।"),
                     DevOptionDetail("Layout (Width / Row Height / Font / Wrap Text)", "टेबल को आरामदायक और पढ़ने लायक बनाएँ। Wrap Text ON करने पर लंबा रिमार्क 2-3 लाइन में साफ दिखता है।", "Remarks में Wrap Text ON + Font 9.5sp।"),
-                    DevOptionDetail("PDF Orientation, Heading, Notes & Totals Row", "Portrait/Landscape और हेडिंग/नोट/टोटल पंक्ति ON/OFF करें।", "Register के लिए Landscape बेस्ट है।")
+                    DevOptionDetail("PDF Orientation, Heading, Notes & Totals Row", "Portrait/Landscape और हेडिंग/नोट/टोटल पंक्ति ON/OFF करें।", "Register के लिए Landscape बेस्ट है।"),
+                    DevOptionDetail("PDF Summary Item Block (नया! Register और 33 kV PDF)", "Register या 33 kV चुनने पर नीचे Summary Heading, Source (Events / Feeders / 33 kV / Register) और Item Template भरें। PDF के अंत में साफ SUMMARY NOTES पेज अपने आप जुड़ जाता है!", "Source=Events, Item='• CB-{cbNo} {se}-{tak} {type} {evRemark}' → सारी ट्रिप बुलेट लिस्ट PDF के अंत में!")
                 )
             ),
             DevTopicBlock(
                 title = "2. My Tabs (अपने खुद के नए टैब बनाएँ)",
-                badge = "डायनामिक शीट बिल्डर",
+                badge = "डायनामिक शीट बिल्डर + WhatsApp Text Export",
                 options = listOf(
                     DevOptionDetail("नया टैब + Icon + Columns", "अपनी लॉगबुक के लिए अलग शीट बनाएँ (जैसे 'Shift Duty', 'Battery Log', 'Transformer Load')।", "कॉलम जोड़ें: Shift, Operator, Voltage, Remark।"),
+                    DevOptionDetail("WhatsApp Text Export (Item Template) + 'Text' बटन!", "Custom Tab सेटिंग्स में Export Header, Item Template और Separator सेट करें। अब उस टैब में ऊपर 'Text' बटन दबाते ही सारी पंक्तियाँ WhatsApp-ready लिस्ट बनकर दिखेंगी और 1 टैप में कॉपी हो जाएँगी!", "Header='*Shift Log*', Item='{rowIndex}. {operator} - {voltage}' → 1 टैप में कॉपी!") ,
                     DevOptionDetail("Fill Column / Open Tab / Text Tpl व Token लिंक", "Custom Tab के हर कॉलम को सीधे Text Tpl सोर्स और Tokens में उपयोग कर सकते हैं।", "Shift टैब से {operator_name} सीधे WhatsApp Header में!")
                 )
             ),

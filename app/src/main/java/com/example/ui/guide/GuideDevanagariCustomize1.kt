@@ -81,6 +81,7 @@ internal fun DevanagariUniversalRemarksManual() = DevanagariManualView(
                     DevOptionDetail("Feeder line prefix", "हर फीडर की लाइन के आगे क्या लगे। खाली छोड़ने पर सिर्फ घटना की लाइन आती है।", "'{feeder} ({kv}kV, CB-{cb}): ' → 'PTPJV (132kV, CB-72): 1230 to 1300 trip'।"),
                     DevOptionDetail("Phrase sep & Feeder sep", "Phrase sep एक फीडर की दो घटनाओं के बीच लगता है; Feeder sep दो अलग फीडरों के बीच।", "Phrase sep='\\n' → हर घटना नई लाइन पर।"),
                     DevOptionDetail("No-event fallback", "जब किसी फीडर में आज कोई घटना न हो। खाली रखने से कुछ नहीं आएगा।", "'Nil' लिखने पर बिना घटना वाले फीडर में 'Nil' दिखेगा।"),
+                    DevOptionDetail("Per-kV Line Format (132 / 33 / Other kV अलग फॉर्मेट!)", "हर वोल्टेज ग्रुप की लाइन का अलग स्टाइल सेट करें (खाली = ऊपर वाला Prefix)। प्लेसहोल्डर: {feeder}, {cb}, {kv}, {remark}।", "132 kV: 'CB NO {cb} {feeder} - {remark}' और 33 kV: 'CB-{cb} {feeder}: {remark}'!"),
                     DevOptionDetail("Summary Tokens (Header / Footer / Item / Excel / Meta)", "{allRemarks} (सब), {kv132Remarks} (सिर्फ 132), {kv33Remarks} (सिर्फ 33), {otherKvRemarks} (11/220/बाकी)।", "Text Tpl के Header या Footer में {kv132Remarks} सीधे चलता है।"),
                     DevOptionDetail("Row-only Tokens (Header/Footer में नहीं चलते!)", "{fdRemark} (Feeders Item line या Single Token: Feeders → Feeder Remark) और {evRemark} (Events Item line या Events Token)।", "सिर्फ 1 फीडर के लिए Tokens → Feeders → Feeder Remark → Sirf yahi feeder!")
                 ),
@@ -109,17 +110,33 @@ internal fun DevanagariTextTplManual() = DevanagariManualView(
                 badge = "डेटा कहाँ से उठाएं",
                 options = listOf(
                     DevOptionDetail("New / Copy / Delete", "सुबह की रिपोर्ट, 132 kV समरी, और छोटी अलर्ट के अलग-अलग टेम्पलेट सेव रखें।", "'Copy' से पुराने जैसा नया टेम्पलेट 1 सेकंड में बन जाता है।"),
-                    DevOptionDetail("Sources (एक या एक से अधिक)", "33 kV Report, Register, Events, Feeders, Inputs, Tokens, Meta या My Tabs चुनें। कई चुनने पर सभी के प्लेसहोल्डर जुड़ जाते हैं।", "Events + Feeders साथ चुनने पर {evCbNo}, {evRemark} और {kv} एक साथ चलेंगे।"),
-                    DevOptionDetail("Header (ऊपर का हिस्सा)", "रिपोर्ट में सिर्फ 1 बार सबसे ऊपर छपता है। इसमें {date}, {totalRows}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} और आपके सभी Custom Tokens चलते हैं।", "'*Supply Report*\n*Date: {date}*'।"),
-                    DevOptionDetail("Item Line (लूप हिस्सा)", "हर पंक्ति के लिए दोहराया जाता है। खाली छोड़ दें तो केवल Header + Footer छपता है (कस्टम फिक्स्ड WhatsApp फॉर्मेट के लिए बेस्ट!)।", "'CB-{cbNo} {feederName} {usefulSupply}\\n{fdRemark}'।"),
-                    DevOptionDetail("Item Separator & Footer", "हर आइटम के बीच गैप (जैसे \\n या \\n\\n) और रिपोर्ट के अंत में 1 बार छपने वाला हिस्सा।", "Footer में T/F लोड, Roasting और Bus Losses के टोकन रखें।")
+                    DevOptionDetail("Primary row chunein (लूप किसके अनुसार चलेगा)", "अब Primary बदलने के लिए अलग साफ़ चिप लाइन है! जिस चिप पर टैप करेंगे, तुरंत वही Primary बन जाएगा और Item Template उसी की हर पंक्ति पर चलेगा। पहले से Linked सोर्स Primary बनाने पर पुराना Primary अपने आप Linked में चला जाता है (कुछ लॉस्ट नहीं होता)।", "Feeders पर टैप → Item Template Feeders की हर पंक्ति पर चलेगा; 33 kV Report पर टैप → 33 kV Report की हर पंक्ति पर!"),
+                    DevOptionDetail("Linked sources (CB नंबर से जुड़ने वाले एक्स्ट्रा सोर्स)", "Primary के अलावा जिन टैब का डेटा चाहिए उन्हें दूसरी चिप लाइन में चुनें। हर Row अपने CB नंबर से जुड़ती है। {feederDisplay} के लिए 33 kV Report (Primary या Linked) चुना होना ज़रूरी है।", "Primary = Feeders + Linked = 33 kV Report → {kv}, {fdRemark} और {feederDisplay} एक साथ उपलब्ध!"),
+                    DevOptionDetail("Header Template (ऊपर का हिस्सा)", "रिपोर्ट में सिर्फ 1 बार सबसे ऊपर छपता है। इसमें {date}, {totalRows}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} और आपके सभी Custom Tokens चलते हैं।", "'*Supply Report*\n*Date: {date}*'।"),
+                    DevOptionDetail("Item Template (लूप हिस्सा)", "चुने गए Primary सोर्स की हर पंक्ति के लिए दोहराया जाता है। खाली छोड़ दें तो केवल Header + Extra Sections + Footer छपता है।", "'CB-{cbNo} {feederName} {usefulSupply}\\n{fdRemark}'।"),
+                    DevOptionDetail("Item Separator & Footer Template", "हर आइटम के बीच गैप (जैसे \\n या \\n\\n) और रिपोर्ट के अंत में 1 बार छपने वाला हिस्सा।", "Footer में T/F लोड, Roasting और Bus Losses के टोकन रखें।")
                 )
             ),
             DevTopicBlock(
-                title = "2. Skip Row (IF), REPLACE() और वन-टैप चिप्स",
+                title = "2. Extra Item Sections (एक ही रिपोर्ट में कई अलग-अलग सेक्शन!)",
+                badge = "नया! मल्टी-सेक्शन रिपोर्ट",
+                options = listOf(
+                    DevOptionDetail("Add Extra Item Section", "अब 1 ही Text Tpl के अंदर 2, 3 या उससे ज़्यादा अलग Item Template सेक्शन जोड़ सकते हैं—हर सेक्शन का अपना Heading, Source, Item Template, Separator और Include Filter होता है!", "Section 1: 33 kV Feeders (kv = 33) | Section 2: Transformers (name contains MVA) | Section 3: 132 kV Lines (cbNo in list 72,74)!"),
+                    DevOptionDetail("Include Filter + Skip Row (22 प्रैक्टिकल फ़िल्टर!)", "अब हर सेक्शन में Include Filter और Skip Row दोनों हैं: =, !=, >, >=, <, <=, between, not between, contains, not contains, starts with, ends with, in list, not in list, regex, empty, not empty, 0 / NIL, not 0 / NIL, is number, not number।", "Field='usefulSupply', Op='between', Value='1800..2359' | Field='cbNo', Op='in list', Value='72,74' | Op='0 / NIL' से खाली/NIL/Free हटाएँ!")
+                ),
+                combos = listOf(
+                    DevComboExample(
+                        title = "पूरी सुबह की WhatsApp रिपोर्ट 1 ही टेम्पलेट से",
+                        combination = "Header (Date) + Main Item (33 kV Feeders) + Extra Section 1 (Transformers) + Extra Section 2 (132 kV Lines CB 72,74) + Footer (Losses/Roasting)",
+                        output = "बिना कॉपी-पेस्ट के पूरा WhatsApp मैसेज अलग-अलग फॉर्मेट में 1 क्लिक में तैयार!"
+                    )
+                )
+            ),
+            DevTopicBlock(
+                title = "3. Skip Row (IF), REPLACE() और वन-टैप चिप्स",
                 badge = "एडवांस कंट्रोल",
                 options = listOf(
-                    DevOptionDetail("Skip Row शर्त (Field + Operator + Value)", "जिस पंक्ति पर शर्त सही हो, वह टेक्स्ट रिपोर्ट से बाहर हो जाती है। Operators: empty, not_empty, eq (=), neq (!=), gt (>), lt (<), contains।", "Skip: kv neq 132 → सिर्फ 132 kV फीडर ही रिपोर्ट में आएंगे!"),
+                    DevOptionDetail("Skip Row शर्त (22 फ़िल्टर)", "जिस पंक्ति पर शर्त सही हो, वह मुख्य Item से बाहर हो जाती है (ऊपर दिए गए सभी 22 ऑपरेटर उपलब्ध हैं)।", "Skip: actualSupply '0 / NIL' → बिना सप्लाई वाले Free फीडर अपने आप हटें!"),
                     DevOptionDetail("{=REPLACE(text, old, new)}", "किसी टोकन के अंदर का शब्द/चिह्न बदलकर छापने के लिए।", "{=REPLACE(remarks, 'trip', 'TR')} → 'trip' की जगह 'TR' दिखेगा।"),
                     DevOptionDetail("Header/Footer के नीचे वन-टैप चिप्स", "{date}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} एक टैप में जुड़ जाते हैं।", "टाइपिंग की गलती शून्य।")
                 ),

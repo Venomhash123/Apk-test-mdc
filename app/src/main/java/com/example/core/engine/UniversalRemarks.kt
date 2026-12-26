@@ -375,8 +375,33 @@ object UniversalRemarksEngine {
             val combined = listOf(eventsText, feedNote).filter { it.isNotEmpty() }.joinToString(" ")
             val finalRemark = combined.ifEmpty { remarksTemplates.universalEmptyText.trim() }
 
+            val perKvTpl = when (kv) {
+                "132" -> remarksTemplates.kv132LineTemplate.trim()
+                "33" -> remarksTemplates.kv33LineTemplate.trim()
+                else -> remarksTemplates.otherKvLineTemplate.trim()
+            }
             val line = if (finalRemark.isEmpty()) {
                 ""
+            } else if (perKvTpl.isNotEmpty()) {
+                val withRemark = perKvTpl.replace(Regex("\\{remark\\}", RegexOption.IGNORE_CASE), finalRemark)
+                val formatted = formatRemarkTemplate(
+                    template = withRemark,
+                    seHHMM = "",
+                    takHHMM = "",
+                    seMin = 0,
+                    takMin = 0,
+                    flag = "",
+                    side = SideCode.NONE,
+                    rawSide = "",
+                    typeCode = "",
+                    cbNo = cbNo,
+                    feederName = feederName,
+                    kv = kv,
+                    dropdowns = dropdowns,
+                    customPlaceholders = remarksTemplates.customPlaceholders
+                )
+                if (perKvTpl.contains("{remark}", ignoreCase = true)) formatted
+                else if (formatted.isEmpty()) finalRemark else "$formatted $finalRemark"
             } else if (remarksTemplates.universalPrefixTemplate.isBlank()) {
                 finalRemark
             } else {

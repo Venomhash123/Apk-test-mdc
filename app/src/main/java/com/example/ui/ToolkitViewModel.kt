@@ -445,11 +445,21 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             feedersExtraColumns = state.config.feedersExtraColumns,
             report33ExtraColumns = state.config.report33ExtraColumns
         )
+        val secTexts = tpl.extraSections.flatMap { listOf(it.title, it.itemTemplate) }
+        val allBuiltIns = tpl.extraSections.fold(builtIns) { acc, sec ->
+            acc + HealthInspector.validPlaceholdersForSources(
+                sources = listOf(sec.source),
+                customTabs = state.config.customTabs,
+                eventsExtraColumns = state.config.eventsExtraColumns,
+                feedersExtraColumns = state.config.feedersExtraColumns,
+                report33ExtraColumns = state.config.report33ExtraColumns
+            )
+        }
         return TokenEngine.validateBeforeExport(
-            textsToScan = listOf(tpl.headerTemplate, tpl.itemTemplate, tpl.footerTemplate),
+            textsToScan = listOf(tpl.headerTemplate, tpl.itemTemplate, tpl.footerTemplate) + secTexts,
             tokens = state.config.customTokens,
             context = buildTokenContext(state),
-            builtInKeysLower = builtIns
+            builtInKeysLower = allBuiltIns
         )
     }
 
@@ -459,13 +469,16 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         val ruleTpls = rt.customRules.filter { it.enabled }.map { it.template }
         val customColTexts = state.config.customRegisterColumns.filter { it.visible }.map { it.staticText }
         return TokenEngine.validateBeforeExport(
-            textsToScan = listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged, rt.universalPrefixTemplate) +
-                ruleTpls + customColTexts + extraTexts,
+            textsToScan = listOf(
+                rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged,
+                rt.universalPrefixTemplate,
+                rt.kv132LineTemplate, rt.kv33LineTemplate, rt.otherKvLineTemplate
+            ) + ruleTpls + customColTexts + extraTexts,
             tokens = state.config.customTokens,
             context = buildTokenContext(state),
             builtInKeysLower = setOf(
                 "range", "se", "tak", "dur", "flagfull", "flag",
-                "sideend", "side", "typefull", "type", "cb", "feeder", "kv",
+                "sideend", "side", "typefull", "type", "cb", "feeder", "kv", "remark",
                 "remarkse", "remarktak", "remarkdur", "remarkflag",
                 "remarkside", "remarktype", "remarkkv",
                 "date", "totalrows"
@@ -1122,18 +1135,41 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         val ref = "{${tokenKey.trim()}}"
         val places = ArrayList<String>()
         for (tpl in state.config.effectiveTextTemplates()) {
+            val inSec = tpl.extraSections.any {
+                it.title.contains(ref, ignoreCase = true) || it.itemTemplate.contains(ref, ignoreCase = true)
+            }
             if (tpl.headerTemplate.contains(ref, ignoreCase = true) ||
                 tpl.itemTemplate.contains(ref, ignoreCase = true) ||
-                tpl.footerTemplate.contains(ref, ignoreCase = true)
+                tpl.footerTemplate.contains(ref, ignoreCase = true) ||
+                inSec
             ) {
                 places.add("Text Report: ${tpl.name.ifBlank { tpl.id }}")
             }
         }
         val rt = state.config.remarksTemplates
-        if (listOf(rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged)
-                .any { it.contains(ref, ignoreCase = true) }
+        if (listOf(
+                rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged,
+                rt.universalPrefixTemplate, rt.kv132LineTemplate, rt.kv33LineTemplate, rt.otherKvLineTemplate
+            ).any { it.contains(ref, ignoreCase = true) }
         ) {
             places.add("Remarks template")
+        }
+        if (state.config.registerLayout.pdfSummaryTitle.contains(ref, ignoreCase = true) ||
+            state.config.registerLayout.pdfSummaryTemplate.contains(ref, ignoreCase = true)
+        ) {
+            places.add("Register PDF Summary")
+        }
+        if (state.config.report33Layout.pdfSummaryTitle.contains(ref, ignoreCase = true) ||
+            state.config.report33Layout.pdfSummaryTemplate.contains(ref, ignoreCase = true)
+        ) {
+            places.add("33 kV PDF Summary")
+        }
+        for (tab in state.config.customTabs) {
+            if (tab.exportHeader.contains(ref, ignoreCase = true) ||
+                tab.exportItemTemplate.contains(ref, ignoreCase = true)
+            ) {
+                places.add("My Tab export: ${tab.name.ifBlank { tab.id }}")
+            }
         }
         for (rule in rt.customRules) {
             if (rule.template.contains(ref, ignoreCase = true)) {
@@ -1158,7 +1194,8 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         for (other in state.config.customTokens) {
             if (other.key.equals(tokenKey, ignoreCase = true)) continue
             if (other.value.contains(ref, ignoreCase = true) ||
-                other.spec?.fallbackText?.contains(ref, ignoreCase = true) == true
+                other.spec?.fallbackText?.contains(ref, ignoreCase = true) == true ||
+                other.spec?.lineTemplate?.contains(ref, ignoreCase = true) == true
             ) {
                 places.add("Token {${other.key}}")
             }

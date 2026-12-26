@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -479,6 +481,104 @@ fun TableLayoutEditor(
                         .weight(0.6f)
                         .testTag("cust_layout_w_$key")
                 )
+            }
+        }
+
+        if (target == "register" || target == "report33") {
+            item {
+                Spacer(Modifier.size(4.dp))
+                HorizontalDivider(color = extra.gridBorder)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, extra.gridBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "PDF Summary Item Block (optional)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "PDF ke end me har event/feeder/row ki formatted summary list print karein (khali = band).",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = layout.pdfSummaryTitle,
+                            onValueChange = { onUpdate(layout.copy(pdfSummaryTitle = it)) },
+                            label = { Text("Summary heading (e.g. Feeder Trips Summary)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cust_layout_pdf_sum_title")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf(
+                                "events" to "Events",
+                                "feeders" to "Feeders",
+                                "report33" to "33 kV",
+                                "register" to "Register"
+                            ).forEach { (k, lbl) ->
+                                FilterChip(
+                                    selected = layout.pdfSummarySource.ifBlank { "events" }.equals(k, true),
+                                    onClick = { onUpdate(layout.copy(pdfSummarySource = k)) },
+                                    label = { Text(lbl, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = layout.pdfSummaryTemplate,
+                            onValueChange = { onUpdate(layout.copy(pdfSummaryTemplate = it)) },
+                            label = { Text("Item template (e.g. • CB-{cbNo} {se}-{tak} {type} {evRemark})") },
+                            minLines = 2,
+                            maxLines = 5,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cust_layout_pdf_sum_tpl")
+                        )
+                        Text(
+                            text = "Include filter (optional — 22 filters):",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = layout.pdfSummaryFilterField,
+                            onValueChange = { onUpdate(layout.copy(pdfSummaryFilterField = it)) },
+                            label = { Text("Filter field (e.g. kv, type, cbNo, usefulSupply)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            com.example.core.engine.ROW_FILTER_OPS.forEach { (opKey, lbl) ->
+                                FilterChip(
+                                    selected = layout.pdfSummaryFilterOp.equals(opKey, true),
+                                    onClick = { onUpdate(layout.copy(pdfSummaryFilterOp = opKey)) },
+                                    label = { Text(lbl, fontSize = 10.sp) }
+                                )
+                            }
+                        }
+                        if (com.example.core.engine.rowFilterOpNeedsValue(layout.pdfSummaryFilterOp)) {
+                            OutlinedTextField(
+                                value = layout.pdfSummaryFilterValue,
+                                onValueChange = { onUpdate(layout.copy(pdfSummaryFilterValue = it)) },
+                                label = { Text("Filter value (between: 1800..2359 | list: 72,74)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
             }
         }
     }

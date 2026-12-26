@@ -132,7 +132,24 @@ data class RemarksTemplateConfig(
     val universalPrefixTemplate: String = "{feeder} (CB-{cb}): ",
     val universalRowSeparator: String = "\n",
     val universalSkipTypes: List<String> = emptyList(),
-    val universalSortOrder: String = "TIME" // "TIME", "REVERSE", "TYPE"
+    val universalSortOrder: String = "TIME", // "TIME", "REVERSE", "TYPE"
+    val kv132LineTemplate: String = "",
+    val kv33LineTemplate: String = "",
+    val otherKvLineTemplate: String = ""
+)
+
+data class TextTemplateSection(
+    val id: String,
+    val title: String = "",
+    val source: String = "report33",
+    val itemTemplate: String = "",
+    val itemSeparator: String = "\n",
+    val filterField: String = "",
+    val filterOp: String = "",
+    val filterValue: String = "",
+    val skipField: String = "",
+    val skipOp: String = "",
+    val skipValue: String = ""
 )
 
 data class TextTemplateConfig(
@@ -147,7 +164,8 @@ data class TextTemplateConfig(
     val skipField: String = "",
     val skipOp: String = "",
     val skipValue: String = "",
-    val sources: List<String> = emptyList()
+    val sources: List<String> = emptyList(),
+    val extraSections: List<TextTemplateSection> = emptyList()
 ) {
     fun effectiveSources(): List<String> {
         val cleaned = sources.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
@@ -250,7 +268,13 @@ data class TableLayoutConfig(
     val pdfOrientation: String = "landscape",
     val pdfMarginPt: Int = 24,
     val pdfFontSizeSp: Float = 0f,
-    val columnOrder: List<String> = emptyList()
+    val columnOrder: List<String> = emptyList(),
+    val pdfSummaryTitle: String = "",
+    val pdfSummarySource: String = "",
+    val pdfSummaryTemplate: String = "",
+    val pdfSummaryFilterField: String = "",
+    val pdfSummaryFilterOp: String = "",
+    val pdfSummaryFilterValue: String = ""
 )
 
 enum class ExtraTarget(val raw: String, val label: String) {
@@ -488,7 +512,10 @@ data class CustomTabConfig(
     val columns: List<ExtraColumnConfig> = emptyList(),
     val highlightRules: List<HighlightRuleConfig> = emptyList(),
     val buttons: List<CustomTabButtonConfig> = emptyList(),
-    val extraJson: Map<String, String> = emptyMap()
+    val extraJson: Map<String, String> = emptyMap(),
+    val exportHeader: String = "",
+    val exportItemTemplate: String = "",
+    val exportSeparator: String = "\n"
 )
 
 data class CustomTabRow(
@@ -592,7 +619,9 @@ data class TokenSpec(
     val extraJson: Map<String, String> = emptyMap(),
     val extraSources: List<TokenSourceRef> = emptyList(),
     val combineSources: String = "fallback",
-    val sourcesSeparator: String = ", "
+    val sourcesSeparator: String = ", ",
+    val lineTemplate: String = "",
+    val selectedCbFilter: List<String> = emptyList()
 )
 
 enum class ManualInputType(val raw: String, val label: String, val hint: String) {

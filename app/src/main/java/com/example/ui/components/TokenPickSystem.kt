@@ -580,6 +580,8 @@ fun TokenCreateDialog(
     var extraSources by remember { mutableStateOf(initialToken?.spec?.extraSources.orEmpty()) }
     var combineSources by remember { mutableStateOf(initialToken?.spec?.combineSources ?: "fallback") }
     var sourcesSeparator by remember { mutableStateOf(initialToken?.spec?.sourcesSeparator ?: ", ") }
+    var lineTemplate by remember { mutableStateOf(initialToken?.spec?.lineTemplate.orEmpty()) }
+    var selectedCbFilter by remember { mutableStateOf(initialToken?.spec?.selectedCbFilter?.toSet().orEmpty()) }
     var staticValue by remember { mutableStateOf(initialToken?.value.orEmpty()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -615,7 +617,9 @@ fun TokenCreateDialog(
         fallbackText = fallbackText,
         extraSources = extraSources,
         combineSources = combineSources,
-        sourcesSeparator = sourcesSeparator
+        sourcesSeparator = sourcesSeparator,
+        lineTemplate = if (scope == TokenScope.ALL && combine == TokenCombine.PER_LINE) lineTemplate else "",
+        selectedCbFilter = if (scope == TokenScope.ALL) selectedCbFilter.toList() else emptyList()
     )
     val candidate = CustomTokenConfig(
         id = initialToken?.id ?: "tok-${System.currentTimeMillis()}-${keyText.hashCode()}",
@@ -891,6 +895,65 @@ fun TokenCreateDialog(
                                 onClick = { combine = TokenCombine.COUNT },
                                 label = { Text("Count", fontSize = 11.sp) }
                             )
+                        }
+                        if (!isCustomTabPicked && feeders.isNotEmpty()) {
+                            SectionLabel("Sirf chune hue feeders (khali = sabhi)")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selectedCbFilter.isEmpty(),
+                                    onClick = { selectedCbFilter = emptySet() },
+                                    label = { Text("Sabhi", fontSize = 10.5.sp) }
+                                )
+                                feeders.filter { it.cbNo.isNotBlank() }.forEach { fd ->
+                                    val cb = fd.cbNo.trim()
+                                    val isOn = selectedCbFilter.any { it.equals(cb, true) || it.equals(fd.id, true) }
+                                    val lbl = "${fd.name.ifBlank { "CB-$cb" }} ($cb)"
+                                    FilterChip(
+                                        selected = isOn,
+                                        onClick = {
+                                            selectedCbFilter = if (isOn) {
+                                                selectedCbFilter.filterNot { it.equals(cb, true) || it.equals(fd.id, true) }.toSet()
+                                            } else {
+                                                selectedCbFilter + cb
+                                            }
+                                        },
+                                        label = { Text(lbl, fontSize = 10.5.sp, maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+                        if (combine == TokenCombine.PER_LINE) {
+                            OutlinedTextField(
+                                value = lineTemplate,
+                                onValueChange = { lineTemplate = it },
+                                label = { Text("Line format (optional, khali = Name: value)") },
+                                placeholder = { Text("e.g. CB-{cbNo} {name} {value}") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("token_line_template_input")
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                listOf("{name}", "{cbNo}", "{kv}", "{value}", "{feederDisplay}").forEach { ph ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            lineTemplate = if (lineTemplate.isEmpty()) ph else "$lineTemplate $ph"
+                                        },
+                                        label = { Text(ph, fontFamily = JetBrainsMonoFont, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

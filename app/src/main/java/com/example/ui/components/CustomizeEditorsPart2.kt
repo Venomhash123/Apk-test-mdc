@@ -84,16 +84,7 @@ private val TEXT_SOURCES = listOf(
     "meta" to "Meta"
 )
 
-private val SKIP_OPS = listOf(
-    "" to "None",
-    "eq" to "=",
-    "neq" to "not =",
-    "gt" to ">",
-    "lt" to "<",
-    "empty" to "empty",
-    "not_empty" to "not empty",
-    "contains" to "contains"
-)
+private val SKIP_OPS = com.example.core.engine.ROW_FILTER_OPS
 
 private enum class RemarkFieldTarget(val label: String) {
     TR("TR"),
@@ -602,50 +593,95 @@ fun TextTemplateEditor(
                 }
             }
             val selectedSources = active.effectiveSources()
+            val primaryKey = selectedSources.first()
+            val linkedKeys = selectedSources.drop(1)
             val labelByKey = remember(allSourceOptions) {
                 allSourceOptions.associate { (k, v) -> k.lowercase() to v }
             }
-            val primaryLabel = labelByKey[selectedSources.first().lowercase()] ?: selectedSources.first()
-            val linkedLabels = selectedSources.drop(1).map { labelByKey[it.lowercase()] ?: it }
+            val primaryLabel = labelByKey[primaryKey.lowercase()] ?: primaryKey
+            val linkedLabels = linkedKeys.map { labelByKey[it.lowercase()] ?: it }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Data sources (multiple chunein)",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (linkedLabels.isEmpty()) {
-                        "Primary row: $primaryLabel"
-                    } else {
-                        "Primary row: $primaryLabel · Linked: ${linkedLabels.joinToString(", ")}"
-                    },
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    allSourceOptions.forEach { (key, lbl) ->
-                        val isSelected = selectedSources.any { it.equals(key, ignoreCase = true) }
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                val next = if (isSelected) {
-                                    if (selectedSources.size > 1) {
-                                        selectedSources.filterNot { it.equals(key, ignoreCase = true) }
-                                    } else {
-                                        selectedSources
+                    Text(
+                        text = if (linkedLabels.isEmpty()) {
+                            "Primary row: $primaryLabel"
+                        } else {
+                            "Primary row: $primaryLabel · Linked: ${linkedLabels.joinToString(", ")}"
+                        },
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Primary row chunein (Item Template iske har row par chalega):",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("cust_txt_primary_row"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        allSourceOptions.forEach { (key, lbl) ->
+                            val isPrimary = primaryKey.equals(key, ignoreCase = true)
+                            FilterChip(
+                                selected = isPrimary,
+                                onClick = {
+                                    if (!isPrimary) {
+                                        val alreadyLinked = linkedKeys.any { it.equals(key, ignoreCase = true) }
+                                        val next = if (alreadyLinked) {
+                                            listOf(key) + selectedSources.filterNot { it.equals(key, ignoreCase = true) }
+                                        } else {
+                                            listOf(key) + linkedKeys
+                                        }
+                                        commitActive(active.copy(source = next.first(), sources = next))
                                     }
-                                } else {
-                                    selectedSources + key
-                                }
-                                commitActive(active.copy(source = next.first(), sources = next))
-                            },
-                            label = { Text(lbl, fontSize = 11.sp) }
-                        )
+                                },
+                                label = { Text(lbl, fontSize = 11.sp) },
+                                modifier = Modifier.testTag("cust_txt_primary_${key.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Linked sources (optional — CB number se saath jodein):",
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("cust_txt_linked_sources"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        allSourceOptions
+                            .filterNot { (key, _) -> primaryKey.equals(key, ignoreCase = true) }
+                            .forEach { (key, lbl) ->
+                                val isLinked = linkedKeys.any { it.equals(key, ignoreCase = true) }
+                                FilterChip(
+                                    selected = isLinked,
+                                    onClick = {
+                                        val updatedLinked = if (isLinked) {
+                                            linkedKeys.filterNot { it.equals(key, ignoreCase = true) }
+                                        } else {
+                                            linkedKeys + key
+                                        }
+                                        val next = listOf(primaryKey) + updatedLinked
+                                        commitActive(active.copy(source = next.first(), sources = next))
+                                    },
+                                    label = { Text(lbl, fontSize = 11.sp) },
+                                    modifier = Modifier.testTag("cust_txt_linked_${key.lowercase()}")
+                                )
+                            }
                     }
                 }
             }
@@ -812,14 +848,11 @@ fun TextTemplateEditor(
                             )
                         }
                     }
-                    if (active.skipOp.isNotBlank() &&
-                        !active.skipOp.equals("empty", true) &&
-                        !active.skipOp.equals("not_empty", true)
-                    ) {
+                    if (com.example.core.engine.rowFilterOpNeedsValue(active.skipOp)) {
                         OutlinedTextField(
                             value = active.skipValue,
                             onValueChange = { commitActive(active.copy(skipValue = it)) },
-                            label = { Text("Value") },
+                            label = { Text("Value (between: 1800..2359 | list: 72,74)") },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -828,6 +861,17 @@ fun TextTemplateEditor(
                     }
                 }
             }
+        }
+        item {
+            TextTemplateExtraSectionsCard(
+                sections = active.extraSections,
+                baseSources = TEXT_SOURCES,
+                customTabs = customTabs,
+                placeholdersFor = ::sourcePlaceholdersList,
+                onChange = { nextSections ->
+                    commitActive(active.copy(extraSections = nextSections))
+                }
+            )
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

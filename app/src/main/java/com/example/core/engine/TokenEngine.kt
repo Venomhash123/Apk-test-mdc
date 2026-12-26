@@ -909,10 +909,19 @@ object TokenEngine {
             .sortedWith { a, b -> compareCb(a.cbNo, b.cbNo) }
 
         val src = spec.source.uppercase()
-        val targetFeeders = if (src == TokenSources.REPORT33) {
-            sortedFeeders.filter { f -> context.report33Rows.any { compareCb(it.cbNo, f.cbNo) == 0 } }
+        val cbFiltered = if (spec.selectedCbFilter.isNotEmpty()) {
+            sortedFeeders.filter { f ->
+                spec.selectedCbFilter.any { filt ->
+                    filt.equals(f.id, ignoreCase = true) || compareCb(filt, f.cbNo) == 0
+                }
+            }
         } else {
             sortedFeeders
+        }
+        val targetFeeders = if (src == TokenSources.REPORT33) {
+            cbFiltered.filter { f -> context.report33Rows.any { compareCb(it.cbNo, f.cbNo) == 0 } }
+        } else {
+            cbFiltered
         }
 
         val perFeederValues = ArrayList<Pair<FeederRow, String>>()
@@ -964,9 +973,23 @@ object TokenEngine {
                 if (perFeederValues.isEmpty()) {
                     return missing(token, spec, label, "Koi matching value nahi mili", context, allTokensByKey, rowFeederId, rowCbNo, visiting)
                 }
+                val tpl = spec.lineTemplate.trim()
                 perFeederValues.joinToString("\n") { (f, v) ->
                     val name = f.name.trim().ifEmpty { "CB-${f.cbNo.trim()}" }
-                    "$name: $v"
+                    val cb = f.cbNo.trim()
+                    val kv = f.kv.trim()
+                    if (tpl.isEmpty()) {
+                        "$name: $v"
+                    } else {
+                        tpl
+                            .replace("{feederDisplay}", "$name, (CB-$cb)", ignoreCase = true)
+                            .replace("{name}", name, ignoreCase = true)
+                            .replace("{feeder}", name, ignoreCase = true)
+                            .replace("{cbNo}", cb, ignoreCase = true)
+                            .replace("{cb}", cb, ignoreCase = true)
+                            .replace("{kv}", kv, ignoreCase = true)
+                            .replace("{value}", v, ignoreCase = true)
+                    }
                 }
             }
         }

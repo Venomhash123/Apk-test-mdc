@@ -294,6 +294,40 @@ fun UniversalRemarksSettingsSection(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                Text(
+                    text = "Per-kV Line Format (optional — khali = upar wala Prefix). Placeholders: {feeder}, {cb}, {kv}, {remark}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = templates.kv132LineTemplate,
+                    onValueChange = { onUpdate(templates.copy(kv132LineTemplate = it)) },
+                    label = { Text("132 kV line format (e.g. CB NO {cb} {feeder} - {remark})", fontSize = 10.sp) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ur_kv132_line_tpl")
+                )
+                OutlinedTextField(
+                    value = templates.kv33LineTemplate,
+                    onValueChange = { onUpdate(templates.copy(kv33LineTemplate = it)) },
+                    label = { Text("33 kV line format (e.g. CB-{cb} {feeder}: {remark})", fontSize = 10.sp) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ur_kv33_line_tpl")
+                )
+                OutlinedTextField(
+                    value = templates.otherKvLineTemplate,
+                    onValueChange = { onUpdate(templates.copy(otherKvLineTemplate = it)) },
+                    label = { Text("Other kV line format (11/220 etc.)", fontSize = 10.sp) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ur_other_kv_line_tpl")
+                )
+
                 // Copyable output tokens (clearly separated by where they work)
                 Text(
                     text = "Summary tokens — Header / Footer / Item / Excel / Meta token (tap karke copy karein):",

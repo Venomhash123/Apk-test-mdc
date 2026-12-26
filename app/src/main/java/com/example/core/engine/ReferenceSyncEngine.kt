@@ -56,14 +56,30 @@ object ReferenceSyncEngine {
             headerTemplate = renameTokenKeyInText(config.textTemplate.headerTemplate, oldClean, newClean),
             itemTemplate = renameTokenKeyInText(config.textTemplate.itemTemplate, oldClean, newClean),
             footerTemplate = renameTokenKeyInText(config.textTemplate.footerTemplate, oldClean, newClean),
-            skipCondition = renameTokenKeyInText(config.textTemplate.skipCondition, oldClean, newClean)
+            skipCondition = renameTokenKeyInText(config.textTemplate.skipCondition, oldClean, newClean),
+            extraSections = config.textTemplate.extraSections.map { sec ->
+                sec.copy(
+                    title = renameTokenKeyInText(sec.title, oldClean, newClean),
+                    itemTemplate = renameTokenKeyInText(sec.itemTemplate, oldClean, newClean),
+                    filterValue = renameTokenKeyInText(sec.filterValue, oldClean, newClean),
+                    skipValue = renameTokenKeyInText(sec.skipValue, oldClean, newClean)
+                )
+            }
         )
         val updatedTextTemplates = config.textTemplates.map { tpl ->
             tpl.copy(
                 headerTemplate = renameTokenKeyInText(tpl.headerTemplate, oldClean, newClean),
                 itemTemplate = renameTokenKeyInText(tpl.itemTemplate, oldClean, newClean),
                 footerTemplate = renameTokenKeyInText(tpl.footerTemplate, oldClean, newClean),
-                skipCondition = renameTokenKeyInText(tpl.skipCondition, oldClean, newClean)
+                skipCondition = renameTokenKeyInText(tpl.skipCondition, oldClean, newClean),
+                extraSections = tpl.extraSections.map { sec ->
+                    sec.copy(
+                        title = renameTokenKeyInText(sec.title, oldClean, newClean),
+                        itemTemplate = renameTokenKeyInText(sec.itemTemplate, oldClean, newClean),
+                        filterValue = renameTokenKeyInText(sec.filterValue, oldClean, newClean),
+                        skipValue = renameTokenKeyInText(sec.skipValue, oldClean, newClean)
+                    )
+                }
             )
         }
         val rt = config.remarksTemplates
@@ -81,7 +97,11 @@ object ReferenceSyncEngine {
             },
             customPlaceholders = rt.customPlaceholders.map { p ->
                 p.copy(value = renameTokenKeyInText(p.value, oldClean, newClean))
-            }
+            },
+            universalPrefixTemplate = renameTokenKeyInText(rt.universalPrefixTemplate, oldClean, newClean),
+            kv132LineTemplate = renameTokenKeyInText(rt.kv132LineTemplate, oldClean, newClean),
+            kv33LineTemplate = renameTokenKeyInText(rt.kv33LineTemplate, oldClean, newClean),
+            otherKvLineTemplate = renameTokenKeyInText(rt.otherKvLineTemplate, oldClean, newClean)
         )
         val updatedRegCols = config.customRegisterColumns.map { c ->
             c.copy(staticText = renameTokenKeyInText(c.staticText, oldClean, newClean))
@@ -110,7 +130,10 @@ object ReferenceSyncEngine {
         val updatedTokens = config.customTokens.map { tok ->
             val newVal = renameTokenKeyInText(tok.value, oldClean, newClean)
             val newSpec = tok.spec?.let { sp ->
-                sp.copy(fallbackText = renameTokenKeyInText(sp.fallbackText, oldClean, newClean))
+                sp.copy(
+                    fallbackText = renameTokenKeyInText(sp.fallbackText, oldClean, newClean),
+                    lineTemplate = renameTokenKeyInText(sp.lineTemplate, oldClean, newClean)
+                )
             }
             val newCond = tok.conditionalSpec?.let { cs ->
                 cs.copy(
@@ -143,7 +166,9 @@ object ReferenceSyncEngine {
                 },
                 buttons = tab.buttons.map { btn ->
                     btn.copy(fillValue = renameTokenKeyInText(btn.fillValue, oldClean, newClean))
-                }
+                },
+                exportHeader = renameTokenKeyInText(tab.exportHeader, oldClean, newClean),
+                exportItemTemplate = renameTokenKeyInText(tab.exportItemTemplate, oldClean, newClean)
             )
         }
         val updatedTabData = customTabData.mapValues { (_, rows) ->
@@ -151,6 +176,16 @@ object ReferenceSyncEngine {
                 r.copy(cells = r.cells.mapValues { (_, v) -> renameTokenKeyInText(v, oldClean, newClean) })
             }
         }
+        val updatedRegLayout = config.registerLayout.copy(
+            pdfSummaryTitle = renameTokenKeyInText(config.registerLayout.pdfSummaryTitle, oldClean, newClean),
+            pdfSummaryTemplate = renameTokenKeyInText(config.registerLayout.pdfSummaryTemplate, oldClean, newClean),
+            pdfSummaryFilterValue = renameTokenKeyInText(config.registerLayout.pdfSummaryFilterValue, oldClean, newClean)
+        )
+        val updatedR33Layout = config.report33Layout.copy(
+            pdfSummaryTitle = renameTokenKeyInText(config.report33Layout.pdfSummaryTitle, oldClean, newClean),
+            pdfSummaryTemplate = renameTokenKeyInText(config.report33Layout.pdfSummaryTemplate, oldClean, newClean),
+            pdfSummaryFilterValue = renameTokenKeyInText(config.report33Layout.pdfSummaryFilterValue, oldClean, newClean)
+        )
 
         val updatedConfig = config.copy(
             textTemplate = updatedActiveTpl,
@@ -163,7 +198,9 @@ object ReferenceSyncEngine {
             eventsExtraColumns = renameInExtraCols(config.eventsExtraColumns, oldClean, newClean),
             feedersExtraColumns = renameInExtraCols(config.feedersExtraColumns, oldClean, newClean),
             report33ExtraColumns = renameInExtraCols(config.report33ExtraColumns, oldClean, newClean),
-            customTabs = updatedCustomTabs
+            customTabs = updatedCustomTabs,
+            registerLayout = updatedRegLayout,
+            report33Layout = updatedR33Layout
         )
         return updatedConfig to updatedTabData
     }

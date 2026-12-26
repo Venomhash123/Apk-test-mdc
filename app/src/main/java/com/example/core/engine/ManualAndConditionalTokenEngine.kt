@@ -420,9 +420,9 @@ object ConditionalTokenEvaluator {
         return when (srcUp) {
             TokenSources.REPORT33 -> listOf("substation", "feederDisplay", "scheduledSupply", "actualSupply", "compensated", "reason", "remarks", "count")
             TokenSources.REGISTER -> listOf("cb", "tripSe", "tripTak", "tripDur", "bdSe", "bdTak", "bdDur", "bdFlag", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "totalWithRo", "totalWithoutRo", "usefulSupply", "count")
-            TokenSources.EVENTS -> listOf("cbNo", "se", "flag", "tak", "type", "side", "jackBusCb", "count")
-            TokenSources.FEEDERS -> listOf("cbNo", "kv", "name", "hideIn33kV", "isJackBus", "count")
-            TokenSources.META -> listOf("date", "mode", "validCount", "errorCount", "historyCount")
+            TokenSources.EVENTS -> listOf("cbNo", "se", "flag", "tak", "type", "side", "jackBusCb", "duration", "evRemark", "count")
+            TokenSources.FEEDERS -> listOf("cbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark", "count")
+            TokenSources.META -> listOf("date", "mode", "validCount", "errorCount", "historyCount", "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks")
             "TOKEN" -> tokenKeys
             else -> emptyList()
         }

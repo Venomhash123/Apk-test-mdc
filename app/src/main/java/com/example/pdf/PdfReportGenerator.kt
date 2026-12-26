@@ -74,7 +74,8 @@ object PdfReportGenerator {
         titleOverride: String = "",
         registerHeaders: List<RegisterHeaderConfig> = emptyList(),
         customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList(),
-        layout: TableLayoutConfig? = null
+        layout: TableLayoutConfig? = null,
+        summaryText: String = ""
     ) {
         val resolvedBlocks = PdfLayoutModel.resolveRegisterPdfBlocks(blocks, feeders)
         val cols = PdfLayoutModel.computeRegisterPdfColumns(registerHeaders, customRegisterColumns, tableW, layout)
@@ -237,6 +238,7 @@ object PdfReportGenerator {
                 drawPageFooter(canvas, pIdx + 1, totalPages)
                 doc.finishPage(page)
             }
+            appendSummaryPageIfNeeded(doc, summaryText, startPageNumber = totalPages + 1)
             doc.writeTo(output)
         } finally {
             doc.close()
@@ -250,7 +252,8 @@ object PdfReportGenerator {
         output: OutputStream,
         titleOverride: String = "",
         extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList(),
-        layout: TableLayoutConfig? = null
+        layout: TableLayoutConfig? = null,
+        summaryText: String = ""
     ) {
         val cols = PdfLayoutModel.computeReport33PdfColumns(headers, tableW, extraColumns, layout)
         val titleBlockH = 38f
@@ -366,9 +369,62 @@ object PdfReportGenerator {
                 drawPageFooter(canvas, pIdx + 1, totalPages)
                 doc.finishPage(page)
             }
+            appendSummaryPageIfNeeded(doc, summaryText, startPageNumber = totalPages + 1)
             doc.writeTo(output)
         } finally {
             doc.close()
+        }
+    }
+
+    private fun appendSummaryPageIfNeeded(
+        doc: PdfDocument,
+        summaryText: String,
+        startPageNumber: Int
+    ) {
+        val clean = summaryText.trim()
+        if (clean.isEmpty()) return
+        val paint = TextPaint(textRegular).apply { textSize = 8.8f }
+        val lines = clean.split('\n')
+        val maxContentY = pageH - marginBottom - 16f
+        val lineH = 12.2f
+        val startY = marginTop + 26f
+        val linesPerPage = ((maxContentY - startY) / lineH).toInt().coerceAtLeast(10)
+        val chunks = lines.chunked(linesPerPage)
+        chunks.forEachIndexed { idx, chunk ->
+            val pageNo = startPageNumber + idx
+            val pageInfo = PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+            drawTextBox(
+                canvas = canvas,
+                text = if (idx == 0) "SUMMARY NOTES" else "SUMMARY NOTES (cont.)",
+                x = marginH,
+                y = marginTop,
+                w = tableW,
+                h = 18f,
+                paint = TextPaint(textBold).apply { textSize = 10.2f },
+                align = Layout.Alignment.ALIGN_NORMAL,
+                padH = 0f,
+                padV = 0f
+            )
+            val boxH = (chunk.size * lineH + 14f).coerceAtMost(maxContentY - startY)
+            fillRect(canvas, marginH, startY - 4f, tableW, boxH, Color.rgb(248, 250, 252))
+            strokeRect(canvas, marginH, startY - 4f, tableW, boxH)
+            drawTextBox(
+                canvas = canvas,
+                text = chunk.joinToString("\n"),
+                x = marginH,
+                y = startY,
+                w = tableW,
+                h = boxH,
+                paint = paint,
+                align = Layout.Alignment.ALIGN_NORMAL,
+                padH = 8f,
+                padV = 4f
+            )
+            drawPageFooter(canvas, pageNo, startPageNumber + chunks.size - 1)
+            doc.finishPage(page)
         }
     }
 
@@ -380,7 +436,8 @@ object PdfReportGenerator {
         titleOverride: String = "",
         registerHeaders: List<RegisterHeaderConfig> = emptyList(),
         customRegisterColumns: List<CustomRegisterColumnConfig> = emptyList(),
-        layout: TableLayoutConfig? = null
+        layout: TableLayoutConfig? = null,
+        summaryText: String = ""
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.registerPdfFileName(date))
@@ -393,7 +450,8 @@ object PdfReportGenerator {
                 titleOverride = titleOverride,
                 registerHeaders = registerHeaders,
                 customRegisterColumns = customRegisterColumns,
-                layout = layout
+                layout = layout,
+                summaryText = summaryText
             )
         }
         return file
@@ -406,12 +464,13 @@ object PdfReportGenerator {
         headers: List<Report33HeaderConfig>,
         titleOverride: String = "",
         extraColumns: List<com.example.core.model.ExtraColumnConfig> = emptyList(),
-        layout: TableLayoutConfig? = null
+        layout: TableLayoutConfig? = null,
+        summaryText: String = ""
     ): File {
         val dir = File(context.cacheDir, "pdfs").apply { mkdirs() }
         val file = File(dir, PdfLayoutModel.report33PdfFileName(date))
         FileOutputStream(file).use { out ->
-            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride, extraColumns = extraColumns, layout = layout)
+            writeReport33Pdf(date, rows, headers, out, titleOverride = titleOverride, extraColumns = extraColumns, layout = layout, summaryText = summaryText)
         }
         return file
     }

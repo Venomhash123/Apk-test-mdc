@@ -2,6 +2,7 @@ package com.example.core.engine
 
 import com.example.core.model.Report33Row
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TextTemplateSection
 
 private val REPLACE_EXPR_REGEX = Regex("\\{=\\s*REPLACE\\s*\\(([\\s\\S]*?)\\)\\s*\\}", RegexOption.IGNORE_CASE)
 private val SIMPLE_TOKEN_REGEX = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)\\}")
@@ -20,6 +21,31 @@ val TEXT_BUILT_IN_KEYS = setOf(
     "evremark", "fdremark", "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
 )
 
+val ROW_FILTER_OPS: List<Pair<String, String>> = listOf(
+    "" to "None / Sabhi",
+    "eq" to "=",
+    "neq" to "!=",
+    "gt" to ">",
+    "gte" to ">=",
+    "lt" to "<",
+    "lte" to "<=",
+    "between" to "between",
+    "not_between" to "not between",
+    "contains" to "contains",
+    "not_contains" to "not contains",
+    "starts_with" to "starts with",
+    "ends_with" to "ends with",
+    "in_list" to "in list",
+    "not_in_list" to "not in list",
+    "regex" to "regex",
+    "empty" to "empty",
+    "not_empty" to "not empty",
+    "is_zero" to "0 / NIL",
+    "not_zero" to "not 0 / NIL",
+    "is_number" to "is number",
+    "not_number" to "not number"
+)
+
 fun matchesSkipRowCondition(
     fields: Map<String, String>,
     skipField: String,
@@ -31,9 +57,29 @@ fun matchesSkipRowCondition(
     if (fieldKey.isEmpty() || op.isEmpty()) return false
     val rawVal = fields.entries.firstOrNull { it.key.equals(fieldKey, ignoreCase = true) }?.value.orEmpty().trim()
     val target = skipValue.trim()
+    val isZeroLike = rawVal.isEmpty() ||
+        rawVal.equals("0", true) ||
+        rawVal.equals("0.0", true) ||
+        rawVal.equals("0000", true) ||
+        rawVal.equals("nil", true) ||
+        rawVal == "-" ||
+        rawVal.equals("free", true)
+
+    fun parseRange(spec: String): Pair<Double, Double>? {
+        val parts = if (spec.contains("..")) spec.split("..") else spec.split(",")
+        if (parts.size < 2) return null
+        val a = parseComparableNumber(parts[0]) ?: return null
+        val b = parseComparableNumber(parts[1]) ?: return null
+        return minOf(a, b) to maxOf(a, b)
+    }
+
     return when (op) {
         "empty" -> rawVal.isEmpty()
         "not_empty", "notempty" -> rawVal.isNotEmpty()
+        "is_zero", "zero_or_nil" -> isZeroLike
+        "not_zero", "nonzero" -> !isZeroLike
+        "is_number" -> parseComparableNumber(rawVal) != null
+        "not_number" -> rawVal.isNotEmpty() && parseComparableNumber(rawVal) == null
         "eq", "=", "==" -> rawVal.equals(target, ignoreCase = true)
         "neq", "!=", "<>" -> !rawVal.equals(target, ignoreCase = true)
         "gt", ">" -> {
@@ -41,14 +87,50 @@ fun matchesSkipRowCondition(
             val b = parseComparableNumber(target) ?: return false
             a > b
         }
+        "gte", ">=" -> {
+            val a = parseComparableNumber(rawVal) ?: return false
+            val b = parseComparableNumber(target) ?: return false
+            a >= b
+        }
         "lt", "<" -> {
             val a = parseComparableNumber(rawVal) ?: return false
             val b = parseComparableNumber(target) ?: return false
             a < b
         }
+        "lte", "<=" -> {
+            val a = parseComparableNumber(rawVal) ?: return false
+            val b = parseComparableNumber(target) ?: return false
+            a <= b
+        }
+        "between" -> {
+            val a = parseComparableNumber(rawVal) ?: return false
+            val (lo, hi) = parseRange(target) ?: return false
+            a in lo..hi
+        }
+        "not_between" -> {
+            val a = parseComparableNumber(rawVal) ?: return false
+            val (lo, hi) = parseRange(target) ?: return false
+            a !in lo..hi
+        }
         "contains" -> target.isNotEmpty() && rawVal.contains(target, ignoreCase = true)
+        "not_contains" -> target.isEmpty() || !rawVal.contains(target, ignoreCase = true)
+        "starts_with" -> target.isNotEmpty() && rawVal.startsWith(target, ignoreCase = true)
+        "ends_with" -> target.isNotEmpty() && rawVal.endsWith(target, ignoreCase = true)
+        "in_list" -> target.split(",").map { it.trim() }.filter { it.isNotEmpty() }.any { rawVal.equals(it, ignoreCase = true) }
+        "not_in_list" -> target.split(",").map { it.trim() }.filter { it.isNotEmpty() }.none { rawVal.equals(it, ignoreCase = true) }
+        "regex" -> target.isNotEmpty() && runCatching {
+            Regex(target, RegexOption.IGNORE_CASE).containsMatchIn(rawVal)
+        }.getOrDefault(false)
         else -> false
     }
+}
+
+fun rowFilterOpNeedsValue(op: String): Boolean {
+    val clean = op.trim().lowercase()
+    return clean.isNotEmpty() && clean !in setOf(
+        "empty", "not_empty", "notempty", "is_zero", "zero_or_nil",
+        "not_zero", "nonzero", "is_number", "not_number"
+    )
 }
 
 private fun parseComparableNumber(raw: String): Double? {
@@ -409,6 +491,11 @@ fun generateTextReportForSource(
         lines.add(renderedItems.joinToString(sep))
     }
 
+    for (section in template.extraSections) {
+        val secBlock = renderTextSectionBlock(section, date, context, customTokens, rootFields)
+        if (secBlock.isNotEmpty()) lines.add(secBlock)
+    }
+
     val footerTpl = if (customTokens.isNotEmpty()) {
         TokenEngine.interpolateWithTokens(template.footerTemplate, customTokens, context, builtInKeysLower = builtInLower)
     } else template.footerTemplate
@@ -418,6 +505,118 @@ fun generateTextReportForSource(
     return lines.joinToString("\n").trim()
 }
 
+private fun loadPrimaryRowMaps(
+    sourceRaw: String,
+    date: String,
+    context: TokenEvalContext,
+    customTokens: List<com.example.core.model.CustomTokenConfig>
+): List<Pair<String?, LinkedHashMap<String, String>>> {
+    val clean = sourceRaw.trim()
+    val low = clean.lowercase()
+    return when {
+        low.isEmpty() || low == "report33" ->
+            context.report33Rows.map { row -> row.cbNo to buildReport33RowMap(row) }
+        low == "register" -> buildList {
+            for (block in context.registerBlocks) {
+                addAll(buildRegisterBlockRowMaps(block, includeLegacyCbNo = true))
+            }
+        }
+        low == "events" -> context.parsedValidEvents.map { ev ->
+            ev.cbNo to buildEventRowMap(ev, includeLegacyCbNo = true, context = context)
+        }
+        low == "feeders" -> context.feeders.filter { it.cbNo.isNotBlank() }.map { fd ->
+            fd.cbNo to buildFeederRowMap(fd, includeLegacyCbNo = true, context = context)
+        }
+        low == "meta" -> listOf(null to buildMetaMap(date, context, context.report33Rows.size))
+        low == "inputs" -> customTokens.filter { it.manualSpec != null }.map { tok ->
+            val v = tok.value.trim().ifBlank { tok.manualSpec?.defaultValue.orEmpty().trim() }
+            null to linkedMapOf(
+                "inputKey" to tok.key,
+                "inputLabel" to tok.description.ifBlank { tok.key },
+                "inputValue" to v,
+                "inputUnit" to tok.manualSpec?.unit.orEmpty(),
+                tok.key to v
+            )
+        }
+        low == "tokens" -> {
+            val evals = TokenEngine.evaluateAllTokens(customTokens, context)
+            customTokens.filter { it.manualSpec == null }.map { tok ->
+                val res = evals[tok.key.lowercase()]
+                null to linkedMapOf(
+                    "tokenKey" to tok.key,
+                    "tokenLabel" to tok.description.ifBlank { tok.key },
+                    "tokenValue" to (res?.resolvedValue ?: tok.value),
+                    "tokenSource" to (res?.sourceLabel ?: ""),
+                    tok.key to (res?.resolvedValue ?: tok.value)
+                )
+            }
+        }
+        low.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true) -> {
+            val tabId = clean.substring(CustomTabEngine.SOURCE_PREFIX.length)
+            buildCustomTabRowMaps(tabId, context, customTokens)
+        }
+        else -> context.report33Rows.map { row -> row.cbNo to buildReport33RowMap(row) }
+    }
+}
+
+fun renderTextSectionBlock(
+    section: TextTemplateSection,
+    date: String,
+    context: TokenEvalContext,
+    customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList(),
+    baseRootFields: Map<String, String>? = null
+): String {
+    if (section.itemTemplate.isBlank()) return ""
+    val effectiveDate = date.ifBlank { context.date }
+    val rowMaps = loadPrimaryRowMaps(section.source, effectiveDate, context, customTokens)
+    if (rowMaps.isEmpty()) return ""
+    val builtInLower = TEXT_BUILT_IN_KEYS +
+        rowMaps.flatMap { it.second.keys.map { k -> k.lowercase() } }
+    val rootFields = baseRootFields ?: buildMetaMap(effectiveDate, context, rowMaps.size)
+
+    val out = ArrayList<String>(rowMaps.size)
+    for ((index, pair) in rowMaps.withIndex()) {
+        val (cbNo, rowFields) = pair
+        val fields = LinkedHashMap<String, String>(rowFields.size + rootFields.size + 1)
+        fields["rowIndex"] = (index + 1).toString()
+        fields.putAll(rootFields)
+        fields.putAll(rowFields)
+
+        if (section.filterField.isNotBlank() && section.filterOp.isNotBlank()) {
+            if (!matchesSkipRowCondition(fields, section.filterField, section.filterOp, section.filterValue)) {
+                continue
+            }
+        }
+        if (matchesSkipRowCondition(fields, section.skipField, section.skipOp, section.skipValue)) {
+            continue
+        }
+
+        val itemTpl = if (customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = section.itemTemplate,
+                tokens = customTokens,
+                context = context,
+                rowCbNo = cbNo,
+                builtInKeysLower = builtInLower
+            )
+        } else {
+            section.itemTemplate
+        }
+        val rendered = interpolateTemplate(itemTpl, fields)
+        if (rendered.trim().isNotEmpty()) out.add(rendered)
+    }
+    if (out.isEmpty()) return ""
+    val sep = if (section.itemSeparator.isEmpty()) "\n" else section.itemSeparator.replace("\\n", "\n")
+    val body = out.joinToString(sep)
+    val title = if (section.title.isNotBlank()) {
+        val titleTpl = if (customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(section.title, customTokens, context, builtInKeysLower = builtInLower)
+        } else section.title
+        interpolateTemplate(titleTpl, rootFields).trim()
+    } else ""
+    return if (title.isNotEmpty()) "$title\n$body" else body
+}
+
 fun generateTextReport(
     template: TextTemplateConfig,
     date: String,
@@ -425,7 +624,7 @@ fun generateTextReport(
     customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList(),
     tokenContext: TokenEvalContext? = null
 ): String {
-    if (tokenContext != null && template.effectiveSources().size > 1) {
+    if (tokenContext != null && (template.effectiveSources().size > 1 || template.extraSections.isNotEmpty())) {
         return generateTextReportForSource(template, date, tokenContext, customTokens)
     }
     val rootFields = if (tokenContext != null) {

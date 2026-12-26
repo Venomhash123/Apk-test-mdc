@@ -473,6 +473,45 @@ private fun CustomTabGeneralSection(
             Text("Rows add / delete allow karein", fontSize = 12.sp)
             Switch(checked = tab.allowAddDelete, onCheckedChange = { onChange(tab.copy(allowAddDelete = it)) })
         }
+        val colHints = tab.columns.filter { it.visible }.joinToString(", ") {
+            val k = it.label.trim().lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').ifEmpty { it.id }
+            "{$k}"
+        }
+        Text(
+            text = "WhatsApp Text Export (Item Template, optional)",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        if (colHints.isNotEmpty()) {
+            Text(
+                text = "Placeholders: {rowIndex}, $colHints",
+                fontSize = 9.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        OutlinedTextField(
+            value = tab.exportHeader,
+            onValueChange = { onChange(tab.copy(exportHeader = it)) },
+            label = { Text("Export header (e.g. *${tab.name}*)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = tab.exportItemTemplate,
+            onValueChange = { onChange(tab.copy(exportItemTemplate = it)) },
+            label = { Text("Item template (khali = auto columns)") },
+            minLines = 2,
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = tab.exportSeparator,
+            onValueChange = { onChange(tab.copy(exportSeparator = it)) },
+            label = { Text("Row separator (\\n = nayi line)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

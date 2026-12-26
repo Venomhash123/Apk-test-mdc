@@ -365,7 +365,10 @@ object BackupCodec {
                 universalPrefixTemplate = rtObj.entries["universalPrefixTemplate"]?.asStr() ?: defaults.remarksTemplates.universalPrefixTemplate,
                 universalRowSeparator = rtObj.entries["universalRowSeparator"]?.asStr() ?: defaults.remarksTemplates.universalRowSeparator,
                 universalSkipTypes = parseStringList(rtObj.entries["universalSkipTypes"]?.asArr()),
-                universalSortOrder = rtObj.entries["universalSortOrder"]?.asStr() ?: defaults.remarksTemplates.universalSortOrder
+                universalSortOrder = rtObj.entries["universalSortOrder"]?.asStr() ?: defaults.remarksTemplates.universalSortOrder,
+                kv132LineTemplate = rtObj.entries["kv132LineTemplate"]?.asStr().orEmpty(),
+                kv33LineTemplate = rtObj.entries["kv33LineTemplate"]?.asStr().orEmpty(),
+                otherKvLineTemplate = rtObj.entries["otherKvLineTemplate"]?.asStr().orEmpty()
             )
         } else {
             defaults.remarksTemplates
@@ -482,6 +485,9 @@ object BackupCodec {
         rtMap["universalRowSeparator"] = JsonVal.Str(config.remarksTemplates.universalRowSeparator)
         rtMap["universalSkipTypes"] = JsonVal.Arr(ArrayList(config.remarksTemplates.universalSkipTypes.map { JsonVal.Str(it) }))
         rtMap["universalSortOrder"] = JsonVal.Str(config.remarksTemplates.universalSortOrder)
+        rtMap["kv132LineTemplate"] = JsonVal.Str(config.remarksTemplates.kv132LineTemplate)
+        rtMap["kv33LineTemplate"] = JsonVal.Str(config.remarksTemplates.kv33LineTemplate)
+        rtMap["otherKvLineTemplate"] = JsonVal.Str(config.remarksTemplates.otherKvLineTemplate)
         cust["remarksTemplates"] = JsonVal.Obj(rtMap)
 
         val existingStudio = existing.entries["studio"]?.asObj()?.entries ?: emptyMap()
@@ -539,7 +545,23 @@ object BackupCodec {
             skipField = obj.entries["skipField"]?.asStr().orEmpty(),
             skipOp = obj.entries["skipOp"]?.asStr().orEmpty(),
             skipValue = obj.entries["skipValue"]?.asStr().orEmpty(),
-            sources = effectiveSrcs
+            sources = effectiveSrcs,
+            extraSections = obj.entries["extraSections"]?.asArr()?.items?.mapIndexedNotNull { sIdx, sItem ->
+                val so = sItem.asObj() ?: return@mapIndexedNotNull null
+                com.example.core.model.TextTemplateSection(
+                    id = so.entries["id"]?.asStr()?.ifBlank { "sec-$sIdx" } ?: "sec-$sIdx",
+                    title = so.entries["title"]?.asStr().orEmpty(),
+                    source = so.entries["source"]?.asStr()?.ifBlank { "report33" } ?: "report33",
+                    itemTemplate = so.entries["itemTemplate"]?.asStr().orEmpty(),
+                    itemSeparator = so.entries["itemSeparator"]?.asStr() ?: "\\n",
+                    filterField = so.entries["filterField"]?.asStr().orEmpty(),
+                    filterOp = so.entries["filterOp"]?.asStr().orEmpty(),
+                    filterValue = so.entries["filterValue"]?.asStr().orEmpty(),
+                    skipField = so.entries["skipField"]?.asStr().orEmpty(),
+                    skipOp = so.entries["skipOp"]?.asStr().orEmpty(),
+                    skipValue = so.entries["skipValue"]?.asStr().orEmpty()
+                )
+            } ?: emptyList()
         )
     }
 
@@ -556,7 +578,22 @@ object BackupCodec {
             "footerTemplate" to JsonVal.Str(t.footerTemplate),
             "skipField" to JsonVal.Str(t.skipField),
             "skipOp" to JsonVal.Str(t.skipOp),
-            "skipValue" to JsonVal.Str(t.skipValue)
+            "skipValue" to JsonVal.Str(t.skipValue),
+            "extraSections" to JsonVal.Arr(ArrayList(t.extraSections.map { sec ->
+                JsonVal.Obj(linkedMapOf(
+                    "id" to JsonVal.Str(sec.id),
+                    "title" to JsonVal.Str(sec.title),
+                    "source" to JsonVal.Str(sec.source),
+                    "itemTemplate" to JsonVal.Str(sec.itemTemplate),
+                    "itemSeparator" to JsonVal.Str(sec.itemSeparator),
+                    "filterField" to JsonVal.Str(sec.filterField),
+                    "filterOp" to JsonVal.Str(sec.filterOp),
+                    "filterValue" to JsonVal.Str(sec.filterValue),
+                    "skipField" to JsonVal.Str(sec.skipField),
+                    "skipOp" to JsonVal.Str(sec.skipOp),
+                    "skipValue" to JsonVal.Str(sec.skipValue)
+                ))
+            }))
         ))
 
     private fun parseStringList(arr: JsonVal.Arr?): List<String> =
@@ -836,7 +873,13 @@ object BackupCodec {
             pdfOrientation = pdfOrient,
             pdfMarginPt = pdfMargin,
             pdfFontSizeSp = if (pdfFont <= 0f) 0f else pdfFont.coerceIn(5.5f, 16f),
-            columnOrder = colOrder
+            columnOrder = colOrder,
+            pdfSummaryTitle = obj.entries["pdfSummaryTitle"]?.asStr().orEmpty(),
+            pdfSummarySource = obj.entries["pdfSummarySource"]?.asStr().orEmpty(),
+            pdfSummaryTemplate = obj.entries["pdfSummaryTemplate"]?.asStr().orEmpty(),
+            pdfSummaryFilterField = obj.entries["pdfSummaryFilterField"]?.asStr().orEmpty(),
+            pdfSummaryFilterOp = obj.entries["pdfSummaryFilterOp"]?.asStr().orEmpty(),
+            pdfSummaryFilterValue = obj.entries["pdfSummaryFilterValue"]?.asStr().orEmpty()
         )
     }
 
@@ -857,7 +900,13 @@ object BackupCodec {
             "pdfOrientation" to JsonVal.Str(layout.pdfOrientation),
             "pdfMarginPt" to JsonVal.Num(layout.pdfMarginPt.toString()),
             "pdfFontSizeSp" to JsonVal.Num(layout.pdfFontSizeSp.toString()),
-            "columnOrder" to JsonVal.Arr(ArrayList(layout.columnOrder.map { JsonVal.Str(it) }))
+            "columnOrder" to JsonVal.Arr(ArrayList(layout.columnOrder.map { JsonVal.Str(it) })),
+            "pdfSummaryTitle" to JsonVal.Str(layout.pdfSummaryTitle),
+            "pdfSummarySource" to JsonVal.Str(layout.pdfSummarySource),
+            "pdfSummaryTemplate" to JsonVal.Str(layout.pdfSummaryTemplate),
+            "pdfSummaryFilterField" to JsonVal.Str(layout.pdfSummaryFilterField),
+            "pdfSummaryFilterOp" to JsonVal.Str(layout.pdfSummaryFilterOp),
+            "pdfSummaryFilterValue" to JsonVal.Str(layout.pdfSummaryFilterValue)
         ))
     }
 
@@ -867,7 +916,8 @@ object BackupCodec {
         val knownSpecKeys = setOf(
             "source", "column", "rowIdentity", "fallbackCb",
             "scope", "types", "pick", "format", "combine", "fallback", "fallbackText",
-            "extraSources", "combineSources", "sourcesSeparator"
+            "extraSources", "combineSources", "sourcesSeparator",
+            "lineTemplate", "selectedCbFilter"
         )
         return arr.items.mapIndexedNotNull { idx, item ->
             val obj = item.asObj() ?: return@mapIndexedNotNull null
@@ -913,7 +963,9 @@ object BackupCodec {
                     extraJson = specExtras,
                     extraSources = extraSources,
                     combineSources = specObj.entries["combineSources"]?.asStr()?.ifBlank { "fallback" } ?: "fallback",
-                    sourcesSeparator = specObj.entries["sourcesSeparator"]?.asStr() ?: ", "
+                    sourcesSeparator = specObj.entries["sourcesSeparator"]?.asStr() ?: ", ",
+                    lineTemplate = specObj.entries["lineTemplate"]?.asStr().orEmpty(),
+                    selectedCbFilter = parseStringList(specObj.entries["selectedCbFilter"]?.asArr())
                 )
             } else {
                 null
@@ -1076,6 +1128,10 @@ object BackupCodec {
                 specMap["combine"] = JsonVal.Str(s.combine.raw)
                 specMap["fallback"] = JsonVal.Str(s.fallback.raw)
                 specMap["fallbackText"] = JsonVal.Str(s.fallbackText)
+                if (s.lineTemplate.isNotEmpty()) specMap["lineTemplate"] = JsonVal.Str(s.lineTemplate)
+                if (s.selectedCbFilter.isNotEmpty()) {
+                    specMap["selectedCbFilter"] = JsonVal.Arr(ArrayList(s.selectedCbFilter.map { JsonVal.Str(it) }))
+                }
                 if (s.extraSources.isNotEmpty()) {
                     specMap["combineSources"] = JsonVal.Str(s.combineSources)
                     specMap["sourcesSeparator"] = JsonVal.Str(s.sourcesSeparator)
@@ -1323,7 +1379,8 @@ object BackupCodec {
         if (arr == null) return emptyList()
         val knownKeys = setOf(
             "id", "name", "icon", "defaultRows", "maxRows", "allowAddDelete",
-            "columns", "highlightRules", "buttons"
+            "columns", "highlightRules", "buttons",
+            "exportHeader", "exportItemTemplate", "exportSeparator"
         )
         return arr.items.mapIndexedNotNull { idx, item ->
             val obj = item.asObj() ?: return@mapIndexedNotNull null
@@ -1345,7 +1402,10 @@ object BackupCodec {
                 columns = parseExtraColumns(obj.entries["columns"]?.asArr()),
                 highlightRules = parseHighlightRules(obj.entries["highlightRules"]?.asArr()),
                 buttons = parseCustomTabButtons(obj.entries["buttons"]?.asArr()),
-                extraJson = extras
+                extraJson = extras,
+                exportHeader = obj.entries["exportHeader"]?.asStr().orEmpty(),
+                exportItemTemplate = obj.entries["exportItemTemplate"]?.asStr().orEmpty(),
+                exportSeparator = obj.entries["exportSeparator"]?.asStr() ?: "\\n"
             )
         }
     }
@@ -1362,6 +1422,9 @@ object BackupCodec {
             map["columns"] = serializeExtraColumns(t.columns)
             map["highlightRules"] = serializeHighlightRules(t.highlightRules)
             map["buttons"] = serializeCustomTabButtons(t.buttons)
+            if (t.exportHeader.isNotEmpty()) map["exportHeader"] = JsonVal.Str(t.exportHeader)
+            if (t.exportItemTemplate.isNotEmpty()) map["exportItemTemplate"] = JsonVal.Str(t.exportItemTemplate)
+            map["exportSeparator"] = JsonVal.Str(t.exportSeparator)
             for ((k, rawVal) in t.extraJson) {
                 try {
                     map[k] = PureJson.parse(rawVal)

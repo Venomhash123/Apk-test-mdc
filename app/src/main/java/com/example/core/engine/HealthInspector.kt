@@ -382,7 +382,10 @@ object HealthInspector {
             "OP" to config.remarksTemplates.op,
             "FR" to config.remarksTemplates.fr,
             "TR+BD Merged" to config.remarksTemplates.trAndBdMerged,
-            "Universal Prefix" to config.remarksTemplates.universalPrefixTemplate
+            "Universal Prefix" to config.remarksTemplates.universalPrefixTemplate,
+            "132 kV Line Format" to config.remarksTemplates.kv132LineTemplate.replace(Regex("\\{remark\\}", RegexOption.IGNORE_CASE), ""),
+            "33 kV Line Format" to config.remarksTemplates.kv33LineTemplate.replace(Regex("\\{remark\\}", RegexOption.IGNORE_CASE), ""),
+            "Other kV Line Format" to config.remarksTemplates.otherKvLineTemplate.replace(Regex("\\{remark\\}", RegexOption.IGNORE_CASE), "")
         )
         for ((lbl, tpl) in builtInRemarks) {
             val rIssues = validateRemarkTemplate(tpl, config.remarksTemplates, config.customTokens, tokenContext)
@@ -939,8 +942,12 @@ object HealthInspector {
                 usages.add("Remark rule \"${rule.name}\" me use ho raha hai")
             }
         }
-        if (remarks.universalPrefixTemplate.lowercase().contains(target)) {
-            usages.add("Universal Remarks prefix template me use ho raha hai")
+        if (remarks.universalPrefixTemplate.lowercase().contains(target) ||
+            remarks.kv132LineTemplate.lowercase().contains(target) ||
+            remarks.kv33LineTemplate.lowercase().contains(target) ||
+            remarks.otherKvLineTemplate.lowercase().contains(target)
+        ) {
+            usages.add("Universal Remarks prefix / per-kV line format me use ho raha hai")
         }
         return usages
     }
@@ -995,9 +1002,14 @@ object HealthInspector {
             }
         }
         templates.forEach { tpl ->
+            val inExtra = tpl.extraSections.any { sec ->
+                sec.title.lowercase().contains("{$refId}") ||
+                    sec.itemTemplate.lowercase().contains("{$refId}")
+            }
             if (tpl.itemTemplate.lowercase().contains("{$refId}") ||
                 tpl.headerTemplate.lowercase().contains("{$refId}") ||
-                tpl.footerTemplate.lowercase().contains("{$refId}")
+                tpl.footerTemplate.lowercase().contains("{$refId}") ||
+                inExtra
             ) {
                 list.add("Text template \"${tpl.name}\" me {$refId} use ho raha hai")
             }
@@ -1624,6 +1636,35 @@ object HealthInspector {
             val low = rawKey.lowercase()
             if (low !in builtInsForSrc && low !in tokenMap && seenUnknown.add(low)) {
                 errors.add("Item line me {$rawKey} chune hue sources (${effectiveSources.joinToString(", ")}) me available nahi hai aur koi saved token bhi nahi hai.")
+            }
+        }
+
+        // Check extraSections placeholders and token health
+        template.extraSections.forEachIndexed { idx, sec ->
+            val secBuiltIns = validPlaceholdersForSources(
+                sources = listOf(sec.source),
+                customTabs = customTabs,
+                eventsExtraColumns = eventsExtraColumns,
+                feedersExtraColumns = feedersExtraColumns,
+                report33ExtraColumns = report33ExtraColumns
+            )
+            val secIssues = TokenEngine.validateBeforeExport(
+                textsToScan = listOf(sec.title, sec.itemTemplate),
+                tokens = customTokens,
+                context = tokenContext,
+                builtInKeysLower = secBuiltIns
+            )
+            for (iss in secIssues) {
+                errors.add("Section ${idx + 1}: ${iss.message}")
+            }
+            val cleanSecItem = sec.itemTemplate.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
+            val seenSec = HashSet<String>()
+            for (m in BRACED_KEY_REGEX.findAll(cleanSecItem)) {
+                val rawKey = m.groupValues[1].trim()
+                val low = rawKey.lowercase()
+                if (low !in secBuiltIns && low !in tokenMap && seenSec.add(low)) {
+                    errors.add("Section ${idx + 1} me {$rawKey} source (${sec.source}) me available nahi hai aur koi saved token bhi nahi hai.")
+                }
             }
         }
         return errors.distinct()

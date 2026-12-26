@@ -574,9 +574,9 @@ fun ConditionalTokenBuilderDialog(
                                                         if (i == bi) b.copy(clauses = b.clauses.mapIndexed { j, c -> if (j == ci) c.copy(fallbackCb = nv) else c }) else b
                                                     }
                                                 },
-                                                label = { Text("CB (optional)") },
+                                                label = { Text("CB (opt.)") },
                                                 singleLine = true,
-                                                modifier = Modifier.width(88.dp)
+                                                modifier = Modifier.width(112.dp)
                                             )
                                         }
                                         if (suggA.isNotEmpty()) {
@@ -597,7 +597,11 @@ fun ConditionalTokenBuilderDialog(
                                                 }
                                             }
                                         }
-                                        Text("Condition (${ConditionalTokenEvaluator.AVAILABLE_OPS.size} rules):", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "Condition (${ConditionalTokenEvaluator.AVAILABLE_OPS.size} rules) ← swipe → (B rules / Value rules):",
+                                            fontSize = 9.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                         Row(
                                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)

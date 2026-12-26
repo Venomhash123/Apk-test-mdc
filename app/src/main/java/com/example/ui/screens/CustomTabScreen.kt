@@ -26,14 +26,23 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,6 +125,9 @@ fun CustomTabScreen(
 
     var editingKey by remember(tab.id) { mutableStateOf<String?>(null) }
     var editingMeta by remember(tab.id) { mutableStateOf<Pair<String, String>?>(null) } // rowId to colId
+    var showExportDialog by remember(tab.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val sheetBottomClearance = rememberSheetBottomClearance()
     val activeRowIndex = remember(editingMeta, evaluatedRows) {
@@ -198,6 +210,27 @@ fun CustomTabScreen(
                             text = "Rows: ${paddedRows.size}/${tab.maxRows} • Columns: ${visibleCols.size}",
                             fontSize = (8.5f * scale.app).sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    CompactActionButton(
+                        onClick = { showExportDialog = true },
+                        bgColor = MaterialTheme.colorScheme.secondaryContainer,
+                        borderColor = extra.gridBorder,
+                        height = (24f * scale.app).dp,
+                        cornerRadius = (6f * scale.app).dp,
+                        modifier = Modifier.testTag("custom_tab_copy_list")
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy list as text",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size((11f * scale.app).dp)
+                        )
+                        Text(
+                            "Text",
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontSize = (8.5f * scale.app).sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                     if (tab.allowAddDelete && paddedRows.size < tab.maxRows) {
@@ -521,6 +554,56 @@ fun CustomTabScreen(
                 }
             }
         }
+    }
+
+    if (showExportDialog) {
+        val exportText = remember(tab, evaluatedRows, customTokens, tokenContext) {
+            val defaultItemTpl = visibleCols.joinToString(" | ") { col ->
+                val k = col.label.trim().lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_').ifEmpty { col.id }
+                "${col.label}: {$k}"
+            }
+            val effectiveItem = tab.exportItemTemplate.trim().ifEmpty { defaultItemTpl }
+            com.example.core.engine.renderTextSectionBlock(
+                section = com.example.core.model.TextTemplateSection(
+                    id = "tab_export_${tab.id}",
+                    title = tab.exportHeader.trim().ifEmpty { "*${tab.name}*" },
+                    source = sourceKey,
+                    itemTemplate = effectiveItem,
+                    itemSeparator = tab.exportSeparator.ifEmpty { "\\n" }
+                ),
+                date = "",
+                context = tokenContext,
+                customTokens = customTokens
+            ).ifBlank { "(Abhi koi data row nahi hai)" }
+        }
+        AlertDialog(
+            onDismissRequest = { showExportDialog = false },
+            title = { Text("${tab.name} — WhatsApp Text") },
+            text = {
+                Text(
+                    text = exportText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(exportText))
+                        Toast.makeText(context, "Text copied!", Toast.LENGTH_SHORT).show()
+                        showExportDialog = false
+                    },
+                    modifier = Modifier.testTag("custom_tab_export_copy_confirm")
+                ) {
+                    Text("Copy")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 
