@@ -102,19 +102,36 @@ internal fun DevanagariTextTplManual() = DevanagariManualView(
     DevTabManual(
         tabTitle = "टेक्स्ट रिपोर्ट टेम्पलेट (Text Tpl) — संपूर्ण गाइड",
         location = "Customize → Text Tpl",
-        howItWorks = "WhatsApp या SMS पर भेजने लायक पूरी टेक्स्ट रिपोर्ट यहाँ डिज़ाइन होती है। एक साथ कई टेम्पलेट बनाकर New/Copy/Delete कर सकते हैं और Live Preview में तुरंत रिजल्ट देख सकते हैं।",
-        connections = "Header/Footer में Meta और सभी Summary टोकन + आपके सारे Custom टोकन चलते हैं। Item line चुने गए Sources (33 kV, Register, Events, Feeders, Inputs, Tokens, Custom Tabs) की हर पंक्ति पर दोहराई जाती है।",
+        howItWorks = "WhatsApp या SMS पर भेजने लायक पूरी टेक्स्ट रिपोर्ट यहाँ डिज़ाइन होती है। अब हर टेम्पलेट में 2 मोड मिलते हैं — Item Template (Auto-Loop) और Simple Text (Fixed)। एक साथ कई टेम्पलेट बनाकर New/Copy/Delete कर सकते हैं और Live Preview में तुरंत रिजल्ट देख सकते हैं।",
+        connections = "Item Template मोड में चुने गए Sources की हर पंक्ति पर लूप चलता है (इटरेशन + फिक्स्ड दोनों टोकन चलते हैं)। Simple Text मोड बिना लूप के केवल 1 बार बनता है — इसमें केवल Fixed/Meta/SINGLE/ALL/Python Script टोकन चलेंगे; इटरेट होने वाला टोकन या टेबल कॉलम डालने पर Health टैब में पीली WARNING आती है।",
         topics = listOf(
+            DevTopicBlock(
+                title = "0. नया! दो टेम्पलेट मोड (Item Template बनाम Simple Text)",
+                badge = "ज़रूर पढ़ें · Auto-Loop vs Fixed",
+                options = listOf(
+                    DevOptionDetail("Item Template (Auto-Loop)", "चुने गए Primary Data Source (33 kV, Register, Events, Feeders आदि) की हर पंक्ति पर अपने आप लूप चलाता है। इसमें इटरेट होने वाले कॉलम ({feederDisplay}, {tripSe}, {row_token}) और फिक्स्ड टोकन ({date}, {allRemarks}, {SINGLE}, {ALL}, Script) दोनों आराम से चलते हैं।", "सभी 33 kV फीडरों या सभी ट्रिपिंग की लिस्ट बनानी हो तो Item Template चुनें।"),
+                    DevOptionDetail("Simple Text (Fixed · No Auto-Loop)", "इसमें कोई लूप/इटरेशन नहीं होता — रिपोर्ट सिर्फ़ 1 बार सीधी बनती है। Header, Simple Text और Footer में केवल फिक्स्ड मान चलते हैं ({date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks}, Manual Input, SINGLE feeder, ALL/COUNT/TOTAL या बिना-लूप वाला Python Script टोकन)।", "छोटा समरी मैसेज, 1 फीडर का फिक्स्ड अलर्ट या 100% कस्टम फॉर्मेट WhatsApp रिपोर्ट बनाने के लिए।"),
+                    DevOptionDetail("इटरेशन वार्निंग (Health Check)", "Simple Text में (या किसी भी टेम्पलेट के Header/Footer में) अगर कोई इटरेट होने वाला टेबल कॉलम (जैसे {feederDisplay}, {cbNo}, {tripSe}) या ROW स्कोप/रो-रिलेटिव टोकन (या फंक्शन कॉल में इटरेटिंग पैरामीटर {fmt(tripSe)}) डालेंगे, तो ऐप खुद अंदाज़ा नहीं लगाती कि किस पंक्ति की वैल्यू रखनी है — तुरंत Health टैब व Live Preview में पीली WARNING दिखाती है!", "वार्निंग ठीक करने के 2 तरीके: (1) Item Template मोड चुनें, या (2) SINGLE / ALL / COUNT / TOTAL / Python Script टोकन से फिक्स्ड वैल्यू निकालकर डालें।")
+                ),
+                combos = listOf(
+                    DevComboExample(
+                        title = "सही उपयोग: कौन-सा मोड कब चुनें?",
+                        combination = "हर फीडर/ट्रिप की लाइनें → Item Template | सिर्फ़ 1 समरी मैसेज (फिक्स्ड टोकन + Remarks + Script) → Simple Text",
+                        output = "बिना गलत रो-डेटा के सटीक रिपोर्ट और Health में 0 वार्निंग!"
+                    )
+                )
+            ),
             DevTopicBlock(
                 title = "1. Multi-Template, Sources और 3 हिस्से (Header / Item / Footer)",
                 badge = "डेटा कहाँ से उठाएं",
                 options = listOf(
                     DevOptionDetail("New / Copy / Delete", "सुबह की रिपोर्ट, 132 kV समरी, और छोटी अलर्ट के अलग-अलग टेम्पलेट सेव रखें।", "'Copy' से पुराने जैसा नया टेम्पलेट 1 सेकंड में बन जाता है।"),
-                    DevOptionDetail("Primary row chunein (लूप किसके अनुसार चलेगा)", "अब Primary बदलने के लिए अलग साफ़ चिप लाइन है! जिस चिप पर टैप करेंगे, तुरंत वही Primary बन जाएगा और Item Template उसी की हर पंक्ति पर चलेगा। पहले से Linked सोर्स Primary बनाने पर पुराना Primary अपने आप Linked में चला जाता है (कुछ लॉस्ट नहीं होता)।", "Feeders पर टैप → Item Template Feeders की हर पंक्ति पर चलेगा; 33 kV Report पर टैप → 33 kV Report की हर पंक्ति पर!"),
-                    DevOptionDetail("Linked sources (CB नंबर से जुड़ने वाले एक्स्ट्रा सोर्स)", "Primary के अलावा जिन टैब का डेटा चाहिए उन्हें दूसरी चिप लाइन में चुनें। हर Row अपने CB नंबर से जुड़ती है। {feederDisplay} के लिए 33 kV Report (Primary या Linked) चुना होना ज़रूरी है।", "Primary = Feeders + Linked = 33 kV Report → {kv}, {fdRemark} और {feederDisplay} एक साथ उपलब्ध!"),
-                    DevOptionDetail("Header Template (ऊपर का हिस्सा)", "रिपोर्ट में सिर्फ 1 बार सबसे ऊपर छपता है। इसमें {date}, {totalRows}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} और आपके सभी Custom Tokens चलते हैं।", "'*Supply Report*\n*Date: {date}*'।"),
+                    DevOptionDetail("Primary row chunein (Item मोड · लूप किसके अनुसार चलेगा)", "अब Primary बदलने के लिए अलग साफ़ चिप लाइन है! जिस चिप पर टैप करेंगे, तुरंत वही Primary बन जाएगा और Item Template उसी की हर पंक्ति पर चलेगा। पहले से Linked सोर्स Primary बनाने पर पुराना Primary अपने आप Linked में चला जाता है (कुछ लॉस्ट नहीं होता)।", "Feeders पर टैप → Item Template Feeders की हर पंक्ति पर चलेगा; 33 kV Report पर टैप → 33 kV Report की हर पंक्ति पर!"),
+                    DevOptionDetail("Linked sources (Item मोड · CB नंबर से जुड़ने वाले एक्स्ट्रा सोर्स)", "Primary के अलावा जिन टैब का डेटा चाहिए उन्हें दूसरी चिप लाइन में चुनें। हर Row अपने CB नंबर से जुड़ती है। {feederDisplay} के लिए 33 kV Report (Primary या Linked) चुना होना ज़रूरी है।", "Primary = Feeders + Linked = 33 kV Report → {kv}, {fdRemark} और {feederDisplay} एक साथ उपलब्ध!"),
+                    DevOptionDetail("Header Template (ऊपर का हिस्सा)", "रिपोर्ट में सिर्फ 1 बार सबसे ऊपर छपता है। इसमें {date}, {totalRows}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} और आपके सभी Fixed Custom Tokens चलते हैं (रो-कॉलम डालने पर WARNING मिलेगी)।", "'*Supply Report*\n*Date: {date}*'।"),
                     DevOptionDetail("Item Template (लूप हिस्सा)", "चुने गए Primary सोर्स की हर पंक्ति के लिए दोहराया जाता है। खाली छोड़ दें तो केवल Header + Extra Sections + Footer छपता है।", "'CB-{cbNo} {feederName} {usefulSupply}\\n{fdRemark}'।"),
-                    DevOptionDetail("Item Separator & Footer Template", "हर आइटम के बीच गैप (जैसे \\n या \\n\\n) और रिपोर्ट के अंत में 1 बार छपने वाला हिस्सा।", "Footer में T/F लोड, Roasting और Bus Losses के टोकन रखें।")
+                    DevOptionDetail("Simple Text Template (केवल Simple मोड में)", "Simple Text मोड चुनने पर Item / Separator / Skip / Sources / Extra Sections की जगह यह एक साफ़ बॉक्स दिखता है जहाँ Fixed Meta चिप्स भी एक टैप में जुड़ जाते हैं।", "'*Date: {date}*\nकुल रो: {totalRows}\n{kv132Remarks}'।"),
+                    DevOptionDetail("Item Separator & Footer Template", "हर आइटम के बीच गैप (जैसे \\n या \\n\\n) और रिपोर्ट के अंत में 1 बार छपने वाला हिस्सा।", "Footer में T/F लोड, Roasting और Bus Losses के फिक्स्ड टोकन रखें।")
                 )
             ),
             DevTopicBlock(
@@ -165,7 +182,7 @@ internal fun DevanagariHealthManual() = DevanagariManualView(
                 badge = "तुरंत ठीक करने का बटन",
                 options = listOf(
                     DevOptionDetail("ERROR (लाल)", "बड़ी गड़बड़ी जिससे रिपोर्ट में गलत मान या खाली आउटपुट आएगा।", "टूटा हुआ {token}, डुप्लीकेट टोकन नाम, गलत Universal Prefix प्लेसहोल्डर, या चक्र (CYCLE)।"),
-                    DevOptionDetail("WARNING (पीला)", "जानकारी/सावधानी जो पूरी रिपोर्ट नहीं रोकती लेकिन ध्यान देने लायक है।", "सभी कॉलम छुप गए हैं, किसी रूल का नाम/टेम्पलेट खाली है, या Required इनपुट अभी खाली है।"),
+                    DevOptionDetail("WARNING (पीला)", "जानकारी/सावधानी जो पूरी रिपोर्ट नहीं रोकती लेकिन ध्यान देने लायक है।", "सभी कॉलम छुप गए हैं, Simple Text या Header/Footer में कोई इटरेटिंग टेबल कॉलम/ROW टोकन डाल दिया है, किसी रूल का नाम/टेम्पलेट खाली है, या Required इनपुट अभी खाली है।"),
                     DevOptionDetail("Fix बटन", "किसी भी समस्या पर टैप करते ही ऐप सीधे उसी टैब में ले जाती है जहाँ से वह ठीक होगी।", "Remarks एरर पर टैप → सीधे Remarks टैब खुलेगा।")
                 ),
                 tip = "बड़ी रिपोर्ट/Excel एक्सपोर्ट करने से पहले Health टैब पर एक बार नज़र डालें—0 Error का मतलब पूरी ऐप एक-दूसरे से सही जुड़ी है।"

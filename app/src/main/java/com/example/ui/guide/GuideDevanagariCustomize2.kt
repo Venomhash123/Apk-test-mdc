@@ -149,6 +149,93 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     )
                 ),
                 tip = "जब भी 'A me hai, B me NAHI' जैसा नियम चुनें तो Source B का 'Col B / Token' बॉक्स खाली न छोड़ें — नीचे चिप्स से एक कॉलम ज़रूर चुनें!"
+            ),
+            DevTopicBlock(
+                title = "5. Python-Style Script Token (Simple + Function Token) — डेटा चिप्स व Keys",
+                badge = "+ New Token → 5वाँ ऑप्शन (Chip नाम = Python नाम)",
+                options = listOf(
+                    DevOptionDetail(
+                        "Simple Token बनाम Function Token (Parameters)",
+                        "Parameters खाली छोड़ें तो Simple Token बनता है (कहीं भी '{token}' लिखें)। अगर Parameters में 'x' या 'se, tak' लिख दें तो Function Token बनता है जिसे Text Tpl, Extra Sections, PDF Summary या My Tabs में '{token(feederName)}' या '{token(tripSe, tripTak)}' की तरह कॉल कर सकते हैं।",
+                        "Simple: {trip_summary} | Function: {short_dur(tripSe, tripTak)}।"
+                    ),
+                    DevOptionDetail(
+                        "register — प्रकार: list[dict] (हर Register रो एक dict है)",
+                        "Exact Keys: cbNo, feederName, heading, note, tripSe, tripTak, tripDur, bdSe, bdTak, bdDur, bdFlag, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, totalWithRo, totalWithoutRo, usefulSupply, + custom columns। (हर फीडर की अलग list नहीं होती — एक बड़ी list के अंदर हर row एक dict होती है!)",
+                        "out = [f\"CB-{r['cbNo']} {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\" for r in register if r['tripSe'] != ''] ; return '\\n'.join(out)"
+                    ),
+                    DevOptionDetail(
+                        "report33 — प्रकार: list[dict] (हर 33 kV फीडर रो एक dict है)",
+                        "Exact Keys: cbNo, substation, feederDisplay, scheduledSupply, actualSupply, compensated, reason, remarks, + custom columns।",
+                        "return '\\n'.join([f\"{r['feederDisplay']}: {r['actualSupply']}\" for r in report33])"
+                    ),
+                    DevOptionDetail(
+                        "events — प्रकार: list[dict] (हर valid इवेंट एक dict है)",
+                        "Exact Keys: cbNo, se, flag, tak, type, side, jackBusCb, dur, evRemark।",
+                        "return str(len([e for e in events if e['type'] == 'TR']))"
+                    ),
+                    DevOptionDetail(
+                        "feeders — प्रकार: list[dict] (हर मास्टर फीडर एक dict है)",
+                        "Exact Keys: cbNo, kv, name, hideIn33kV, isJackBus, fdRemark, + custom columns।",
+                        "return ', '.join([f['name'] for f in feeders if f['kv'] == '132'])"
+                    ),
+                    DevOptionDetail(
+                        "tabs — प्रकार: dict[tabId -> list[dict]] (dict के अंदर list, फिर row dict)",
+                        "Keys: आपके बनाए My Tabs के IDs। हर tab की rows 'tabs.get(\"tab_id\", [])' से list[dict] रूप में मिलती हैं।",
+                        "rows = tabs.get('shift', []) ; return str(len(rows))"
+                    ),
+                    DevOptionDetail(
+                        "tokens — प्रकार: dict[tokenKey -> string]",
+                        "सभी Manual, Rule, Default और दूसरे Simple Script टोकनों की लाइव वैल्यू।",
+                        "return tokens.get('peak_load', '0')"
+                    ),
+                    DevOptionDetail(
+                        "remarks — प्रकार: dict[key -> string]",
+                        "Exact Keys: allRemarks, kv132Remarks, kv33Remarks, otherKvRemarks।",
+                        "return remarks.get('kv132Remarks', '')"
+                    ),
+                    DevOptionDetail(
+                        "meta — प्रकार: dict[key -> string]",
+                        "Exact Keys: date, mode, totalRows, validCount, errorCount, historyCount। (History rows क्या हैं? वे पुराने सेव किए गए दिनों का डेटा हैं जो History टैब में रखे जाते हैं; अभी लाइव स्क्रिप्ट में केवल आज की शीट और 'historyCount' संख्या उपलब्ध है।)",
+                        "return f\"Date: {meta['date']} | Events: {meta['validCount']}\""
+                    )
+                ),
+                combos = listOf(
+                    DevComboExample(
+                        title = "Multi-Source उदाहरण: register + feeders मिलाकर सिर्फ 132 kV ट्रिप",
+                        combination = "kv_map = {f['cbNo']: f['kv'] for f in feeders}\nout = [f\"CB-{r['cbNo']} {r['feederName']} ({r['tripDur']})\" for r in register if r['tripSe'] != '' and kv_map.get(r['cbNo'], '') == '132']\nreturn '\\n'.join(out)",
+                        output = "अलग-अलग दोनों शीटें cbNo से जुड़कर सिर्फ 132 kV ट्रिप सूची देंगी!"
+                    ),
+                    DevComboExample(
+                        title = "Function Token उदाहरण: short_dur(se, tak)",
+                        combination = "Parameters = se, tak\nCode = if se == '' or tak == '': return ''\nreturn f\"{se}-{tak} ({time_diff(se, tak)})\"",
+                        output = "किसी भी टेम्पलेट में '{short_dur(tripSe, tripTak)}' लिखें → '0105-0135 (0030)'।"
+                    )
+                ),
+                tip = "Data Sources चिप्स पर टैप करते ही नीचे हर चुने गए सोर्स की पूरी बिना कटी list/dict shape (हर row और हर key) खुल जाती है!"
+            ),
+            DevTopicBlock(
+                title = "6. Python-Style Engine: Scope, Operators, Helpers और maxSteps",
+                badge = "Pure Kotlin Sandbox (~0.1 MB)",
+                options = listOf(
+                    DevOptionDetail("Data Types और Operators", "string, int, float, bool (True/False), None, list, dict। Math: + - * / // % ** | Compare: == != < <= > >= | Logic: and, or, not | Membership: in, not in | Assign: =, +=, -=, *=, /=।", "total += int(r['usefulSupply'] or '0')।"),
+                    DevOptionDetail("Control Flow और Shortcuts", "if / elif / else, for x in items:, for k, v in d.items():, while cond:, break, continue, pass, def helper(a): return a, inline 'a if cond else b', list comprehension '[... for r in register if ...]', dict comprehension '{k: v for ...}', f-strings 'f\"CB-{r[\"cbNo\"]}\"'।", "for i in range(3): out.append(i)।"),
+                    DevOptionDetail("String / List / Dict Methods", "String: strip, lstrip, rstrip, upper, lower, title, replace, split, join, find, startswith, endswith, count, isdigit। List: append, extend, pop, remove, reverse, sort, count, clear, slicing [0:2], [-1]। Dict: get, keys, values, items, pop, clear।", "r['feederName'].replace('40 mva t/f', 'T/F').upper()।"),
+                    DevOptionDetail("Built-ins, Regex और Time Helpers", "Built-ins: len, str, int, float, bool, abs, round, sum, min, max, list, dict, set, sorted, range, enumerate, zip, any, all। Regex: re_find(pat, text), re_sub(pat, repl, text), re_match(pat, text)। Time: hhmm_to_min('0130'), min_to_hhmm(90), time_diff('0105', '0135')।", "time_diff('1230', '1300') → '0030'।"),
+                    DevOptionDetail("while Loop के लिए maxSteps Safety लिमिट", "हर Script Token में 'Max steps' बॉक्स (डिफ़ॉल्ट 50000, सीमा 100–200000) होता है। यदि किसी while या बड़े loop की वजह से यह लिमिट पार हो जाए तो स्क्रिप्ट तुरंत सुरक्षित रूप से रुक जाती है और फोन हैंग नहीं होता।", "गलत while True: → 'Max steps limit (50000) cross ho gaya' दिखेगा।")
+                )
+            ),
+            DevTopicBlock(
+                title = "7. Limitations & Safety (क्या बंद है और क्यों सुरक्षित है)",
+                badge = "100% सुरक्षित व ऑफलाइन",
+                options = listOf(
+                    DevOptionDetail("No import / External Libraries / Internet / Files", "pandas, numpy, requests, इंटरनेट कॉल, या फोन की किसी फ़ाइल को पढ़ने/लिखने की अनुमति नहीं है। ऐप 100% ऑफलाइन और Play Store सुरक्षित रहता है।", "कोई अनजान कोड सिस्टम को नुकसान नहीं पहुँचा सकता।"),
+                    DevOptionDetail("Read-Only शीट डेटा", "register, report33, events, feeders, tabs, tokens की कॉपी स्क्रिप्ट को दी जाती है। स्क्रिप्ट आपकी असली एंट्री को मिटा या ओवरराइट नहीं कर सकती — केवल पढ़कर नया टोकन आउटपुट लौटाती है।", "भूल से clear() करने पर भी असली लॉगबुक सुरक्षित रहेगी।"),
+                    DevOptionDetail("No class / yield / decorators", "सिर्फ सरल procedural कोड और 'def' फ़ंक्शन समर्थित हैं ताकि इंजन हल्का और तेज़ रहे।", "लंबे OOP कोड की जगह छोटे clear फ़ंक्शन लिखें।"),
+                    DevOptionDetail("Recursion, Circular Token व Syntax Guard", "Recursion लिमिट = 64; Circular Token (A→B→A) Health Check और TokenEngine दोनों में तुरंत पकड़ा जाता है। range() में अधिकतम 10000 आइटम की सीमा है।", "Health Check में गलतियाँ पहले ही लाल अलर्ट में दिखेंगी।"),
+                    DevOptionDetail("History Rows लिमिट", "अभी लाइव स्क्रिप्ट केवल आज की शीट पढ़ती है। पुरानी सेव की गई तारीख़ों का पूरा डेटा (History rows) अभी meta में नहीं आता — केवल 'meta[\"historyCount\"]' मिलता है।", "पुरानी तारीख़ की रिपोर्ट के लिए पहले History टैब से उस दिन को लोड करें।")
+                ),
+                tip = "Save करने से पहले हमेशा ऊपर 'Aaj ka Live Output' और used steps संख्या ज़रूर देख लें।"
             )
         )
     )

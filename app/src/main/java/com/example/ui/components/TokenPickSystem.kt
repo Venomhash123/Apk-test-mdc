@@ -44,12 +44,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -251,7 +257,12 @@ fun InsertTokenButton(
             disallowReasonRemarks = disallowReasonRemarks,
             onSelect = { tok ->
                 showPicker = false
-                onInsert("{${tok.key}}")
+                val fnParams = tok.scriptSpec?.params.orEmpty()
+                if (fnParams.isNotEmpty()) {
+                    onInsert("{${tok.key}(${fnParams.joinToString(", ")})}")
+                } else {
+                    onInsert("{${tok.key}}")
+                }
             },
             onDismiss = { showPicker = false }
         )
@@ -267,8 +278,48 @@ fun TokenInsertPickerDialog(
     onDismiss: () -> Unit
 ) {
     val extra = LocalToolkitColors.current
-    val results = remember(tokens, tokenContext) {
-        TokenEngine.evaluateAllTokens(tokens, tokenContext)
+    val hasScriptTokens = remember(tokens) { tokens.any { it.scriptSpec != null } }
+    var results by remember {
+        mutableStateOf<Map<String, com.example.core.model.TokenEvalResult>>(emptyMap())
+    }
+    var showLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tokens, tokenContext, hasScriptTokens) {
+        if (!hasScriptTokens) {
+            showLoading = false
+            results = try {
+                TokenEngine.evaluateAllTokens(tokens, tokenContext)
+            } catch (_: Exception) {
+                emptyMap()
+            }
+            return@LaunchedEffect
+        }
+        var active = true
+        val spinnerJob = launch {
+            delay(160L)
+            if (active) showLoading = true
+        }
+        try {
+            val evaluated = withContext(Dispatchers.Default) {
+                TokenEngine.evaluateAllTokens(tokens, tokenContext)
+            }
+            results = evaluated
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            results = emptyMap()
+        } finally {
+            active = false
+            spinnerJob.cancel()
+            showLoading = false
+        }
+    }
+
+    if (showLoading) {
+        ScriptLoadingDialog(
+            title = "Tokens load ho rahe hain...",
+            subtitle = "Python script tokens calculate kiye ja rahe hain."
+        )
     }
 
     AlertDialog(
@@ -332,8 +383,14 @@ fun TokenInsertPickerDialog(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val fnParams = tok.scriptSpec?.params.orEmpty()
+                                        val displayKey = if (fnParams.isNotEmpty()) {
+                                            "{${tok.key}(${fnParams.joinToString(", ")})}"
+                                        } else {
+                                            "{${tok.key}}"
+                                        }
                                         Text(
-                                            text = "{${tok.key}}",
+                                            text = displayKey,
                                             fontFamily = JetBrainsMonoFont,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,

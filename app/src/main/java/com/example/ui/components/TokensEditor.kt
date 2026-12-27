@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatListBulleted
@@ -30,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.DefaultTokensCatalog
@@ -67,17 +74,58 @@ fun TokensEditor(
     onFindTokenUsages: (String) -> List<String>
 ) {
     val extra = LocalToolkitColors.current
-    val results = remember(tokens, tokenContext) {
-        TokenEngine.evaluateAllTokens(tokens, tokenContext)
+    val hasScriptTokens = remember(tokens) { tokens.any { it.scriptSpec != null } }
+    var results by remember {
+        mutableStateOf(
+            if (!hasScriptTokens) TokenEngine.evaluateAllTokens(tokens, tokenContext)
+            else emptyMap()
+        )
+    }
+    var showTokenLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tokens, tokenContext) {
+        if (!hasScriptTokens) {
+            results = TokenEngine.evaluateAllTokens(tokens, tokenContext)
+            showTokenLoading = false
+            return@LaunchedEffect
+        }
+        var active = true
+        val spinnerJob = launch {
+            delay(160L)
+            if (active) showTokenLoading = true
+        }
+        try {
+            val evaluated = withContext(Dispatchers.Default) {
+                TokenEngine.evaluateAllTokens(tokens, tokenContext)
+            }
+            results = evaluated
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // Leave previous safe results intact instead of crashing UI
+        } finally {
+            active = false
+            spinnerJob.cancel()
+            showTokenLoading = false
+        }
+    }
+
+    if (showTokenLoading) {
+        ScriptLoadingDialog(
+            title = "Tokens load ho rahe hain...",
+            subtitle = "Script tokens calculate kiye ja rahe hain."
+        )
     }
 
     var showNewModeChooser by remember { mutableStateOf(false) }
     var editingToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
     var editingManualToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
     var editingCondToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
+    var editingScriptToken by remember { mutableStateOf<CustomTokenConfig?>(null) }
     var showListBuilder by remember { mutableStateOf(false) }
     var showManualBuilder by remember { mutableStateOf(false) }
     var showCondBuilder by remember { mutableStateOf(false) }
+    var showScriptBuilder by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<CustomTokenConfig?>(null) }
     var subTab by remember { mutableStateOf("custom") } // custom | manual | defaults
     var defaultSearch by remember { mutableStateOf("") }
@@ -283,8 +331,9 @@ fun TokensEditor(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val paramsSig = tok.scriptSpec?.params?.takeIf { it.isNotEmpty() }?.joinToString(", ")
                                 Text(
-                                    text = "{${tok.key}}",
+                                    text = if (paramsSig != null) "{${tok.key}($paramsSig)}" else "{${tok.key}}",
                                     fontFamily = JetBrainsMonoFont,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -353,6 +402,7 @@ fun TokensEditor(
                                         when {
                                             tok.manualSpec != null -> editingManualToken = tok
                                             tok.conditionalSpec != null -> editingCondToken = tok
+                                            tok.scriptSpec != null -> editingScriptToken = tok
                                             else -> editingToken = tok
                                         }
                                     },
@@ -446,6 +496,19 @@ fun TokensEditor(
                         Spacer(Modifier.width(6.dp))
                         Text("Cross-Tab / Conditional Rule Token")
                     }
+                    OutlinedButton(
+                        onClick = {
+                            showNewModeChooser = false
+                            showScriptBuilder = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("token_mode_script")
+                    ) {
+                        Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Python-Style Script Token")
+                    }
                 }
             },
             confirmButton = {
@@ -498,6 +561,26 @@ fun TokensEditor(
             allTokens = tokens,
             tokenContext = tokenContext,
             onDismiss = { editingCondToken = null },
+            onSave = onSaveToken
+        )
+    }
+
+    if (showScriptBuilder) {
+        ScriptTokenBuilderDialog(
+            existingToken = null,
+            allTokens = tokens,
+            tokenContext = tokenContext,
+            onDismiss = { showScriptBuilder = false },
+            onSave = onSaveToken
+        )
+    }
+
+    editingScriptToken?.let { tok ->
+        ScriptTokenBuilderDialog(
+            existingToken = tok,
+            allTokens = tokens,
+            tokenContext = tokenContext,
+            onDismiss = { editingScriptToken = null },
             onSave = onSaveToken
         )
     }

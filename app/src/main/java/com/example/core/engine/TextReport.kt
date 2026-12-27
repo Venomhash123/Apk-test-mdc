@@ -21,6 +21,11 @@ val TEXT_BUILT_IN_KEYS = setOf(
     "evremark", "fdremark", "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
 )
 
+val TEXT_ROOT_META_KEYS = setOf(
+    "date", "totalrows", "mode", "validcount", "errorcount", "historycount",
+    "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
+)
+
 val ROW_FILTER_OPS: List<Pair<String, String>> = listOf(
     "" to "None / Sabhi",
     "eq" to "=",
@@ -148,7 +153,7 @@ private fun parseComparableNumber(raw: String): Double? {
 private fun sanitizeColumnKeyForText(raw: String): String =
     raw.trim().lowercase().replace(Regex("[^a-z0-9_]+"), "_").trim('_')
 
-private fun buildReport33RowMap(row: Report33Row): LinkedHashMap<String, String> {
+internal fun buildReport33RowMap(row: Report33Row): LinkedHashMap<String, String> {
     val m = LinkedHashMap<String, String>()
     m["cbNo"] = row.cbNo
     m["substation"] = row.substation
@@ -162,7 +167,7 @@ private fun buildReport33RowMap(row: Report33Row): LinkedHashMap<String, String>
     return m
 }
 
-private fun buildRegisterBlockRowMaps(
+internal fun buildRegisterBlockRowMaps(
     block: com.example.core.model.RegisterBlock,
     includeLegacyCbNo: Boolean
 ): List<Pair<String?, LinkedHashMap<String, String>>> = block.rows.map { row ->
@@ -194,7 +199,7 @@ private fun buildRegisterBlockRowMaps(
     block.cbNo to m
 }
 
-private fun buildEventRowMap(
+internal fun buildEventRowMap(
     ev: com.example.core.model.ParsedValidEvent,
     includeLegacyCbNo: Boolean,
     context: TokenEvalContext? = null
@@ -213,7 +218,7 @@ private fun buildEventRowMap(
     return m
 }
 
-private fun buildFeederRowMap(
+internal fun buildFeederRowMap(
     fd: com.example.core.model.FeederRow,
     includeLegacyCbNo: Boolean,
     context: TokenEvalContext? = null
@@ -230,7 +235,7 @@ private fun buildFeederRowMap(
     return m
 }
 
-private fun buildMetaMap(date: String, context: TokenEvalContext, totalRows: Int): LinkedHashMap<String, String> {
+internal fun buildMetaMap(date: String, context: TokenEvalContext, totalRows: Int): LinkedHashMap<String, String> {
     val summary = context.universalSummaryTokens
     return linkedMapOf(
         "date" to date,
@@ -246,7 +251,7 @@ private fun buildMetaMap(date: String, context: TokenEvalContext, totalRows: Int
     )
 }
 
-private fun buildCustomTabRowMaps(
+internal fun buildCustomTabRowMaps(
     tabId: String,
     context: TokenEvalContext,
     customTokens: List<com.example.core.model.CustomTokenConfig>
@@ -302,12 +307,53 @@ private fun collapseMultiRowMaps(maps: List<Map<String, String>>): LinkedHashMap
     return out
 }
 
+fun generateSimpleTextReport(
+    template: TextTemplateConfig,
+    date: String,
+    context: TokenEvalContext?,
+    customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList(),
+    fallbackTotalRows: Int = context?.report33Rows?.size ?: 0
+): String {
+    val rootFields = if (context != null) {
+        buildMetaMap(date, context, fallbackTotalRows)
+    } else {
+        mapOf(
+            "date" to date,
+            "totalRows" to fallbackTotalRows.toString()
+        )
+    }
+
+    fun renderBlock(raw: String): String {
+        if (raw.isBlank()) return ""
+        val withTokens = if (context != null && customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = raw,
+                tokens = customTokens,
+                context = context,
+                rowCbNo = null,
+                builtInKeysLower = TEXT_ROOT_META_KEYS,
+                rowFields = emptyMap()
+            )
+        } else raw
+        return interpolateTemplate(withTokens, rootFields).trim()
+    }
+
+    val parts = ArrayList<String>(3)
+    renderBlock(template.headerTemplate).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+    renderBlock(template.simpleTextTemplate).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+    renderBlock(template.footerTemplate).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+    return parts.joinToString("\n").trim()
+}
+
 fun generateTextReportForSource(
     template: TextTemplateConfig,
     date: String,
     context: TokenEvalContext,
     customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList()
 ): String {
+    if (template.isSimpleMode()) {
+        return generateSimpleTextReport(template, date, context, customTokens, context.report33Rows.size)
+    }
     val effectiveSources = template.effectiveSources()
     val primaryRaw = effectiveSources.first().trim().lowercase()
     val secondarySources = effectiveSources.drop(1).map { it.trim() }
@@ -477,7 +523,8 @@ fun generateTextReportForSource(
                 tokens = customTokens,
                 context = context,
                 rowCbNo = cbNo,
-                builtInKeysLower = builtInLower
+                builtInKeysLower = builtInLower,
+                rowFields = fields
             )
         } else {
             template.itemTemplate
@@ -597,7 +644,8 @@ fun renderTextSectionBlock(
                 tokens = customTokens,
                 context = context,
                 rowCbNo = cbNo,
-                builtInKeysLower = builtInLower
+                builtInKeysLower = builtInLower,
+                rowFields = fields
             )
         } else {
             section.itemTemplate
@@ -624,7 +672,12 @@ fun generateTextReport(
     customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList(),
     tokenContext: TokenEvalContext? = null
 ): String {
-    if (tokenContext != null && (template.effectiveSources().size > 1 || template.extraSections.isNotEmpty())) {
+    if (template.isSimpleMode()) {
+        return generateSimpleTextReport(template, date, tokenContext, customTokens, report33Rows.size)
+    }
+    val effSources = template.effectiveSources()
+    val isNonReport33 = effSources.firstOrNull()?.trim()?.lowercase().let { !it.isNullOrEmpty() && it != "report33" }
+    if (tokenContext != null && (isNonReport33 || effSources.size > 1 || template.extraSections.isNotEmpty())) {
         return generateTextReportForSource(template, date, tokenContext, customTokens)
     }
     val rootFields = if (tokenContext != null) {
@@ -665,7 +718,8 @@ fun generateTextReport(
                 tokens = customTokens,
                 context = tokenContext,
                 rowCbNo = row.cbNo,
-                builtInKeysLower = TEXT_BUILT_IN_KEYS
+                builtInKeysLower = TEXT_BUILT_IN_KEYS,
+                rowFields = fields
             )
         } else {
             template.itemTemplate

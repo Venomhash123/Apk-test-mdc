@@ -15,8 +15,11 @@ object ReferenceSyncEngine {
 
     fun renameTokenKeyInText(text: String, oldKey: String, newKey: String): String {
         if (text.isEmpty() || oldKey.isBlank() || oldKey.equals(newKey, ignoreCase = false)) return text
-        val pattern = Regex("\\{\\s*${Regex.escape(oldKey.trim())}\\s*\\}", RegexOption.IGNORE_CASE)
-        return pattern.replace(text, "{$newKey}")
+        val escaped = Regex.escape(oldKey.trim())
+        val plainPattern = Regex("\\{\\s*$escaped\\s*\\}", RegexOption.IGNORE_CASE)
+        val callPattern = Regex("\\{\\s*$escaped(\\s*\\([^}]*\\))\\s*\\}", RegexOption.IGNORE_CASE)
+        val withPlain = plainPattern.replace(text, "{$newKey}")
+        return callPattern.replace(withPlain) { "{$newKey${it.groupValues[1]}}" }
     }
 
     private fun renameTokenRefKey(raw: String, oldKey: String, newKey: String): String {
@@ -55,8 +58,10 @@ object ReferenceSyncEngine {
         val updatedActiveTpl = config.textTemplate.copy(
             headerTemplate = renameTokenKeyInText(config.textTemplate.headerTemplate, oldClean, newClean),
             itemTemplate = renameTokenKeyInText(config.textTemplate.itemTemplate, oldClean, newClean),
+            simpleTextTemplate = renameTokenKeyInText(config.textTemplate.simpleTextTemplate, oldClean, newClean),
             footerTemplate = renameTokenKeyInText(config.textTemplate.footerTemplate, oldClean, newClean),
             skipCondition = renameTokenKeyInText(config.textTemplate.skipCondition, oldClean, newClean),
+            skipValue = renameTokenKeyInText(config.textTemplate.skipValue, oldClean, newClean),
             extraSections = config.textTemplate.extraSections.map { sec ->
                 sec.copy(
                     title = renameTokenKeyInText(sec.title, oldClean, newClean),
@@ -70,8 +75,10 @@ object ReferenceSyncEngine {
             tpl.copy(
                 headerTemplate = renameTokenKeyInText(tpl.headerTemplate, oldClean, newClean),
                 itemTemplate = renameTokenKeyInText(tpl.itemTemplate, oldClean, newClean),
+                simpleTextTemplate = renameTokenKeyInText(tpl.simpleTextTemplate, oldClean, newClean),
                 footerTemplate = renameTokenKeyInText(tpl.footerTemplate, oldClean, newClean),
                 skipCondition = renameTokenKeyInText(tpl.skipCondition, oldClean, newClean),
+                skipValue = renameTokenKeyInText(tpl.skipValue, oldClean, newClean),
                 extraSections = tpl.extraSections.map { sec ->
                     sec.copy(
                         title = renameTokenKeyInText(sec.title, oldClean, newClean),
@@ -154,7 +161,15 @@ object ReferenceSyncEngine {
                     elseColumn = if (cs.elseSource.equals("TOKEN", true)) renameTokenRefKey(cs.elseColumn, oldClean, newClean) else cs.elseColumn
                 )
             }
-            tok.copy(value = newVal, spec = newSpec, conditionalSpec = newCond)
+            val newScript = tok.scriptSpec?.let { ss ->
+                val renamedRefs = renameTokenKeyInText(ss.code, oldClean, newClean)
+                val rxSub = Regex("(tokens\\s*\\[\\s*['\"])${Regex.escape(oldClean)}(['\"]\\s*\\])", RegexOption.IGNORE_CASE)
+                val rxGet = Regex("(tokens\\.get\\s*\\(\\s*['\"])${Regex.escape(oldClean)}(['\"])", RegexOption.IGNORE_CASE)
+                ss.copy(
+                    code = rxGet.replace(rxSub.replace(renamedRefs, "$1$newClean$2"), "$1$newClean$2")
+                )
+            }
+            tok.copy(value = newVal, spec = newSpec, conditionalSpec = newCond, scriptSpec = newScript)
         }
         val updatedCustomTabs = config.customTabs.map { tab ->
             tab.copy(

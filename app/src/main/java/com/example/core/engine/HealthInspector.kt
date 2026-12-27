@@ -21,6 +21,7 @@ import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33Row
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenEvalResult
+import com.example.core.model.TokenScope
 import com.example.core.model.TokenStatus
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.ValidatedEvent
@@ -63,6 +64,11 @@ data class ValidationFeedback(
     val previewText: String = "",
     val isSuccess: Boolean = true,
     val errors: List<String> = emptyList()
+)
+
+data class TextTemplateIssue(
+    val message: String,
+    val isWarning: Boolean = false
 )
 
 object HealthInspector {
@@ -156,6 +162,40 @@ object HealthInspector {
                             reason = "Dropdown type chuna hai par koi option add nahi kiya gaya.",
                             fixTarget = CustomizeFixTarget.TOKENS,
                             solution = "Customize > Tokens me is token ko edit karke kam se kam ek option add karein."
+                        )
+                    )
+                }
+                continue
+            }
+
+            // Python-style script token checks
+            val scSpec = tok.scriptSpec
+            if (scSpec != null) {
+                val syntaxErr = PythonMiniScriptEngine.validateSyntax(scSpec.code)
+                if (syntaxErr != null) {
+                    issues.add(
+                        HealthIssue(
+                            id = "tok_script_err_${tok.id}",
+                            severity = HealthSeverity.ERROR,
+                            category = "Tokens",
+                            title = "Script token {${tok.key}} me error hai",
+                            reason = syntaxErr,
+                            fixTarget = CustomizeFixTarget.TOKENS,
+                            solution = "Customize > Tokens me is Script token ko kholkar syntax theek karein."
+                        )
+                    )
+                }
+                val cycle = TokenEngine.detectCycle(tok, config.customTokens)
+                if (cycle != null) {
+                    issues.add(
+                        HealthIssue(
+                            id = "tok_script_cycle_${tok.id}",
+                            severity = HealthSeverity.ERROR,
+                            category = "Tokens",
+                            title = "Circular reference: {${tok.key}}",
+                            reason = "Script token khud ko ya loop me kisi token ko call kar raha hai: ${cycle.joinToString(" -> ")}",
+                            fixTarget = CustomizeFixTarget.TOKENS,
+                            solution = "Is circular reference ko hatayein."
                         )
                     )
                 }
@@ -499,9 +539,9 @@ object HealthInspector {
             }
         }
 
-        // 5. Text Templates (unknown placeholder for selected sources + broken tokens)
+        // 5. Text Templates (mode-aware: Simple Text iteration warnings, unknown placeholders, broken tokens)
         for (tpl in config.effectiveTextTemplates()) {
-            val tplIssues = validateTextTemplateIssues(
+            val tplIssues = validateTextTemplateDetailed(
                 template = tpl,
                 customTokens = config.customTokens,
                 tokenContext = tokenContext,
@@ -510,16 +550,24 @@ object HealthInspector {
                 feedersExtraColumns = config.feedersExtraColumns,
                 report33ExtraColumns = config.report33ExtraColumns
             )
-            for (err in tplIssues) {
+            for (iss in tplIssues) {
                 issues.add(
                     HealthIssue(
-                        id = "txt_${tpl.id}_${err.hashCode()}",
-                        severity = HealthSeverity.ERROR,
+                        id = "txt_${tpl.id}_${iss.message.hashCode()}",
+                        severity = if (iss.isWarning) HealthSeverity.WARNING else HealthSeverity.ERROR,
                         category = "Text Templates",
-                        title = "Template \"${tpl.name.ifBlank { tpl.id }}\" me galti",
-                        reason = err,
+                        title = if (iss.isWarning) {
+                            "Template \"${tpl.name.ifBlank { tpl.id }}\" — iteration warning"
+                        } else {
+                            "Template \"${tpl.name.ifBlank { tpl.id }}\" me galti"
+                        },
+                        reason = iss.message,
                         fixTarget = CustomizeFixTarget.TEXT_TEMPLATE,
-                        solution = "Text Tpl tab me template kholkar zaroori Data Sources select karein ya sirf valid built-in/custom tokens use karein."
+                        solution = if (iss.isWarning) {
+                            "Simple Text me sirf fixed values chalte hain. Ya to Item Template mode chunein, ya is value ko SINGLE feeder / ALL / COUNT / TOTAL / Python script token se target karke nikaalein."
+                        } else {
+                            "Text Tpl tab me template kholkar zaroori Data Sources select karein ya sirf valid built-in/custom tokens use karein."
+                        }
                     )
                 )
             }
@@ -1007,6 +1055,7 @@ object HealthInspector {
                     sec.itemTemplate.lowercase().contains("{$refId}")
             }
             if (tpl.itemTemplate.lowercase().contains("{$refId}") ||
+                tpl.simpleTextTemplate.lowercase().contains("{$refId}") ||
                 tpl.headerTemplate.lowercase().contains("{$refId}") ||
                 tpl.footerTemplate.lowercase().contains("{$refId}") ||
                 inExtra
@@ -1579,7 +1628,104 @@ object HealthInspector {
         return out
     }
 
-    fun validateTextTemplateIssues(
+    private fun isRowRelativeSource(source: String): Boolean {
+        val low = source.trim().lowercase()
+        return low.isNotEmpty() && low != "static" && low != "meta"
+    }
+
+    /**
+     * True when a custom token depends on row iteration (no fixed single row target),
+     * so placing it in a non-iterating Simple Text / Header / Footer block is ambiguous.
+     */
+    fun isTokenIterable(
+        token: CustomTokenConfig,
+        tokenMap: Map<String, CustomTokenConfig>,
+        visiting: MutableSet<String> = HashSet()
+    ): Boolean {
+        val keyLow = token.key.trim().lowercase()
+        if (keyLow.isEmpty() || !visiting.add(keyLow)) return false
+        return try {
+            when {
+                token.manualSpec != null -> false
+                token.scriptSpec != null -> false
+                token.conditionalSpec != null -> {
+                    val cs = token.conditionalSpec
+                    fun refIsRowRel(src: String, rowId: String, fbCb: String): Boolean {
+                        if (src.equals("TOKEN", ignoreCase = true)) return false
+                        return isRowRelativeSource(src) && rowId.isBlank() && fbCb.isBlank()
+                    }
+                    fun nestedTokenIter(src: String, col: String): Boolean {
+                        if (!src.equals("TOKEN", ignoreCase = true)) return false
+                        val refTok = tokenMap[col.trim().lowercase()] ?: return false
+                        return isTokenIterable(refTok, tokenMap, visiting)
+                    }
+                    val elseRowRel = (cs.elseSource.isNotBlank() && refIsRowRel(cs.elseSource, cs.elseRowIdentity, cs.elseFallbackCb)) ||
+                        nestedTokenIter(cs.elseSource, cs.elseColumn)
+                    val branchRowRel = cs.branches.any { b ->
+                        (b.resultSource.isNotBlank() && refIsRowRel(b.resultSource, b.resultRowIdentity, b.resultFallbackCb)) ||
+                            nestedTokenIter(b.resultSource, b.resultColumn) ||
+                            b.clauses.any { c ->
+                                refIsRowRel(c.source, c.rowIdentity, c.fallbackCb) ||
+                                    nestedTokenIter(c.source, c.column) ||
+                                    (c.compareSource.isNotBlank() && refIsRowRel(c.compareSource, c.compareRowIdentity, c.compareFallbackCb)) ||
+                                    nestedTokenIter(c.compareSource, c.compareColumn)
+                            }
+                    }
+                    elseRowRel || branchRowRel
+                }
+                token.spec != null -> {
+                    val sp = token.spec
+                    when {
+                        sp.source.equals(TokenSources.STATIC, ignoreCase = true) -> {
+                            hasIterableNestedRef(token.value, tokenMap, visiting)
+                        }
+                        sp.source.equals(TokenSources.META, ignoreCase = true) -> false
+                        sp.scope == TokenScope.ROW -> true
+                        sp.extraSources.any { it.scope == TokenScope.ROW } -> true
+                        else -> false
+                    }
+                }
+                else -> hasIterableNestedRef(token.value, tokenMap, visiting)
+            }
+        } finally {
+            visiting.remove(keyLow)
+        }
+    }
+
+    private fun hasIterableNestedRef(
+        text: String,
+        tokenMap: Map<String, CustomTokenConfig>,
+        visiting: MutableSet<String>
+    ): Boolean {
+        if (!text.contains('{')) return false
+        for (m in BRACED_KEY_REGEX.findAll(text)) {
+            val expr = m.groupValues[1].trim()
+            val name = expr.substringBefore('(').trim().lowercase()
+            val refTok = tokenMap[name] ?: continue
+            if (isTokenIterable(refTok, tokenMap, visiting)) return true
+        }
+        return false
+    }
+
+    fun allIterableTableKeys(
+        customTabs: List<CustomTabConfig> = emptyList(),
+        eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
+    ): Set<String> {
+        val baseSources = listOf("report33", "register", "events", "feeders", "inputs", "tokens") +
+            customTabs.map { "${CustomTabEngine.SOURCE_PREFIX}${it.id}" }
+        val all = validPlaceholdersForSources(
+            sources = baseSources,
+            customTabs = customTabs,
+            eventsExtraColumns = eventsExtraColumns,
+            feedersExtraColumns = feedersExtraColumns,
+            report33ExtraColumns = report33ExtraColumns
+        )
+        return all - TEXT_ROOT_META_KEYS
+    }
+
+    fun validateTextTemplateDetailed(
         template: TextTemplateConfig,
         customTokens: List<CustomTokenConfig>,
         tokenContext: TokenEvalContext,
@@ -1587,8 +1733,101 @@ object HealthInspector {
         eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
         feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
         report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
-    ): List<String> {
-        val errors = ArrayList<String>()
+    ): List<TextTemplateIssue> {
+        val out = ArrayList<TextTemplateIssue>()
+        val tokenMap = customTokens.associateBy { it.key.trim().lowercase() }
+        val rootKeys = TEXT_ROOT_META_KEYS
+        val iterableTableKeys = allIterableTableKeys(
+            customTabs = customTabs,
+            eventsExtraColumns = eventsExtraColumns,
+            feedersExtraColumns = feedersExtraColumns,
+            report33ExtraColumns = report33ExtraColumns
+        )
+        val replaceStripRx = Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE)
+
+        fun scanNonIteratingBlock(rawText: String, blockLabel: String) {
+            val clean = rawText.replace(replaceStripRx, "")
+            val seen = HashSet<String>()
+            for (m in BRACED_KEY_REGEX.findAll(clean)) {
+                val rawExpr = m.groupValues[1].trim()
+                val parenIdx = rawExpr.indexOf('(')
+                val baseName = (if (parenIdx >= 0) rawExpr.substring(0, parenIdx) else rawExpr).trim()
+                val low = baseName.lowercase()
+                if (low.isEmpty() || !seen.add(rawExpr.lowercase())) continue
+                val tok = tokenMap[low]
+                if (tok != null) {
+                    if (isTokenIterable(tok, tokenMap)) {
+                        out.add(
+                            TextTemplateIssue(
+                                message = "$blockLabel me {$rawExpr} iterate (har row ke liye alag) hota hai — yahan kaunsi row ki value rakhni hai ye pata nahi chalega. Isse fixed/SINGLE/ALL/COUNT/TOTAL/Python script token se target karein ya Item Template mode use karein.",
+                                isWarning = true
+                            )
+                        )
+                    } else if (parenIdx >= 0 && rawExpr.endsWith(")")) {
+                        val inner = rawExpr.substring(parenIdx + 1, rawExpr.length - 1).trim()
+                        if (inner.isNotEmpty()) {
+                            inner.split(',').map { it.trim().trim('"', '\'') }.forEach { arg ->
+                                val argLow = arg.lowercase()
+                                val argTok = tokenMap[argLow]
+                                if (argTok != null && isTokenIterable(argTok, tokenMap)) {
+                                    out.add(
+                                        TextTemplateIssue(
+                                            message = "$blockLabel me {$rawExpr} ke andar '$arg' iterate hone wala token hai — Simple Text me kaunsi row ki value pass hogi ye pata nahi chalega.",
+                                            isWarning = true
+                                        )
+                                    )
+                                } else if (argLow in iterableTableKeys) {
+                                    out.add(
+                                        TextTemplateIssue(
+                                            message = "$blockLabel me {$rawExpr} ke andar '$arg' table ka iterating column hai — Simple Text me iteration nahi hota isliye isse fixed value se replace karein ya Item Template mode use karein.",
+                                            isWarning = true
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (low in iterableTableKeys) {
+                    out.add(
+                        TextTemplateIssue(
+                            message = "$blockLabel me {$rawExpr} ek iterating table column hai (har row ki alag value) — Simple Text me kaunsi row ki value rakhni hai ye pata nahi chalega. Ya to Item Template mode chunein ya fixed/SINGLE/ALL/Python script token se target karke nikaalein.",
+                            isWarning = true
+                        )
+                    )
+                } else if (low !in rootKeys) {
+                    out.add(
+                        TextTemplateIssue(
+                            message = "$blockLabel me {$rawExpr} nahi chalega (yahan {date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} ya fixed custom token use karein).",
+                            isWarning = false
+                        )
+                    )
+                }
+            }
+        }
+
+        if (template.isSimpleMode()) {
+            val rawCombined = listOf(template.headerTemplate, template.simpleTextTemplate, template.footerTemplate)
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            val exportIssues = TokenEngine.validateBeforeExport(
+                textsToScan = listOf(rawCombined),
+                tokens = customTokens,
+                context = tokenContext,
+                builtInKeysLower = rootKeys
+            )
+            for (iss in exportIssues) {
+                val kLow = iss.key.trim().lowercase()
+                val tok = tokenMap[kLow]
+                // Skip generic missing/row-scope message if we add a clearer iteration warning below
+                if (tok != null && isTokenIterable(tok, tokenMap) && !iss.isBlocking) continue
+                out.add(TextTemplateIssue(iss.message, isWarning = false))
+            }
+            scanNonIteratingBlock(template.headerTemplate, "Header")
+            scanNonIteratingBlock(template.simpleTextTemplate, "Simple Text")
+            scanNonIteratingBlock(template.footerTemplate, "Footer")
+            return out.distinctBy { it.message }
+        }
+
         val effectiveSources = template.effectiveSources()
         val builtInsForSrc = validPlaceholdersForSources(
             sources = effectiveSources,
@@ -1597,7 +1836,6 @@ object HealthInspector {
             feedersExtraColumns = feedersExtraColumns,
             report33ExtraColumns = report33ExtraColumns
         )
-        val tokenMap = customTokens.associateBy { it.key.trim().lowercase() }
 
         // Check token errors (BROKEN / CYCLE / MODE_E) via TokenEngine
         val rawCombined = listOf(template.headerTemplate, template.itemTemplate, template.footerTemplate)
@@ -1610,32 +1848,27 @@ object HealthInspector {
             builtInKeysLower = builtInsForSrc
         )
         for (iss in exportIssues) {
-            errors.add(iss.message)
+            out.add(TextTemplateIssue(iss.message, isWarning = false))
         }
 
-        // Check header / footer allowed placeholders (meta keys, universal remark summaries, or valid custom token)
-        val rootKeys = setOf(
-            "date", "totalrows", "mode", "validcount", "errorcount", "historycount",
-            "allremarks", "kv132remarks", "kv33remarks", "otherkvremarks"
-        )
-        val headerFooterText = template.headerTemplate + "\n" + template.footerTemplate
-        val cleanHf = headerFooterText.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
-        for (m in BRACED_KEY_REGEX.findAll(cleanHf)) {
-            val rawKey = m.groupValues[1].trim()
-            val low = rawKey.lowercase()
-            if (low !in rootKeys && low !in tokenMap) {
-                errors.add("Header/Footer me {$rawKey} nahi chalega (yahan {date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} ya custom token use karein).")
-            }
-        }
+        // Header & Footer do not iterate even in Item Template mode
+        scanNonIteratingBlock(template.headerTemplate, "Header")
+        scanNonIteratingBlock(template.footerTemplate, "Footer")
 
-        // Check itemTemplate unknown placeholders
-        val cleanItem = template.itemTemplate.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
+        // Check itemTemplate unknown placeholders (both iterating and fixed tokens are allowed here!)
+        val cleanItem = template.itemTemplate.replace(replaceStripRx, "")
         val seenUnknown = HashSet<String>()
         for (m in BRACED_KEY_REGEX.findAll(cleanItem)) {
-            val rawKey = m.groupValues[1].trim()
-            val low = rawKey.lowercase()
+            val rawExpr = m.groupValues[1].trim()
+            val baseName = rawExpr.substringBefore('(').trim()
+            val low = baseName.lowercase()
             if (low !in builtInsForSrc && low !in tokenMap && seenUnknown.add(low)) {
-                errors.add("Item line me {$rawKey} chune hue sources (${effectiveSources.joinToString(", ")}) me available nahi hai aur koi saved token bhi nahi hai.")
+                out.add(
+                    TextTemplateIssue(
+                        message = "Item line me {$rawExpr} chune hue sources (${effectiveSources.joinToString(", ")}) me available nahi hai aur koi saved token bhi nahi hai.",
+                        isWarning = false
+                    )
+                )
             }
         }
 
@@ -1655,20 +1888,44 @@ object HealthInspector {
                 builtInKeysLower = secBuiltIns
             )
             for (iss in secIssues) {
-                errors.add("Section ${idx + 1}: ${iss.message}")
+                out.add(TextTemplateIssue("Section ${idx + 1}: ${iss.message}", isWarning = false))
             }
-            val cleanSecItem = sec.itemTemplate.replace(Regex("\\{=\\s*REPLACE\\s*\\([\\s\\S]*?\\)\\s*\\}", RegexOption.IGNORE_CASE), "")
+            val cleanSecItem = sec.itemTemplate.replace(replaceStripRx, "")
             val seenSec = HashSet<String>()
             for (m in BRACED_KEY_REGEX.findAll(cleanSecItem)) {
-                val rawKey = m.groupValues[1].trim()
-                val low = rawKey.lowercase()
+                val rawExpr = m.groupValues[1].trim()
+                val baseName = rawExpr.substringBefore('(').trim()
+                val low = baseName.lowercase()
                 if (low !in secBuiltIns && low !in tokenMap && seenSec.add(low)) {
-                    errors.add("Section ${idx + 1} me {$rawKey} source (${sec.source}) me available nahi hai aur koi saved token bhi nahi hai.")
+                    out.add(
+                        TextTemplateIssue(
+                            message = "Section ${idx + 1} me {$rawExpr} source (${sec.source}) me available nahi hai aur koi saved token bhi nahi hai.",
+                            isWarning = false
+                        )
+                    )
                 }
             }
         }
-        return errors.distinct()
+        return out.distinctBy { it.message }
     }
+
+    fun validateTextTemplateIssues(
+        template: TextTemplateConfig,
+        customTokens: List<CustomTokenConfig>,
+        tokenContext: TokenEvalContext,
+        customTabs: List<CustomTabConfig> = tokenContext.customTabs,
+        eventsExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        feedersExtraColumns: List<ExtraColumnConfig> = emptyList(),
+        report33ExtraColumns: List<ExtraColumnConfig> = emptyList()
+    ): List<String> = validateTextTemplateDetailed(
+        template = template,
+        customTokens = customTokens,
+        tokenContext = tokenContext,
+        customTabs = customTabs,
+        eventsExtraColumns = eventsExtraColumns,
+        feedersExtraColumns = feedersExtraColumns,
+        report33ExtraColumns = report33ExtraColumns
+    ).map { it.message }
 
     fun previewTextTemplate(
         template: TextTemplateConfig,
@@ -1692,7 +1949,9 @@ object HealthInspector {
         val rendered = generateTextReportForSource(template, date, context, customTokens)
         val primary = template.effectiveSources().first()
         val previewSnippet = rendered.ifBlank {
-            if (!context.mode.equals("R", true) && (primary.equals("report33", true) || primary.equals("register", true))) {
+            if (template.isSimpleMode()) {
+                "(Simple Text me abhi koi output nahi bana — Header, Simple Text ya Footer likhein)"
+            } else if (!context.mode.equals("R", true) && (primary.equals("report33", true) || primary.equals("register", true))) {
                 "Mode E me report data khali hai — Report (R) mode me poora preview dikhega."
             } else {
                 "(Abhi koi output line nahi bani)"

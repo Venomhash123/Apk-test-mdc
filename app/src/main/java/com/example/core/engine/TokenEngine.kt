@@ -57,6 +57,7 @@ data class TokenEvalContext(
 }
 
 private val TOKEN_REF_REGEX = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)\\}")
+private val TOKEN_CALL_REGEX = Regex("\\{([A-Za-z_][A-Za-z0-9_]*)\\(([^}]*)\\)\\}")
 private val VALID_KEY_REGEX = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
 private val HHMM_REGEX = Regex("^(\\d{2})(\\d{2})$")
 
@@ -198,8 +199,15 @@ object TokenEngine {
     }
 
     fun extractTokenKeys(text: String): List<String> {
-        if (text.isEmpty()) return emptyList()
-        return TOKEN_REF_REGEX.findAll(text).map { it.groupValues[1] }.distinct().toList()
+        if (text.isEmpty() || !text.contains('{')) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (m in TOKEN_CALL_REGEX.findAll(text)) {
+            out.add(m.groupValues[1])
+        }
+        for (m in TOKEN_REF_REGEX.findAll(text)) {
+            out.add(m.groupValues[1])
+        }
+        return out.toList()
     }
 
     fun isReasonOrRemarksToken(token: CustomTokenConfig): Boolean {
@@ -262,6 +270,12 @@ object TokenEngine {
                         if (c.compareSource.equals("TOKEN", true) && c.compareColumn.isNotBlank()) refs.add(c.compareColumn.trim())
                     }
                 }
+            }
+            tok.scriptSpec?.let { ss ->
+                refs.addAll(extractTokenKeys(ss.code))
+                Regex("tokens\\s*(?:\\[\\s*['\"]|\\.get\\s*\\(\\s*['\"])([A-Za-z_][A-Za-z0-9_]*)['\"]")
+                    .findAll(ss.code)
+                    .forEach { refs.add(it.groupValues[1]) }
             }
             return refs.map { it.lowercase() }.filter { it in byKey }
         }
@@ -453,6 +467,11 @@ object TokenEngine {
             when {
                 token.manualSpec != null -> "Manual Input (${token.manualSpec.inputType.label})"
                 token.conditionalSpec != null -> "Cross-tab Rule (${token.conditionalSpec.branches.size} branch)"
+                token.scriptSpec != null -> if (token.scriptSpec.params.isNotEmpty()) {
+                    "Python Script fn(${token.scriptSpec.params.joinToString(", ")})"
+                } else {
+                    "Python Script"
+                }
                 else -> buildPlainSourceLabel(token.spec, context.feeders, context.customTabs)
             }
         }
@@ -521,6 +540,45 @@ object TokenEngine {
                         )
                     }
                 )
+            }
+
+            // Python-Style Script Token
+            val scSpec = token.scriptSpec
+            if (scSpec != null) {
+                val run = PythonMiniScriptEngine.evaluate(
+                    spec = scSpec,
+                    context = context,
+                    allTokensByKey = allTokensByKey,
+                    callArgs = null,
+                    visiting = visiting,
+                    selfKeyLower = keyLower
+                )
+                return if (!run.ok) {
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.BROKEN,
+                        displayValue = "Script error",
+                        resolvedValue = "",
+                        reason = run.error,
+                        sourceLabel = label
+                    )
+                } else if (scSpec.params.isNotEmpty()) {
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.OK,
+                        displayValue = run.output.ifBlank { "(call as {${token.key}(...)})" },
+                        resolvedValue = run.output,
+                        sourceLabel = label
+                    )
+                } else {
+                    TokenEvalResult(
+                        token = token,
+                        status = TokenStatus.OK,
+                        displayValue = run.output.ifBlank { "-" },
+                        resolvedValue = run.output,
+                        sourceLabel = label
+                    )
+                }
             }
 
             // Static text token
@@ -1309,16 +1367,56 @@ object TokenEngine {
         rowFeederId: String? = null,
         rowCbNo: String? = null,
         builtInKeysLower: Set<String> = emptySet(),
-        blockReasonOrRemarks: Boolean = false
+        blockReasonOrRemarks: Boolean = false,
+        rowFields: Map<String, String> = emptyMap()
     ): String {
         if (template.isEmpty() || tokens.isEmpty() || !template.contains('{')) return template
         val byKey = tokens.associateBy { it.key.lowercase() }
+        val rowFieldsLower = if (rowFields.isNotEmpty()) {
+            rowFields.entries.associate { (k, v) -> k.lowercase() to v }
+        } else emptyMap()
         val lines = template.split('\n')
         val outLines = ArrayList<String>(lines.size)
 
         for (line in lines) {
             var removeThisLine = false
-            val replaced = TOKEN_REF_REGEX.replace(line) { match ->
+            // First resolve function-token calls like {short_name(feederName)} or {fmt("40 mva")}
+            val withCalls = if (line.contains('(')) {
+                TOKEN_CALL_REGEX.replace(line) { match ->
+                    val rawKey = match.groupValues[1]
+                    val tok = byKey[rawKey.lowercase()] ?: return@replace match.value
+                    val scSpec = tok.scriptSpec ?: return@replace match.value
+                    val rawArgs = splitCallArgs(match.groupValues[2])
+                    val resolvedArgs = rawArgs.map { arg ->
+                        val trimmed = arg.trim()
+                        when {
+                            (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+                                (trimmed.startsWith('\'') && trimmed.endsWith('\'') && trimmed.length >= 2) ->
+                                trimmed.substring(1, trimmed.length - 1)
+                            trimmed.toDoubleOrNull() != null -> trimmed
+                            rowFieldsLower.containsKey(trimmed.lowercase()) ->
+                                rowFieldsLower[trimmed.lowercase()].orEmpty()
+                            byKey[trimmed.lowercase()] != null -> {
+                                val argTok = byKey[trimmed.lowercase()]
+                                if (argTok == null || argTok.scriptSpec?.params?.isNotEmpty() == true) trimmed
+                                else evaluateToken(argTok, context, byKey, rowFeederId, rowCbNo, HashSet()).resolvedValue
+                            }
+                            else -> trimmed
+                        }
+                    }
+                    val run = PythonMiniScriptEngine.evaluate(
+                        spec = scSpec,
+                        context = context,
+                        allTokensByKey = byKey,
+                        callArgs = resolvedArgs,
+                        visiting = HashSet(),
+                        selfKeyLower = tok.key.lowercase()
+                    )
+                    if (run.ok) run.output else ""
+                }
+            } else line
+
+            val replaced = TOKEN_REF_REGEX.replace(withCalls) { match ->
                 val rawKey = match.groupValues[1]
                 val keyLower = rawKey.lowercase()
                 if (keyLower in builtInKeysLower) return@replace match.value
@@ -1337,6 +1435,33 @@ object TokenEngine {
             }
         }
         return outLines.joinToString("\n")
+    }
+
+    private fun splitCallArgs(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val out = ArrayList<String>()
+        val buf = StringBuilder()
+        var inQuote: Char? = null
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (inQuote != null) {
+                if (c == '\\' && i + 1 < raw.length) {
+                    buf.append(raw[i + 1]); i += 2; continue
+                }
+                if (c == inQuote) inQuote = null
+                buf.append(c)
+            } else {
+                when (c) {
+                    '\'', '"' -> { inQuote = c; buf.append(c) }
+                    ',' -> { out.add(buf.toString().trim()); buf.setLength(0) }
+                    else -> buf.append(c)
+                }
+            }
+            i++
+        }
+        if (buf.isNotEmpty()) out.add(buf.toString().trim())
+        return out
     }
 
     /**
@@ -1412,6 +1537,14 @@ object TokenEngine {
             val tok = byKey[k.lowercase()]
             if (tok == null) {
                 issues.add(TokenIssue(k, "{$k} token nahi mila (delete ho chuka hai)."))
+                continue
+            }
+            val scSpec = tok.scriptSpec
+            if (scSpec != null && scSpec.params.isNotEmpty()) {
+                val synErr = PythonMiniScriptEngine.validateSyntax(scSpec.code)
+                if (synErr != null) {
+                    issues.add(TokenIssue(k, "{$k}: Script syntax error — $synErr"))
+                }
                 continue
             }
             val res = evaluateToken(tok, context, byKey, null, null, HashSet())

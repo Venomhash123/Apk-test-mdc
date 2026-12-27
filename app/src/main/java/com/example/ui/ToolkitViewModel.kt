@@ -438,6 +438,25 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             state.config.effectiveTextTemplates().firstOrNull { it.id == templateId }
                 ?: state.config.activeTextTemplate()
         }
+        if (tpl.isSimpleMode()) {
+            val ctx = buildTokenContext(state)
+            val detailed = HealthInspector.validateTextTemplateDetailed(
+                template = tpl,
+                customTokens = state.config.customTokens,
+                tokenContext = ctx,
+                customTabs = state.config.customTabs,
+                eventsExtraColumns = state.config.eventsExtraColumns,
+                feedersExtraColumns = state.config.feedersExtraColumns,
+                report33ExtraColumns = state.config.report33ExtraColumns
+            )
+            return detailed.map { iss ->
+                TokenIssue(
+                    key = tpl.id,
+                    message = iss.message,
+                    isBlocking = false
+                )
+            }
+        }
         val builtIns = HealthInspector.validPlaceholdersForSources(
             sources = tpl.effectiveSources(),
             customTabs = state.config.customTabs,
@@ -1080,6 +1099,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             val dupSource = when {
                 duplicate.manualSpec != null -> "Manual Inputs"
                 duplicate.conditionalSpec != null -> "Conditional Token"
+                duplicate.scriptSpec != null -> "Python Script Token"
                 else -> TokenEngine.buildPlainSourceLabel(duplicate.spec, state.feeders, state.config.customTabs)
             }
             return "\"{$cleanKey}\" token pehle se \"$dupSource\" me bana hua hai. Do alag data source me same token nahi bana sakte — alag naam rakhein."
@@ -1132,15 +1152,20 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
 
     fun findTokenUsages(tokenKey: String): List<String> {
         val state = _uiState.value
-        val ref = "{${tokenKey.trim()}}"
+        val clean = tokenKey.trim()
+        val ref = "{$clean}"
+        val callRx = Regex("\\{\\s*${Regex.escape(clean)}\\s*(?:\\}|\\()", RegexOption.IGNORE_CASE)
+        fun hasRef(text: String): Boolean = text.contains('{') && callRx.containsMatchIn(text)
         val places = ArrayList<String>()
         for (tpl in state.config.effectiveTextTemplates()) {
             val inSec = tpl.extraSections.any {
-                it.title.contains(ref, ignoreCase = true) || it.itemTemplate.contains(ref, ignoreCase = true)
+                hasRef(it.title) || hasRef(it.itemTemplate) || hasRef(it.filterValue) || hasRef(it.skipValue)
             }
-            if (tpl.headerTemplate.contains(ref, ignoreCase = true) ||
-                tpl.itemTemplate.contains(ref, ignoreCase = true) ||
-                tpl.footerTemplate.contains(ref, ignoreCase = true) ||
+            if (hasRef(tpl.headerTemplate) ||
+                hasRef(tpl.itemTemplate) ||
+                hasRef(tpl.simpleTextTemplate) ||
+                hasRef(tpl.footerTemplate) ||
+                hasRef(tpl.skipValue) ||
                 inSec
             ) {
                 places.add("Text Report: ${tpl.name.ifBlank { tpl.id }}")
@@ -1150,60 +1175,69 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         if (listOf(
                 rt.tr, rt.bd, rt.trbd, rt.sd, rt.ro, rt.op, rt.fr, rt.trAndBdMerged,
                 rt.universalPrefixTemplate, rt.kv132LineTemplate, rt.kv33LineTemplate, rt.otherKvLineTemplate
-            ).any { it.contains(ref, ignoreCase = true) }
+            ).any { hasRef(it) }
         ) {
             places.add("Remarks template")
         }
-        if (state.config.registerLayout.pdfSummaryTitle.contains(ref, ignoreCase = true) ||
-            state.config.registerLayout.pdfSummaryTemplate.contains(ref, ignoreCase = true)
+        if (hasRef(state.config.registerLayout.pdfSummaryTitle) ||
+            hasRef(state.config.registerLayout.pdfSummaryTemplate) ||
+            hasRef(state.config.registerLayout.pdfSummaryFilterValue)
         ) {
             places.add("Register PDF Summary")
         }
-        if (state.config.report33Layout.pdfSummaryTitle.contains(ref, ignoreCase = true) ||
-            state.config.report33Layout.pdfSummaryTemplate.contains(ref, ignoreCase = true)
+        if (hasRef(state.config.report33Layout.pdfSummaryTitle) ||
+            hasRef(state.config.report33Layout.pdfSummaryTemplate) ||
+            hasRef(state.config.report33Layout.pdfSummaryFilterValue)
         ) {
             places.add("33 kV PDF Summary")
         }
         for (tab in state.config.customTabs) {
-            if (tab.exportHeader.contains(ref, ignoreCase = true) ||
-                tab.exportItemTemplate.contains(ref, ignoreCase = true)
-            ) {
+            if (hasRef(tab.exportHeader) || hasRef(tab.exportItemTemplate)) {
                 places.add("My Tab export: ${tab.name.ifBlank { tab.id }}")
             }
         }
         for (rule in rt.customRules) {
-            if (rule.template.contains(ref, ignoreCase = true)) {
+            if (hasRef(rule.template)) {
                 places.add("Remarks rule: ${rule.name.ifBlank { rule.id }}")
             }
         }
         for (col in state.config.customRegisterColumns) {
-            if (col.staticText.contains(ref, ignoreCase = true)) {
+            if (hasRef(col.staticText)) {
                 places.add("Register column: ${col.header.ifBlank { col.id }}")
             }
         }
         for (rh in state.config.registerHeaders) {
-            if (rh.staticOverride.contains(ref, ignoreCase = true)) {
+            if (hasRef(rh.staticOverride)) {
                 places.add("Register built-in col: ${rh.label.ifBlank { rh.id }}")
             }
         }
         for (h in state.config.report33Headers) {
-            if (h.overrideExpr.contains(ref, ignoreCase = true)) {
+            val inCond = h.conditionalRules.any { br ->
+                hasRef(br.resultValue) ||
+                    (br.resultSource.equals("TOKEN", true) && br.resultColumn.equals(tokenKey, true)) ||
+                    br.clauses.any { cl ->
+                        hasRef(cl.compareValue) ||
+                            (cl.source.equals("TOKEN", true) && cl.column.equals(tokenKey, true)) ||
+                            (cl.compareSource.equals("TOKEN", true) && cl.compareColumn.equals(tokenKey, true))
+                    }
+            }
+            if (hasRef(h.overrideExpr) || inCond) {
                 places.add("33 kV built-in col: ${h.label.ifBlank { h.id }}")
             }
         }
         for (other in state.config.customTokens) {
             if (other.key.equals(tokenKey, ignoreCase = true)) continue
-            if (other.value.contains(ref, ignoreCase = true) ||
-                other.spec?.fallbackText?.contains(ref, ignoreCase = true) == true ||
-                other.spec?.lineTemplate?.contains(ref, ignoreCase = true) == true
+            if (hasRef(other.value) ||
+                hasRef(other.spec?.fallbackText.orEmpty()) ||
+                hasRef(other.spec?.lineTemplate.orEmpty())
             ) {
                 places.add("Token {${other.key}}")
             }
             other.conditionalSpec?.let { cs ->
-                val hit = cs.elseValue.contains(ref, ignoreCase = true) ||
+                val hit = hasRef(cs.elseValue) ||
                     (cs.elseSource.equals("TOKEN", true) && cs.elseColumn.equals(tokenKey, true)) ||
                     cs.branches.any { b ->
-                        b.resultValue.contains(ref, ignoreCase = true) ||
+                        hasRef(b.resultValue) ||
                             (b.resultSource.equals("TOKEN", true) && b.resultColumn.equals(tokenKey, true)) ||
                             b.clauses.any { c ->
                                 (c.source.equals("TOKEN", true) && c.column.equals(tokenKey, true)) ||
@@ -1211,6 +1245,14 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                             }
                     }
                 if (hit) places.add("Conditional Token {${other.key}}")
+            }
+            other.scriptSpec?.let { ss ->
+                val fnCallRx = Regex("\\b${Regex.escape(tokenKey)}\\s*\\(", RegexOption.IGNORE_CASE)
+                val hit = hasRef(ss.code) ||
+                    ss.code.contains("\"$tokenKey\"", ignoreCase = true) ||
+                    ss.code.contains("'$tokenKey'", ignoreCase = true) ||
+                    fnCallRx.containsMatchIn(ss.code)
+                if (hit) places.add("Script Token {${other.key}}")
             }
         }
         val cleanKey = tokenKey.trim()
@@ -1238,12 +1280,12 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
             for (btn in tab.buttons) {
-                if (btn.fillValue.contains(ref, ignoreCase = true)) {
+                if (hasRef(btn.fillValue)) {
                     places.add("Tab ${tab.name} button: ${btn.label}")
                 }
             }
             val rows = state.customTabData[tab.id].orEmpty()
-            if (rows.any { r -> r.cells.values.any { it.contains(ref, ignoreCase = true) } }) {
+            if (rows.any { r -> r.cells.values.any { hasRef(it) } }) {
                 places.add("Tab ${tab.name} cells")
             }
         }

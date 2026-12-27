@@ -17,10 +17,14 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.focus.onFocusEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -489,6 +493,7 @@ fun TextTemplateEditor(
     val scope = rememberCoroutineScope()
     val headerBring = remember { BringIntoViewRequester() }
     val itemBring = remember { BringIntoViewRequester() }
+    val simpleBring = remember { BringIntoViewRequester() }
     val footerBring = remember { BringIntoViewRequester() }
 
     LazyColumn(
@@ -505,10 +510,11 @@ fun TextTemplateEditor(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         list.forEach { tpl ->
+                            val chipLbl = tpl.name.ifBlank { "Untitled" }
                             FilterChip(
                                 selected = tpl.id == active.id,
                                 onClick = { onUpdateTemplates(list, tpl.id) },
-                                label = { Text(tpl.name.ifBlank { "Untitled" }, fontSize = 11.sp) }
+                                label = { Text(if (tpl.isSimpleMode()) "$chipLbl [Simple]" else chipLbl, fontSize = 11.sp) }
                             )
                         }
                     }
@@ -567,25 +573,137 @@ fun TextTemplateEditor(
 
         if (tokenContext != null) {
             item {
-                val txtFeedback = remember(active, date, tokenContext, customTokens, customTabs, eventsExtraColumns, feedersExtraColumns, report33ExtraColumns) {
-                    HealthInspector.previewTextTemplate(
-                        template = active,
-                        date = date,
-                        context = tokenContext,
-                        customTokens = customTokens,
-                        customTabs = customTabs,
-                        eventsExtraColumns = eventsExtraColumns,
-                        feedersExtraColumns = feedersExtraColumns,
-                        report33ExtraColumns = report33ExtraColumns
+                val hasScriptTokens = remember(customTokens) { customTokens.any { it.scriptSpec != null } }
+                var txtFeedback by remember {
+                    mutableStateOf(
+                        com.example.core.engine.ValidationFeedback(
+                            previewText = if (hasScriptTokens) "Preview load ho raha hai..." else "",
+                            isSuccess = true
+                        )
                     )
                 }
+                var showPreviewLoading by remember { mutableStateOf(false) }
+
+                LaunchedEffect(active, date, tokenContext, customTokens, customTabs, eventsExtraColumns, feedersExtraColumns, report33ExtraColumns, hasScriptTokens) {
+                    if (!hasScriptTokens) {
+                        showPreviewLoading = false
+                        txtFeedback = try {
+                            HealthInspector.previewTextTemplate(
+                                template = active,
+                                date = date,
+                                context = tokenContext,
+                                customTokens = customTokens,
+                                customTabs = customTabs,
+                                eventsExtraColumns = eventsExtraColumns,
+                                feedersExtraColumns = feedersExtraColumns,
+                                report33ExtraColumns = report33ExtraColumns
+                            )
+                        } catch (e: Exception) {
+                            com.example.core.engine.ValidationFeedback(
+                                previewText = "",
+                                isSuccess = false,
+                                errors = listOf(e.message ?: "Preview error")
+                            )
+                        }
+                        return@LaunchedEffect
+                    }
+                    delay(180L)
+                    var stillRunning = true
+                    val spinnerJob = launch {
+                        delay(180L)
+                        if (stillRunning) showPreviewLoading = true
+                    }
+                    try {
+                        txtFeedback = withContext(Dispatchers.Default) {
+                            HealthInspector.previewTextTemplate(
+                                template = active,
+                                date = date,
+                                context = tokenContext,
+                                customTokens = customTokens,
+                                customTabs = customTabs,
+                                eventsExtraColumns = eventsExtraColumns,
+                                feedersExtraColumns = feedersExtraColumns,
+                                report33ExtraColumns = report33ExtraColumns
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        txtFeedback = com.example.core.engine.ValidationFeedback(
+                            previewText = "",
+                            isSuccess = false,
+                            errors = listOf("Preview error: ${e.message ?: "Unexpected failure"}")
+                        )
+                    } finally {
+                        stillRunning = false
+                        spinnerJob.cancel()
+                        showPreviewLoading = false
+                    }
+                }
+
+                if (showPreviewLoading) {
+                    ScriptLoadingDialog(
+                        title = "Preview ban raha hai...",
+                        subtitle = "Text template aur script tokens calculate ho rahe hain."
+                    )
+                }
+
                 LivePreviewFeedbackCard(
                     feedback = txtFeedback,
-                    title = "Live Text Report Preview"
+                    title = if (active.isSimpleMode()) "Live Simple Text Preview" else "Live Text Report Preview"
                 )
             }
         }
 
+        item {
+            val isSimple = active.isSimpleMode()
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Template Mode",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !isSimple,
+                            onClick = { commitActive(active.copy(mode = TextTemplateConfig.MODE_ITEM)) },
+                            label = { Text("Item Template (Auto-Loop)", fontSize = 11.sp) },
+                            modifier = Modifier.testTag("cust_txt_mode_item")
+                        )
+                        FilterChip(
+                            selected = isSimple,
+                            onClick = { commitActive(active.copy(mode = TextTemplateConfig.MODE_SIMPLE)) },
+                            label = { Text("Simple Text (Fixed)", fontSize = 11.sp) },
+                            modifier = Modifier.testTag("cust_txt_mode_simple")
+                        )
+                    }
+                    Text(
+                        text = if (isSimple) {
+                            "No iteration: Ye text sirf 1 baar banega. Yahan fixed/SINGLE/ALL/Python script ya meta tokens chalte hain. Agar koi iterating table column ya ROW token daalenge to Health warning aa jayegi."
+                        } else {
+                            "Auto-iteration: Selected primary data source ki har row par Item Template repeat hoga — yahan iterating aur fixed dono type ke tokens chalte hain."
+                        },
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (!active.isSimpleMode()) {
         item {
             val allSourceOptions = remember(customTabs) {
                 TEXT_SOURCES + customTabs.map { tab ->
@@ -722,6 +840,7 @@ fun TextTemplateEditor(
                 }
             }
         }
+        }
 
         item {
             OutlinedTextField(
@@ -770,108 +889,179 @@ fun TextTemplateEditor(
                 }
             }
         }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                OutlinedTextField(
-                    value = active.itemTemplate,
-                    onValueChange = { commitActive(active.copy(itemTemplate = it)) },
-                    label = { Text(stringResource(R.string.label_tpl_item)) },
-                    minLines = 2,
-                    maxLines = 8,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewRequester(itemBring)
-                        .onFocusEvent { fs ->
-                            if (fs.isFocused) scope.launch {
-                                delay(220)
-                                itemBring.bringIntoView()
-                            }
-                        }
-                        .testTag("cust_txt_item")
+        if (active.isSimpleMode()) {
+            item {
+                val metaKeys = listOf(
+                    "date", "totalRows", "mode", "validCount", "errorCount", "historyCount",
+                    "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks"
                 )
-                if (tokenContext != null && customTokens.isNotEmpty()) {
-                    InsertTokenButton(
-                        tokens = customTokens,
-                        tokenContext = tokenContext,
-                        onInsert = { ref ->
-                            commitActive(active.copy(itemTemplate = active.itemTemplate + if (active.itemTemplate.isEmpty()) ref else " $ref"))
-                        }
-                    )
-                }
-            }
-        }
-        item {
-            OutlinedTextField(
-                value = active.itemSeparator,
-                onValueChange = { commitActive(active.copy(itemSeparator = it)) },
-                label = { Text(stringResource(R.string.label_tpl_item_sep)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("cust_txt_sep")
-            )
-        }
-        item {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, extra.gridBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Skip row if (visual)",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    OutlinedTextField(
-                        value = active.skipField,
-                        onValueChange = { commitActive(active.copy(skipField = it)) },
-                        label = { Text("Field (e.g. actualSupply, remarks)") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("cust_txt_skip_field")
+                        text = "Fixed meta tokens (tap karke Simple Text me dalein):",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        SKIP_OPS.forEach { (opKey, lbl) ->
+                        metaKeys.forEach { mk ->
+                            val ref = "{$mk}"
                             FilterChip(
-                                selected = active.skipOp.equals(opKey, ignoreCase = true),
-                                onClick = { commitActive(active.copy(skipOp = opKey)) },
-                                label = { Text(lbl, fontSize = 10.5.sp) }
+                                selected = false,
+                                onClick = {
+                                    val cur = active.simpleTextTemplate
+                                    commitActive(active.copy(simpleTextTemplate = if (cur.isEmpty()) ref else "$cur $ref"))
+                                },
+                                label = {
+                                    Text(
+                                        text = ref,
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontSize = 10.sp
+                                    )
+                                }
                             )
                         }
                     }
-                    if (com.example.core.engine.rowFilterOpNeedsValue(active.skipOp)) {
-                        OutlinedTextField(
-                            value = active.skipValue,
-                            onValueChange = { commitActive(active.copy(skipValue = it)) },
-                            label = { Text("Value (between: 1800..2359 | list: 72,74)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("cust_txt_skip_value")
+                    OutlinedTextField(
+                        value = active.simpleTextTemplate,
+                        onValueChange = { commitActive(active.copy(simpleTextTemplate = it)) },
+                        label = { Text("Simple Text Template (no auto-loop)") },
+                        placeholder = { Text("Example:\nDate: {date}\n{allRemarks}\n{my_fixed_token}") },
+                        minLines = 4,
+                        maxLines = 12,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(simpleBring)
+                            .onFocusEvent { fs ->
+                                if (fs.isFocused) scope.launch {
+                                    delay(220)
+                                    simpleBring.bringIntoView()
+                                }
+                            }
+                            .testTag("cust_txt_simple")
+                    )
+                    SummaryUniversalTokenChips(
+                        targetLabel = "Simple Text",
+                        onInsert = { ref ->
+                            commitActive(active.copy(simpleTextTemplate = active.simpleTextTemplate + if (active.simpleTextTemplate.isEmpty()) ref else "\n$ref"))
+                        }
+                    )
+                    if (tokenContext != null && customTokens.isNotEmpty()) {
+                        InsertTokenButton(
+                            tokens = customTokens,
+                            tokenContext = tokenContext,
+                            onInsert = { ref ->
+                                commitActive(active.copy(simpleTextTemplate = active.simpleTextTemplate + if (active.simpleTextTemplate.isEmpty()) ref else " $ref"))
+                            }
                         )
                     }
                 }
             }
-        }
-        item {
-            TextTemplateExtraSectionsCard(
-                sections = active.extraSections,
-                baseSources = TEXT_SOURCES,
-                customTabs = customTabs,
-                placeholdersFor = ::sourcePlaceholdersList,
-                onChange = { nextSections ->
-                    commitActive(active.copy(extraSections = nextSections))
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    OutlinedTextField(
+                        value = active.itemTemplate,
+                        onValueChange = { commitActive(active.copy(itemTemplate = it)) },
+                        label = { Text(stringResource(R.string.label_tpl_item)) },
+                        minLines = 2,
+                        maxLines = 8,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(itemBring)
+                            .onFocusEvent { fs ->
+                                if (fs.isFocused) scope.launch {
+                                    delay(220)
+                                    itemBring.bringIntoView()
+                                }
+                            }
+                            .testTag("cust_txt_item")
+                    )
+                    if (tokenContext != null && customTokens.isNotEmpty()) {
+                        InsertTokenButton(
+                            tokens = customTokens,
+                            tokenContext = tokenContext,
+                            onInsert = { ref ->
+                                commitActive(active.copy(itemTemplate = active.itemTemplate + if (active.itemTemplate.isEmpty()) ref else " $ref"))
+                            }
+                        )
+                    }
                 }
-            )
+            }
+            item {
+                OutlinedTextField(
+                    value = active.itemSeparator,
+                    onValueChange = { commitActive(active.copy(itemSeparator = it)) },
+                    label = { Text(stringResource(R.string.label_tpl_item_sep)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cust_txt_sep")
+                )
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, extra.gridBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Skip row if (visual)",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedTextField(
+                            value = active.skipField,
+                            onValueChange = { commitActive(active.copy(skipField = it)) },
+                            label = { Text("Field (e.g. actualSupply, remarks)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cust_txt_skip_field")
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            SKIP_OPS.forEach { (opKey, lbl) ->
+                                FilterChip(
+                                    selected = active.skipOp.equals(opKey, ignoreCase = true),
+                                    onClick = { commitActive(active.copy(skipOp = opKey)) },
+                                    label = { Text(lbl, fontSize = 10.5.sp) }
+                                )
+                            }
+                        }
+                        if (com.example.core.engine.rowFilterOpNeedsValue(active.skipOp)) {
+                            OutlinedTextField(
+                                value = active.skipValue,
+                                onValueChange = { commitActive(active.copy(skipValue = it)) },
+                                label = { Text("Value (between: 1800..2359 | list: 72,74)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cust_txt_skip_value")
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                TextTemplateExtraSectionsCard(
+                    sections = active.extraSections,
+                    baseSources = TEXT_SOURCES,
+                    customTabs = customTabs,
+                    placeholdersFor = ::sourcePlaceholdersList,
+                    onChange = { nextSections ->
+                        commitActive(active.copy(extraSections = nextSections))
+                    }
+                )
+            }
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

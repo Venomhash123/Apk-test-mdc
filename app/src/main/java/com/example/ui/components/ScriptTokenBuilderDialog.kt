@@ -1,0 +1,488 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import com.example.core.engine.PythonMiniScriptEngine
+import com.example.core.engine.TokenEvalContext
+import com.example.core.model.CustomTokenConfig
+import com.example.core.model.ScriptTokenSpec
+import com.example.ui.theme.JetBrainsMonoFont
+import com.example.ui.theme.LocalToolkitColors
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ScriptTokenBuilderDialog(
+    existingToken: CustomTokenConfig?,
+    allTokens: List<CustomTokenConfig>,
+    tokenContext: TokenEvalContext?,
+    onDismiss: () -> Unit,
+    onSave: (CustomTokenConfig) -> String?
+) {
+    val extra = LocalToolkitColors.current
+    val initSpec = existingToken?.scriptSpec ?: ScriptTokenSpec(
+        code = "out = []\nfor r in register:\n    if r[\"tripSe\"] != \"\":\n        out.append(f\"CB-{r['cbNo']} {r['feederName']}: {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\")\nreturn \"\\n\".join(out)",
+        selectedSources = listOf("register"),
+        maxSteps = PythonMiniScriptEngine.DEFAULT_MAX_STEPS
+    )
+
+    var keyText by remember { mutableStateOf(existingToken?.key.orEmpty()) }
+    var descText by remember { mutableStateOf(existingToken?.description.orEmpty()) }
+    var paramsRaw by remember { mutableStateOf(initSpec.params.joinToString(", ")) }
+    var codeText by remember { mutableStateOf(initSpec.code) }
+    var maxStepsText by remember { mutableStateOf(initSpec.maxSteps.toString()) }
+    var selectedSources by remember {
+        mutableStateOf(initSpec.selectedSources.ifEmpty { listOf("register") })
+    }
+    var testArgsRaw by remember {
+        mutableStateOf(initSpec.testArgs.joinToString(" | "))
+    }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val parsedParams = remember(paramsRaw) {
+        paramsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+    val parsedTestArgs = remember(testArgsRaw) {
+        if (testArgsRaw.isEmpty()) emptyList()
+        else testArgsRaw.split("|").map { it.trim() }
+    }
+    val parsedMaxSteps = remember(maxStepsText) {
+        PythonMiniScriptEngine.clampMaxSteps(
+            maxStepsText.trim().toIntOrNull() ?: PythonMiniScriptEngine.DEFAULT_MAX_STEPS
+        )
+    }
+    val liveSpec = remember(codeText, parsedParams, selectedSources, parsedMaxSteps, parsedTestArgs) {
+        ScriptTokenSpec(
+            code = codeText,
+            params = parsedParams,
+            selectedSources = selectedSources,
+            maxSteps = parsedMaxSteps,
+            testArgs = parsedTestArgs
+        )
+    }
+    val allTokensByKey = remember(allTokens) { allTokens.associateBy { it.key.lowercase() } }
+    var preview by remember {
+        mutableStateOf(
+            PythonMiniScriptEngine.RunResult(ok = true, output = "", error = "", stepsUsed = 0)
+        )
+    }
+    var showLoadingPopup by remember { mutableStateOf(false) }
+    var isCalculating by remember { mutableStateOf(false) }
+    var sourcePreviews by remember { mutableStateOf<List<PythonMiniScriptEngine.DataSourcePreview>>(emptyList()) }
+
+    LaunchedEffect(liveSpec, tokenContext, allTokensByKey, keyText) {
+        delay(220L)
+        isCalculating = true
+        val spinnerJob = launch {
+            delay(150L)
+            if (isCalculating) showLoadingPopup = true
+        }
+        try {
+            val result = withContext(Dispatchers.Default) {
+                PythonMiniScriptEngine.evaluate(
+                    spec = liveSpec,
+                    context = tokenContext,
+                    allTokensByKey = allTokensByKey,
+                    callArgs = if (parsedParams.isNotEmpty()) parsedTestArgs else null,
+                    selfKeyLower = keyText.trim().lowercase().takeIf { it.isNotEmpty() }
+                )
+            }
+            preview = result
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            preview = PythonMiniScriptEngine.RunResult(
+                ok = false,
+                output = "",
+                error = e.message ?: "Script error"
+            )
+        } finally {
+            spinnerJob.cancel()
+            isCalculating = false
+            showLoadingPopup = false
+        }
+    }
+
+    LaunchedEffect(selectedSources, tokenContext, allTokens) {
+        try {
+            val built = withContext(Dispatchers.Default) {
+                selectedSources.map { src ->
+                    PythonMiniScriptEngine.buildDataSourcePreview(src, tokenContext, allTokens)
+                }
+            }
+            sourcePreviews = built
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            sourcePreviews = emptyList()
+        }
+    }
+
+    if (showLoadingPopup) {
+        ScriptLoadingDialog(
+            title = "Script calculate ho rahi hai...",
+            subtitle = "Python-style token output generate ho raha hai."
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Text(
+                    text = if (existingToken == null) "Python-Style Script Token" else "Edit Script Token: {${existingToken.key}}",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Live output preview
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (preview.ok) MaterialTheme.colorScheme.surfaceContainerHigh else extra.errorRowBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (preview.ok) extra.gridBorder else MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (preview.ok) "Aaj ka Live Output" else "Script Error",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (preview.ok) extra.validBadgeText else MaterialTheme.colorScheme.error
+                            )
+                            if (preview.ok) {
+                                Text(
+                                    text = "${preview.stepsUsed} / $parsedMaxSteps steps",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error,
+                            fontFamily = JetBrainsMonoFont,
+                            fontSize = 11.5.sp,
+                            color = if (preview.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.heightIn(max = 120.dp)
+                        )
+                    }
+                }
+
+                // Key + Description
+                OutlinedTextField(
+                    value = keyText,
+                    onValueChange = { keyText = it; errorMsg = null },
+                    label = { Text("Token naam (letters, digits, _)") },
+                    prefix = { Text("{", fontFamily = JetBrainsMonoFont) },
+                    suffix = {
+                        Text(
+                            if (parsedParams.isNotEmpty()) "(${parsedParams.joinToString(", ")})}" else "}",
+                            fontFamily = JetBrainsMonoFont
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("script_token_key_input")
+                )
+
+                OutlinedTextField(
+                    value = descText,
+                    onValueChange = { descText = it },
+                    label = { Text("Short note / description (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Optional Function Parameters + Max Steps
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = paramsRaw,
+                        onValueChange = { paramsRaw = it },
+                        label = { Text("Parameters (optional)") },
+                        placeholder = { Text("khali = simple, ya x, y", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1.5f)
+                            .testTag("script_token_params_input")
+                    )
+                    OutlinedTextField(
+                        value = maxStepsText,
+                        onValueChange = { maxStepsText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Max steps") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("script_token_max_steps_input")
+                    )
+                }
+
+                if (parsedParams.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = testArgsRaw,
+                        onValueChange = { testArgsRaw = it },
+                        label = { Text("Test inputs (${parsedParams.joinToString(" | ")})") },
+                        placeholder = { Text("e.g. 40 mva t/f 1 | TR", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Call anywhere: {${keyText.trim().ifBlank { "fn" }}(${parsedParams.joinToString(", ")})}",
+                        fontSize = 10.5.sp,
+                        fontFamily = JetBrainsMonoFont,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                // Multi Data Source chips
+                Text(
+                    text = "Data Sources chunein (multi-select — chip naam = Python variable):",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PythonMiniScriptEngine.SOURCE_NAMES.forEach { (pyName, label) ->
+                        val isSel = pyName in selectedSources
+                        FilterChip(
+                            selected = isSel,
+                            onClick = {
+                                selectedSources = if (isSel) {
+                                    selectedSources - pyName
+                                } else {
+                                    selectedSources + pyName
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = "$pyName ($label)",
+                                    fontSize = 11.sp,
+                                    fontFamily = JetBrainsMonoFont
+                                )
+                            },
+                            modifier = Modifier.testTag("script_src_chip_$pyName")
+                        )
+                    }
+                }
+
+                // Complete list/dict shape returned by EACH selected data source
+                sourcePreviews.forEach { sp ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, extra.gridBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${sp.sourceName} =",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = JetBrainsMonoFont,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = sp.sampleText,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick keyword chips
+                Text(
+                    text = "Quick Insert:",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        "if " to "if",
+                        "elif " to "elif",
+                        "else:\n    " to "else",
+                        "for r in register:\n    " to "for",
+                        "while " to "while",
+                        "def helper(x):\n    return x" to "def",
+                        "return " to "return",
+                        " and " to "and",
+                        " or " to "or",
+                        " in " to "in",
+                        "time_diff(se, tak)" to "time_diff",
+                        "re_find(\"\\\\d+\", s)" to "re_find"
+                    ).forEach { (ins, lbl) ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                codeText = if (codeText.isEmpty() || codeText.endsWith("\n")) "$codeText$ins" else "$codeText\n$ins"
+                            },
+                            label = { Text(lbl, fontSize = 10.sp, fontFamily = JetBrainsMonoFont) }
+                        )
+                    }
+                }
+
+                // Code editor
+                OutlinedTextField(
+                    value = codeText,
+                    onValueChange = { codeText = it; errorMsg = null },
+                    label = { Text("Python-Style Code (return value = token output)") },
+                    textStyle = TextStyle(fontFamily = JetBrainsMonoFont, fontSize = 12.sp, lineHeight = 17.sp),
+                    minLines = 6,
+                    maxLines = 14,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("script_token_code_input")
+                )
+
+                Text(
+                    text = "Safety: maxSteps=$parsedMaxSteps (100–200000) infinite while/loop rokta hai. Sheets read-only hain, import/file/net band hai.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                errorMsg?.let { err ->
+                    Text(text = err, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanKey = keyText.trim().removePrefix("{").removeSuffix("}")
+                    if (cleanKey.isEmpty()) {
+                        errorMsg = "Token naam khali nahi ho sakta."
+                        return@Button
+                    }
+                    if (codeText.isBlank()) {
+                        errorMsg = "Script code likhna zaroori hai."
+                        return@Button
+                    }
+                    val badSyntax = PythonMiniScriptEngine.validateSyntax(codeText)
+                    if (badSyntax != null) {
+                        errorMsg = "Syntax error: $badSyntax"
+                        return@Button
+                    }
+                    val token = CustomTokenConfig(
+                        id = existingToken?.id ?: "script-${UUID.randomUUID().toString().take(8)}",
+                        key = cleanKey,
+                        value = "",
+                        description = descText.trim(),
+                        spec = null,
+                        manualSpec = null,
+                        conditionalSpec = null,
+                        scriptSpec = liveSpec
+                    )
+                    val saveErr = onSave(token)
+                    if (saveErr != null) {
+                        errorMsg = saveErr
+                    } else {
+                        onDismiss()
+                    }
+                },
+                modifier = Modifier.testTag("script_token_save_btn")
+            ) {
+                Text("Save Script Token")
+            }
+        }
+    )
+}

@@ -165,11 +165,20 @@ data class TextTemplateConfig(
     val skipOp: String = "",
     val skipValue: String = "",
     val sources: List<String> = emptyList(),
-    val extraSections: List<TextTemplateSection> = emptyList()
+    val extraSections: List<TextTemplateSection> = emptyList(),
+    val mode: String = MODE_ITEM,
+    val simpleTextTemplate: String = ""
 ) {
+    fun isSimpleMode(): Boolean = mode.equals(MODE_SIMPLE, ignoreCase = true)
+
     fun effectiveSources(): List<String> {
         val cleaned = sources.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
         return if (cleaned.isNotEmpty()) cleaned else listOf(source.trim().ifEmpty { "report33" })
+    }
+
+    companion object {
+        const val MODE_ITEM = "item"
+        const val MODE_SIMPLE = "simple"
     }
 }
 
@@ -702,6 +711,14 @@ data class ConditionalTokenSpec(
     val elseCustomTabId: String = ""
 )
 
+data class ScriptTokenSpec(
+    val code: String = "",
+    val params: List<String> = emptyList(),
+    val selectedSources: List<String> = emptyList(),
+    val maxSteps: Int = 50_000,
+    val testArgs: List<String> = emptyList()
+)
+
 data class CustomTokenConfig(
     val id: String,
     val key: String,
@@ -710,7 +727,8 @@ data class CustomTokenConfig(
     val spec: TokenSpec? = null,
     val extraJson: Map<String, String> = emptyMap(),
     val manualSpec: ManualTokenSpec? = null,
-    val conditionalSpec: ConditionalTokenSpec? = null
+    val conditionalSpec: ConditionalTokenSpec? = null,
+    val scriptSpec: ScriptTokenSpec? = null
 )
 
 data class TokenEvalResult(

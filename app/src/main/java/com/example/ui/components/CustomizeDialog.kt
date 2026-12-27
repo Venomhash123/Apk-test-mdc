@@ -19,11 +19,17 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -151,8 +157,40 @@ fun CustomizeDialog(
     }
     var showResetConfirm by remember { mutableStateOf(false) }
     val resetDoneMsg = stringResource(R.string.msg_config_reset)
-    val healthIssues = remember(config, state.events, tokenContext) {
-        HealthInspector.inspectAll(config, state.events, tokenContext)
+    var healthIssues by remember { mutableStateOf<List<com.example.core.engine.HealthIssue>>(emptyList()) }
+    var showHealthLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeTab, config, state.events, tokenContext) {
+        if (activeTab != CustomizeTab.HEALTH) {
+            showHealthLoading = false
+            return@LaunchedEffect
+        }
+        var active = true
+        val spinnerJob = launch {
+            delay(160L)
+            if (active) showHealthLoading = true
+        }
+        try {
+            val found = withContext(Dispatchers.Default) {
+                HealthInspector.inspectAll(config, state.events, tokenContext)
+            }
+            healthIssues = found
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // Keep UI responsive without crashing
+        } finally {
+            active = false
+            spinnerJob.cancel()
+            showHealthLoading = false
+        }
+    }
+
+    if (showHealthLoading) {
+        ScriptLoadingDialog(
+            title = "Health check chal raha hai...",
+            subtitle = "Sabhi rules aur script tokens check ho rahe hain."
+        )
     }
 
     Dialog(

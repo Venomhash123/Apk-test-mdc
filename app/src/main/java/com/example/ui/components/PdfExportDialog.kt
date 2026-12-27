@@ -109,14 +109,34 @@ fun PdfExportDialog(
         )
     }
 
-    fun guardAction(titleText: String, action: () -> Unit) {
-        val summaryTexts = listOf(
-            state.config.registerLayout.pdfSummaryTitle,
-            state.config.registerLayout.pdfSummaryTemplate,
-            state.config.report33Layout.pdfSummaryTitle,
-            state.config.report33Layout.pdfSummaryTemplate
-        ).filter { it.isNotBlank() }
-        val issues = onCheckExportIssues(listOf(titleText) + summaryTexts)
+    fun guardAction(kind: PdfKind, titleText: String, action: () -> Unit) {
+        val layout = if (kind == PdfKind.REGISTER) state.config.registerLayout else state.config.report33Layout
+        val issues = if (tokenContext != null && layout.pdfSummaryTemplate.isNotBlank()) {
+            val summaryBuiltIns = com.example.core.engine.HealthInspector.validPlaceholdersForSources(
+                sources = listOf(layout.pdfSummarySource.ifBlank { "events" }),
+                customTabs = state.config.customTabs,
+                eventsExtraColumns = state.config.eventsExtraColumns,
+                feedersExtraColumns = state.config.feedersExtraColumns,
+                report33ExtraColumns = state.config.report33ExtraColumns
+            )
+            val titleIssues = if (titleText.isNotBlank()) {
+                TokenEngine.validateBeforeExport(
+                    textsToScan = listOf(titleText),
+                    tokens = state.config.customTokens,
+                    context = tokenContext,
+                    builtInKeysLower = com.example.core.engine.TEXT_ROOT_META_KEYS
+                )
+            } else emptyList()
+            val summaryIssues = TokenEngine.validateBeforeExport(
+                textsToScan = listOf(layout.pdfSummaryTitle, layout.pdfSummaryTemplate).filter { it.isNotBlank() },
+                tokens = state.config.customTokens,
+                context = tokenContext,
+                builtInKeysLower = summaryBuiltIns
+            )
+            (titleIssues + summaryIssues).distinctBy { it.message }
+        } else {
+            onCheckExportIssues(listOf(titleText).filter { it.isNotBlank() })
+        }
         if (issues.isEmpty()) {
             action()
         } else {
@@ -285,12 +305,12 @@ fun PdfExportDialog(
                     saveTag = "pdf_register_save_button",
                     shareTag = "pdf_register_share_button",
                     onSave = {
-                        guardAction(registerTitleTpl) {
+                        guardAction(PdfKind.REGISTER, registerTitleTpl) {
                             pendingSaveKind = PdfKind.REGISTER
                             saveLauncher.launch(PdfLayoutModel.registerPdfFileName(state.date))
                         }
                     },
-                    onShare = { guardAction(registerTitleTpl) { sharePdf(PdfKind.REGISTER) } }
+                    onShare = { guardAction(PdfKind.REGISTER, registerTitleTpl) { sharePdf(PdfKind.REGISTER) } }
                 )
 
                 if (tokenContext != null && state.config.customTokens.isNotEmpty()) {
@@ -323,12 +343,12 @@ fun PdfExportDialog(
                     saveTag = "pdf_report33_save_button",
                     shareTag = "pdf_report33_share_button",
                     onSave = {
-                        guardAction(report33TitleTpl) {
+                        guardAction(PdfKind.REPORT_33, report33TitleTpl) {
                             pendingSaveKind = PdfKind.REPORT_33
                             saveLauncher.launch(PdfLayoutModel.report33PdfFileName(state.date))
                         }
                     },
-                    onShare = { guardAction(report33TitleTpl) { sharePdf(PdfKind.REPORT_33) } }
+                    onShare = { guardAction(PdfKind.REPORT_33, report33TitleTpl) { sharePdf(PdfKind.REPORT_33) } }
                 )
 
                 if (tokenContext != null && state.config.customTokens.isNotEmpty()) {

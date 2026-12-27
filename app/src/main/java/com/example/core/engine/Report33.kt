@@ -200,8 +200,14 @@ fun validateRemarkTemplate(
     if (template.isBlank()) return emptyList()
     val customPhKeys = remarksTemplates.customPlaceholders.map { it.key.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
     val tokenByKey = customTokens.associateBy { it.key.trim().lowercase() }
-    val evalMap = if (tokenContext != null && customTokens.isNotEmpty()) {
-        TokenEngine.evaluateAllTokens(customTokens, tokenContext)
+    val evalMap = if (tokenContext != null && customTokens.isNotEmpty() && template.contains('{')) {
+        val referenced = BRACED_KEY_REGEX.findAll(template)
+            .map { it.groupValues[1].trim().lowercase() }
+            .filter { it in tokenByKey }
+            .toSet()
+        referenced.associateWith { k ->
+            TokenEngine.evaluateToken(tokenByKey[k]!!, tokenContext, customTokens)
+        }
     } else {
         emptyMap()
     }

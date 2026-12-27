@@ -41,6 +41,7 @@ import com.example.core.model.RemarkCustomPlaceholder
 import com.example.core.model.RemarkCustomRule
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.ScriptTokenSpec
 import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TokenCombine
@@ -561,7 +562,9 @@ object BackupCodec {
                     skipOp = so.entries["skipOp"]?.asStr().orEmpty(),
                     skipValue = so.entries["skipValue"]?.asStr().orEmpty()
                 )
-            } ?: emptyList()
+            } ?: emptyList(),
+            mode = obj.entries["mode"]?.asStr()?.takeIf { it.isNotBlank() } ?: TextTemplateConfig.MODE_ITEM,
+            simpleTextTemplate = obj.entries["simpleTextTemplate"]?.asStr().orEmpty()
         )
     }
 
@@ -593,7 +596,9 @@ object BackupCodec {
                     "skipOp" to JsonVal.Str(sec.skipOp),
                     "skipValue" to JsonVal.Str(sec.skipValue)
                 ))
-            }))
+            })),
+            "mode" to JsonVal.Str(t.mode),
+            "simpleTextTemplate" to JsonVal.Str(t.simpleTextTemplate)
         ))
 
     private fun parseStringList(arr: JsonVal.Arr?): List<String> =
@@ -912,7 +917,7 @@ object BackupCodec {
 
     private fun parseCustomTokens(arr: JsonVal.Arr?): List<CustomTokenConfig> {
         if (arr == null) return emptyList()
-        val knownTokenKeys = setOf("id", "key", "value", "description", "spec", "manualSpec", "conditionalSpec")
+        val knownTokenKeys = setOf("id", "key", "value", "description", "spec", "manualSpec", "conditionalSpec", "scriptSpec")
         val knownSpecKeys = setOf(
             "source", "column", "rowIdentity", "fallbackCb",
             "scope", "types", "pick", "format", "combine", "fallback", "fallbackText",
@@ -972,6 +977,7 @@ object BackupCodec {
             }
             val manualSpec = parseManualTokenSpec(obj.entries["manualSpec"]?.asObj())
             val conditionalSpec = parseConditionalTokenSpec(obj.entries["conditionalSpec"]?.asObj())
+            val scriptSpec = parseScriptTokenSpec(obj.entries["scriptSpec"]?.asObj())
             val tokenExtras = LinkedHashMap<String, String>()
             for ((k, v) in obj.entries) {
                 if (k !in knownTokenKeys) tokenExtras[k] = PureJson.stringify(v)
@@ -984,10 +990,30 @@ object BackupCodec {
                 spec = spec,
                 extraJson = tokenExtras,
                 manualSpec = manualSpec,
-                conditionalSpec = conditionalSpec
+                conditionalSpec = conditionalSpec,
+                scriptSpec = scriptSpec
             )
         }
     }
+
+    private fun parseScriptTokenSpec(obj: JsonVal.Obj?): ScriptTokenSpec? {
+        if (obj == null) return null
+        return ScriptTokenSpec(
+            code = obj.entries["code"]?.asStr().orEmpty(),
+            params = parseStringList(obj.entries["params"]?.asArr()),
+            selectedSources = parseStringList(obj.entries["selectedSources"]?.asArr()),
+            maxSteps = (obj.entries["maxSteps"]?.asInt() ?: 50_000).coerceIn(100, 200_000),
+            testArgs = parseStringList(obj.entries["testArgs"]?.asArr())
+        )
+    }
+
+    private fun serializeScriptTokenSpec(s: ScriptTokenSpec): JsonVal.Obj = JsonVal.Obj(linkedMapOf(
+        "code" to JsonVal.Str(s.code),
+        "params" to JsonVal.Arr(ArrayList(s.params.map { JsonVal.Str(it) })),
+        "selectedSources" to JsonVal.Arr(ArrayList(s.selectedSources.map { JsonVal.Str(it) })),
+        "maxSteps" to JsonVal.Num(s.maxSteps.toString()),
+        "testArgs" to JsonVal.Arr(ArrayList(s.testArgs.map { JsonVal.Str(it) }))
+    ))
 
     private fun parseManualTokenSpec(obj: JsonVal.Obj?): ManualTokenSpec? {
         if (obj == null) return null
@@ -1162,6 +1188,9 @@ object BackupCodec {
             }
             if (t.conditionalSpec != null) {
                 map["conditionalSpec"] = serializeConditionalTokenSpec(t.conditionalSpec)
+            }
+            if (t.scriptSpec != null) {
+                map["scriptSpec"] = serializeScriptTokenSpec(t.scriptSpec)
             }
             for ((k, rawVal) in t.extraJson) {
                 try {

@@ -571,7 +571,7 @@ fun CustomTabScreen(
                     itemTemplate = effectiveItem,
                     itemSeparator = tab.exportSeparator.ifEmpty { "\\n" }
                 ),
-                date = "",
+                date = tokenContext.date,
                 context = tokenContext,
                 customTokens = customTokens
             ).ifBlank { "(Abhi koi data row nahi hai)" }
