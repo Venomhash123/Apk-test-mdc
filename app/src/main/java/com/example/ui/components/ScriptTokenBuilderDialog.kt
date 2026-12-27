@@ -34,9 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -72,7 +74,13 @@ fun ScriptTokenBuilderDialog(
     var keyText by remember { mutableStateOf(existingToken?.key.orEmpty()) }
     var descText by remember { mutableStateOf(existingToken?.description.orEmpty()) }
     var paramsRaw by remember { mutableStateOf(initSpec.params.joinToString(", ")) }
-    var codeText by remember { mutableStateOf(initSpec.code) }
+    var codeField by remember {
+        mutableStateOf(TextFieldValue(initSpec.code, TextRange(initSpec.code.length)))
+    }
+    val codeText = codeField.text
+    val liveSyntaxError = remember(codeText) {
+        if (codeText.isBlank()) null else PythonMiniScriptEngine.validateSyntax(codeText)
+    }
     var maxStepsText by remember { mutableStateOf(initSpec.maxSteps.toString()) }
     var selectedSources by remember {
         mutableStateOf(initSpec.selectedSources.ifEmpty { listOf("register") })
@@ -411,24 +419,36 @@ fun ScriptTokenBuilderDialog(
                         FilterChip(
                             selected = false,
                             onClick = {
-                                codeText = if (codeText.isEmpty() || codeText.endsWith("\n")) "$codeText$ins" else "$codeText\n$ins"
+                                codeField = PythonEditorUtils.insertSmartKeyword(codeField, ins)
+                                errorMsg = null
                             },
                             label = { Text(lbl, fontSize = 10.sp, fontFamily = JetBrainsMonoFont) }
                         )
                     }
                 }
 
-                // Code editor
-                OutlinedTextField(
-                    value = codeText,
-                    onValueChange = { codeText = it; errorMsg = null },
-                    label = { Text("Python-Style Code (return value = token output)") },
-                    textStyle = TextStyle(fontFamily = JetBrainsMonoFont, fontSize = 12.sp, lineHeight = 17.sp),
-                    minLines = 6,
-                    maxLines = 14,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("script_token_code_input")
+                // Python Code Editor (syntax highlight + line numbers + auto-indent + Fix Indent)
+                Text(
+                    text = "Python-Style Code (return value = token output):",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val autoCompleteKeys = remember(sourcePreviews) {
+                    sourcePreviews.flatMap { it.keys }.distinct()
+                }
+                val autoCompleteSources = remember(sourcePreviews) {
+                    sourcePreviews.map { it.sourceName }.distinct()
+                }
+                PythonCodeEditor(
+                    value = codeField,
+                    onValueChange = { codeField = it; errorMsg = null },
+                    syntaxError = liveSyntaxError,
+                    autoCompleteKeys = autoCompleteKeys,
+                    autoCompleteSources = autoCompleteSources,
+                    sourcePreviews = sourcePreviews,
+                    editorTitle = keyText.trim().removePrefix("{").removeSuffix("}").ifEmpty { "Python" },
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(

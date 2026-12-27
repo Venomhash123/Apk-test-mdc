@@ -1,0 +1,1544 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.core.engine.PythonMiniScriptEngine
+import com.example.ui.theme.JetBrainsMonoFont
+
+object PythonEditorUtils {
+    private const val TAB = "    "
+    private val ERROR_LINE_RX = Regex("^Line\\s+(\\d+)\\s*:", RegexOption.IGNORE_CASE)
+    private val DEDENT_AFTER_KW_RX = Regex("^(return|break|continue|pass)(\\b|$)")
+    private val UNICODE_SPACE_RX = Regex("[\u00A0\u2002\u2003\u2009\u3000]")
+    private val DICT_KEY_RX = Regex("""\[\s*(['"])([^'"\n]*)$""")
+    private val IDENT_TAIL_RX = Regex("""([A-Za-z_][A-Za-z0-9_]*)$""")
+    private val USER_DEF_RX = Regex("""^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)""")
+    private val USER_VAR_RX = Regex("""^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)""")
+    private val USER_FOR_RX = Regex("""^\s*for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\b""")
+
+    data class AutoCompleteItem(
+        val label: String,
+        val insertText: String,
+        val cursorOffset: Int = insertText.length,
+        val kind: String,
+        val replaceStart: Int = 0,
+        val replaceEnd: Int = -1
+    )
+
+    fun normalizeSpaces(text: String): String =
+        text.replace(UNICODE_SPACE_RX, " ").replace("\t", TAB)
+
+    fun parseErrorLine(errorMsg: String?): Int? {
+        if (errorMsg.isNullOrBlank()) return null
+        val cleaned = errorMsg.removePrefix("Syntax error:").trim()
+        return ERROR_LINE_RX.find(cleaned)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    fun cursorLineCol(text: String, cursor: Int): Pair<Int, Int> {
+        val safe = cursor.coerceIn(0, text.length)
+        val before = text.substring(0, safe)
+        val line = before.count { it == '\n' } + 1
+        val lastNl = before.lastIndexOf('\n')
+        val col = if (lastNl < 0) safe + 1 else safe - lastNl
+        return line to col
+    }
+
+    fun lineStartOffset(text: String, lineNumber1Based: Int): Int {
+        if (lineNumber1Based <= 1) return 0
+        var curLine = 1
+        for (i in text.indices) {
+            if (text[i] == '\n') {
+                curLine++
+                if (curLine == lineNumber1Based) return i + 1
+            }
+        }
+        return text.length
+    }
+
+    /**
+     * Handles smart Python auto-indent on Enter, smart 4-space Backspace dedent,
+     * and unicode/tab normalization on typing or paste.
+     */
+    fun applyAutoIndentOnEdit(old: TextFieldValue, rawNew: TextFieldValue): TextFieldValue {
+        val normalizedText = normalizeSpaces(rawNew.text)
+        val addedByNorm = normalizedText.length - rawNew.text.length
+        val newVal = if (addedByNorm != 0) {
+            rawNew.copy(
+                text = normalizedText,
+                selection = TextRange(
+                    (rawNew.selection.start + addedByNorm).coerceIn(0, normalizedText.length),
+                    (rawNew.selection.end + addedByNorm).coerceIn(0, normalizedText.length)
+                )
+            )
+        } else rawNew
+
+        val oldT = old.text
+        val newT = newVal.text
+
+        // Case 1: Single newline inserted (Enter pressed)
+        if (newVal.selection.collapsed && old.selection.collapsed &&
+            newT.length == oldT.length + 1
+        ) {
+            val insPos = newVal.selection.start - 1
+            if (insPos in newT.indices && newT[insPos] == '\n') {
+                val prevLineStart = oldT.lastIndexOf('\n', (insPos - 1).coerceAtLeast(0))
+                    .let { if (insPos == 0) 0 else if (it < 0) 0 else it + 1 }
+                val prevLineBeforeCursor = oldT.substring(prevLineStart, insPos.coerceAtMost(oldT.length))
+                val baseIndent = prevLineBeforeCursor.takeWhile { it == ' ' }
+                val codeOnly = stripTrailingComment(prevLineBeforeCursor).trim()
+
+                val nextIndent = when {
+                    codeOnly.endsWith(":") -> baseIndent + TAB
+                    DEDENT_AFTER_KW_RX.containsMatchIn(codeOnly) && baseIndent.length >= 4 ->
+                        baseIndent.dropLast(4)
+                    else -> baseIndent
+                }
+                if (nextIndent.isNotEmpty()) {
+                    val inserted = newT.substring(0, insPos + 1) + nextIndent + newT.substring(insPos + 1)
+                    val nextCursor = insPos + 1 + nextIndent.length
+                    return TextFieldValue(inserted, TextRange(nextCursor))
+                }
+            }
+        }
+
+        // Case 2: Smart Backspace inside leading indentation (snaps to 4-space tab stop)
+        if (newVal.selection.collapsed && old.selection.collapsed &&
+            newT.length == oldT.length - 1
+        ) {
+            val delPos = newVal.selection.start
+            if (delPos in oldT.indices && oldT[delPos] == ' ') {
+                val lineStart = oldT.lastIndexOf('\n', (delPos - 1).coerceAtLeast(0))
+                    .let { if (delPos == 0) 0 else if (it < 0) 0 else it + 1 }
+                val beforeDel = oldT.substring(lineStart, delPos + 1)
+                if (beforeDel.all { it == ' ' } && beforeDel.length > 1) {
+                    val removeCount = ((beforeDel.length - 1) % 4) + 1
+                    val targetStart = (delPos + 1 - removeCount).coerceAtLeast(lineStart)
+                    val updated = oldT.substring(0, targetStart) + oldT.substring(delPos + 1)
+                    return TextFieldValue(updated, TextRange(targetStart))
+                }
+            }
+        }
+
+        return newVal
+    }
+
+    fun insertAtCursor(
+        value: TextFieldValue,
+        snippet: String,
+        cursorOffsetFromStart: Int = snippet.length
+    ): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(0, text.length)
+        val updated = text.substring(0, start) + snippet + text.substring(end)
+        val nextCursor = (start + cursorOffsetFromStart).coerceIn(0, updated.length)
+        return TextFieldValue(updated, TextRange(nextCursor))
+    }
+
+    fun insertSmartKeyword(value: TextFieldValue, snippet: String): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0))
+            .let { if (start == 0) 0 else if (it < 0) 0 else it + 1 }
+        val lineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
+        val curBefore = text.substring(lineStart, start)
+        val curIndent = text.substring(lineStart, lineEnd).takeWhile { it == ' ' }
+        val isBlockHeader = snippet.trimStart().let {
+            it.startsWith("elif") || it.startsWith("else")
+        }
+
+        if (isBlockHeader && curBefore.all { it == ' ' }) {
+            val targetIndent = if (curIndent.length >= 4) curIndent.dropLast(4) else ""
+            val indentedSnippet = if (snippet.contains('\n')) {
+                val parts = snippet.split('\n', limit = 2)
+                "$targetIndent${parts[0]}\n$targetIndent$TAB${parts[1].trimStart()}"
+            } else {
+                "$targetIndent$snippet"
+            }
+            val updated = text.substring(0, lineStart) + indentedSnippet + text.substring(end)
+            return TextFieldValue(updated, TextRange(lineStart + indentedSnippet.length))
+        }
+
+        val adjusted = if (snippet.contains('\n') && curBefore.all { it == ' ' }) {
+            val parts = snippet.split('\n', limit = 2)
+            "${parts[0]}\n$curIndent$TAB${parts[1].trimStart()}"
+        } else snippet
+        return insertAtCursor(value, adjusted)
+    }
+
+    fun indentSelection(value: TextFieldValue, deltaSpaces: Int): TextFieldValue {
+        val text = value.text
+        val selStart = value.selection.min.coerceIn(0, text.length)
+        val selEnd = value.selection.max.coerceIn(0, text.length)
+
+        // Single cursor + indent forward -> just insert 4 spaces at cursor
+        if (selStart == selEnd && deltaSpaces > 0) {
+            return insertAtCursor(value, " ".repeat(deltaSpaces))
+        }
+
+        val blockStart = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0))
+            .let { if (selStart == 0) 0 else if (it < 0) 0 else it + 1 }
+        val blockEnd = text.indexOf('\n', selEnd).let { if (it < 0) text.length else it }
+        val segment = text.substring(blockStart, blockEnd)
+        val lines = segment.split('\n')
+
+        var deltaTotal = 0
+        var firstDelta = 0
+        val newLines = lines.mapIndexed { idx, line ->
+            val updated = if (deltaSpaces > 0) {
+                " ".repeat(deltaSpaces) + line
+            } else {
+                val remove = line.takeWhile { it == ' ' }.length.coerceAtMost(-deltaSpaces)
+                line.substring(remove)
+            }
+            val d = updated.length - line.length
+            if (idx == 0) firstDelta = d
+            deltaTotal += d
+            updated
+        }
+        val replaced = newLines.joinToString("\n")
+        val updatedText = text.substring(0, blockStart) + replaced + text.substring(blockEnd)
+        val newStart = (selStart + firstDelta).coerceIn(blockStart, updatedText.length)
+        val newEnd = (selEnd + deltaTotal).coerceIn(newStart, updatedText.length)
+        return TextFieldValue(updatedText, TextRange(newStart, newEnd))
+    }
+
+    /**
+     * Auto-fixes common mobile Python indentation mistakes:
+     * - normalizes tabs & unicode spaces to 4 regular spaces
+     * - trims trailing whitespace
+     * - aligns block depth cleanly (4 spaces after `:`, matching `elif`/`else` dedent)
+     */
+    fun autoFormatCode(code: String): String {
+        val rawLines = normalizeSpaces(code).replace("\r\n", "\n").replace("\r", "\n").split('\n')
+        val out = ArrayList<String>(rawLines.size)
+        var expectedDepth = 0
+        val dedentKwRx = Regex("^(elif\\b|else\\s*:)")
+        val returnKwRx = Regex("^(return|break|continue|pass)(\\b|$)")
+        var parenDepth = 0
+
+        for (raw in rawLines) {
+            val trimmedRight = raw.trimEnd()
+            val trimmed = trimmedRight.trimStart()
+            if (trimmed.isEmpty()) {
+                out.add("")
+                continue
+            }
+            if (parenDepth > 0) {
+                out.add(TAB.repeat(expectedDepth + 1) + trimmed)
+                parenDepth = (parenDepth + countParenDelta(trimmed)).coerceAtLeast(0)
+                continue
+            }
+            if (dedentKwRx.containsMatchIn(trimmed) && expectedDepth > 0) {
+                expectedDepth--
+            }
+            out.add(TAB.repeat(expectedDepth) + trimmed)
+            val codeOnly = stripTrailingComment(trimmed).trim()
+            parenDepth = (parenDepth + countParenDelta(codeOnly)).coerceAtLeast(0)
+            if (parenDepth == 0) {
+                when {
+                    codeOnly.endsWith(":") -> expectedDepth++
+                    returnKwRx.containsMatchIn(codeOnly) && expectedDepth > 0 -> expectedDepth--
+                }
+            }
+        }
+        return out.joinToString("\n")
+    }
+
+    private fun countParenDelta(line: String): Int {
+        var delta = 0
+        var inStr: Char? = null
+        var escaped = false
+        for (c in line) {
+            if (escaped) { escaped = false; continue }
+            if (c == '\\' && inStr != null) { escaped = true; continue }
+            if (inStr != null) {
+                if (c == inStr) inStr = null
+                continue
+            }
+            when (c) {
+                '\'', '"' -> inStr = c
+                '#' -> break
+                '(', '[', '{' -> delta++
+                ')', ']', '}' -> delta--
+            }
+        }
+        return delta
+    }
+
+    private fun stripTrailingComment(line: String): String {
+        var inStr: Char? = null
+        var escaped = false
+        for (i in line.indices) {
+            val c = line[i]
+            if (escaped) { escaped = false; continue }
+            if (c == '\\' && inStr != null) { escaped = true; continue }
+            if (inStr != null) {
+                if (c == inStr) inStr = null
+                continue
+            }
+            if (c == '\'' || c == '"') {
+                inStr = c
+            } else if (c == '#') {
+                return line.substring(0, i)
+            }
+        }
+        return line
+    }
+
+    /**
+     * Context-aware auto-completion inspired by lightweight Python IDEs:
+     * 1. Inside `["` or `['`, suggests exact dict keys from selected data sources.
+     * 2. Otherwise suggests matching data sources, user-defined functions/vars,
+     *    Python keywords, and built-in helpers.
+     */
+    fun getAutocompleteSuggestions(
+        text: String,
+        cursor: Int,
+        dictKeys: List<String> = emptyList(),
+        sourceNames: List<String> = emptyList(),
+        maxItems: Int = 12
+    ): List<AutoCompleteItem> {
+        val safe = cursor.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (safe - 1).coerceAtLeast(0))
+            .let { if (safe == 0) 0 else if (it < 0) 0 else it + 1 }
+        val beforeOnLine = text.substring(lineStart, safe)
+        val after = text.substring(safe)
+
+        // Do not show suggestions inside a # comment
+        if (isInsideComment(beforeOnLine)) return emptyList()
+
+        // Mode 1: Dict key completion after [" or ['
+        val dictMatch = DICT_KEY_RX.find(beforeOnLine)
+        if (dictMatch != null) {
+            val quote = dictMatch.groupValues[1]
+            val prefix = dictMatch.groupValues[2]
+            val prefixLower = prefix.lowercase()
+            val keyStart = safe - prefix.length
+            val hasClosingQuoteBracket = after.startsWith("$quote]")
+            val hasClosingQuote = !hasClosingQuoteBracket && after.startsWith(quote)
+            val replaceEnd = when {
+                hasClosingQuoteBracket -> safe + 2
+                hasClosingQuote -> safe + 1
+                else -> safe
+            }
+            val insertSuffix = "$quote]"
+            val keysPool = dictKeys.distinct()
+            val prefixHits = keysPool.filter {
+                it.lowercase().startsWith(prefixLower) && it != prefix
+            }
+            val containsHits = if (prefixLower.isNotEmpty()) {
+                keysPool.filter {
+                    !it.lowercase().startsWith(prefixLower) &&
+                        it.lowercase().contains(prefixLower)
+                }
+            } else emptyList()
+            return (prefixHits + containsHits)
+                .take(maxItems)
+                .map { k ->
+                    AutoCompleteItem(
+                        label = k,
+                        insertText = k + insertSuffix,
+                        cursorOffset = k.length + insertSuffix.length,
+                        kind = "KEY",
+                        replaceStart = keyStart,
+                        replaceEnd = replaceEnd
+                    )
+                }
+        }
+
+        // Mode 2: Identifier completion (sources, user defs/vars, keywords, built-ins)
+        val identMatch = IDENT_TAIL_RX.find(beforeOnLine) ?: return emptyList()
+        val prefix = identMatch.groupValues[1]
+        if (prefix.isEmpty()) return emptyList()
+        val prefixLower = prefix.lowercase()
+        val replaceStart = safe - prefix.length
+
+        // Collect user-defined functions & variables from the current script
+        val userFuncs = linkedSetOf<String>()
+        val userVars = linkedSetOf<String>()
+        for (line in text.split('\n')) {
+            USER_DEF_RX.find(line)?.groupValues?.get(1)?.let { userFuncs.add(it) }
+            USER_VAR_RX.find(line)?.groupValues?.get(1)?.let { userVars.add(it) }
+            USER_FOR_RX.find(line)?.groupValues?.get(1)?.let { userVars.add(it) }
+        }
+
+        val allSources = (sourceNames + PY_EDITOR_SOURCES).distinct()
+        val candidates = ArrayList<AutoCompleteItem>()
+
+        fun addIfMatch(label: String, insertText: String, cursorOff: Int, kind: String, skipExact: Boolean = true) {
+            if (skipExact && label == prefix) return
+            if (label.lowercase().startsWith(prefixLower)) {
+                candidates.add(
+                    AutoCompleteItem(
+                        label = label,
+                        insertText = insertText,
+                        cursorOffset = cursorOff,
+                        kind = kind,
+                        replaceStart = replaceStart,
+                        replaceEnd = safe
+                    )
+                )
+            }
+        }
+
+        allSources.forEach { addIfMatch(it, it, it.length, "SRC") }
+        userFuncs.forEach { addIfMatch(it, "$it()", it.length + 1, "FN", skipExact = false) }
+        userVars.forEach { addIfMatch(it, it, it.length, "VAR") }
+        PY_EDITOR_KEYWORDS.forEach { kw ->
+            val (ins, off) = when (kw) {
+                "if", "elif", "for", "while", "def" -> "$kw " to (kw.length + 1)
+                "else" -> "else:\n    " to 10
+                else -> kw to kw.length
+            }
+            addIfMatch(kw, ins, off, "KW", skipExact = kw !in setOf("if", "elif", "else", "for", "while", "def"))
+        }
+        PY_EDITOR_BUILTINS.forEach { fn ->
+            addIfMatch(fn, "$fn()", fn.length + 1, "FN", skipExact = false)
+        }
+
+        return candidates
+            .distinctBy { it.label }
+            .take(maxItems)
+    }
+
+    fun applySuggestion(value: TextFieldValue, item: AutoCompleteItem): TextFieldValue {
+        val text = value.text
+        val start = item.replaceStart.coerceIn(0, text.length)
+        val rawEnd = if (item.replaceEnd >= 0) item.replaceEnd else value.selection.max
+        val end = rawEnd.coerceIn(start, text.length)
+        val updated = text.substring(0, start) + item.insertText + text.substring(end)
+        val nextCursor = (start + item.cursorOffset).coerceIn(0, updated.length)
+        return TextFieldValue(updated, TextRange(nextCursor))
+    }
+
+    /**
+     * Lightweight debugger hint for unclosed brackets/quotes when the main parser
+     * hasn't already flagged a line error.
+     */
+    fun findBracketOrQuoteHint(code: String): String? {
+        data class OpenSym(val ch: Char, val line: Int)
+        val stack = ArrayDeque<OpenSym>()
+        var inStr: Char? = null
+        var strLine = 1
+        var escaped = false
+        var inComment = false
+        var line = 1
+
+        for (c in code) {
+            if (c == '\n') {
+                if (inStr != null) return "Line $strLine: Unclosed quote $inStr"
+                line++
+                escaped = false
+                inComment = false
+                continue
+            }
+            if (inComment) continue
+            if (escaped) { escaped = false; continue }
+            if (inStr != null) {
+                if (c == '\\') escaped = true
+                else if (c == inStr) inStr = null
+                continue
+            }
+            when (c) {
+                '#' -> inComment = true
+                '\'', '"' -> { inStr = c; strLine = line }
+                '(', '[', '{' -> stack.addLast(OpenSym(c, line))
+                ')', ']', '}' -> {
+                    val expected = when (c) { ')' -> '('; ']' -> '['; else -> '{' }
+                    if (stack.isEmpty()) return "Line $line: Extra closing '$c'"
+                    val top = stack.removeLast()
+                    if (top.ch != expected) {
+                        return "Line $line: Expected closing for '${top.ch}' (Line ${top.line}), got '$c'"
+                    }
+                }
+            }
+        }
+        if (inStr != null) return "Line $strLine: Unclosed quote $inStr"
+        val leftover = stack.lastOrNull() ?: return null
+        return "Line ${leftover.line}: Unclosed '${leftover.ch}'"
+    }
+
+    private fun isInsideComment(beforeOnLine: String): Boolean {
+        var inStr: Char? = null
+        var escaped = false
+        for (c in beforeOnLine) {
+            if (escaped) { escaped = false; continue }
+            if (c == '\\' && inStr != null) { escaped = true; continue }
+            if (inStr != null) {
+                if (c == inStr) inStr = null
+                continue
+            }
+            if (c == '\'' || c == '"') inStr = c
+            else if (c == '#') return true
+        }
+        return false
+    }
+}
+
+private val PY_EDITOR_KEYWORDS = setOf(
+    "if", "elif", "else", "for", "in", "while", "def", "return",
+    "break", "continue", "pass", "and", "or", "not", "True", "False", "None"
+)
+
+private val PY_EDITOR_BUILTINS = setOf(
+    "len", "sum", "str", "int", "float", "bool", "min", "max", "abs", "round",
+    "range", "sorted", "list", "dict", "set", "tuple", "enumerate", "zip",
+    "any", "all", "re_find", "re_sub", "re_match", "hhmm_to_min", "min_to_hhmm", "time_diff"
+)
+
+private val PY_EDITOR_SOURCES = setOf(
+    "register", "report33", "events", "feeders", "tabs", "tokens", "remarks", "meta"
+)
+
+private class PythonSyntaxPalette(isDark: Boolean) {
+    val keyword = if (isDark) Color(0xFFC792EA) else Color(0xFF7B1FA2)
+    val builtin = if (isDark) Color(0xFF82AAFF) else Color(0xFF1565C0)
+    val source = if (isDark) Color(0xFF4EC9B0) else Color(0xFF00695C)
+    val string = if (isDark) Color(0xFFC3E88D) else Color(0xFF2E7D32)
+    val number = if (isDark) Color(0xFFF78C6C) else Color(0xFFD84315)
+    val comment = if (isDark) Color(0xFF7F8C9A) else Color(0xFF607D8B)
+    val funcName = if (isDark) Color(0xFFFFCB6B) else Color(0xFFB26A00)
+    val punct = if (isDark) Color(0xFF89DDFF) else Color(0xFF0277BD)
+}
+
+internal class PythonSyntaxVisualTransformation(isDark: Boolean) : VisualTransformation {
+    private val palette = PythonSyntaxPalette(isDark)
+
+    override fun filter(text: AnnotatedString): TransformedText {
+        val src = text.text
+        val n = src.length
+        val annotated = buildAnnotatedString {
+            append(src)
+            var i = 0
+            var afterDef = false
+            while (i < n) {
+                val c = src[i]
+                when {
+                    c == '#' -> {
+                        val start = i
+                        while (i < n && src[i] != '\n') i++
+                        addStyle(SpanStyle(color = palette.comment), start, i)
+                    }
+                    ((c == 'f' || c == 'F' || c == 'r' || c == 'R') &&
+                        i + 1 < n && (src[i + 1] == '"' || src[i + 1] == '\'')) -> {
+                        val start = i
+                        val q = src[i + 1]
+                        i += 2
+                        while (i < n && src[i] != q && src[i] != '\n') {
+                            if (src[i] == '\\' && i + 1 < n && (c == 'f' || c == 'F')) i += 2 else i++
+                        }
+                        if (i < n && src[i] == q) i++
+                        addStyle(SpanStyle(color = palette.string), start, i)
+                    }
+                    c == '"' || c == '\'' -> {
+                        val start = i
+                        val q = c
+                        i++
+                        while (i < n && src[i] != q && src[i] != '\n') {
+                            if (src[i] == '\\' && i + 1 < n) i += 2 else i++
+                        }
+                        if (i < n && src[i] == q) i++
+                        addStyle(SpanStyle(color = palette.string), start, i)
+                    }
+                    c.isDigit() -> {
+                        val start = i
+                        while (i < n && (src[i].isDigit() || src[i] == '.')) i++
+                        addStyle(SpanStyle(color = palette.number), start, i)
+                    }
+                    c.isLetter() || c == '_' -> {
+                        val start = i
+                        while (i < n && (src[i].isLetterOrDigit() || src[i] == '_')) i++
+                        val word = src.substring(start, i)
+                        when {
+                            afterDef -> {
+                                addStyle(SpanStyle(color = palette.funcName, fontWeight = FontWeight.SemiBold), start, i)
+                                afterDef = false
+                            }
+                            word in PY_EDITOR_KEYWORDS -> {
+                                addStyle(SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold), start, i)
+                                afterDef = (word == "def")
+                            }
+                            word in PY_EDITOR_BUILTINS -> {
+                                addStyle(SpanStyle(color = palette.builtin), start, i)
+                            }
+                            word in PY_EDITOR_SOURCES -> {
+                                addStyle(SpanStyle(color = palette.source, fontWeight = FontWeight.Medium), start, i)
+                            }
+                            else -> afterDef = false
+                        }
+                    }
+                    c == ':' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' -> {
+                        addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                        i++
+                    }
+                    c == ' ' || c == '\t' || c == '\n' -> i++
+                    else -> {
+                        afterDef = false
+                        i++
+                    }
+                }
+            }
+        }
+        return TransformedText(annotated, OffsetMapping.Identity)
+    }
+}
+
+@Composable
+fun PythonCodeEditor(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    syntaxError: String?,
+    modifier: Modifier = Modifier,
+    autoCompleteKeys: List<String> = emptyList(),
+    autoCompleteSources: List<String> = emptyList(),
+    sourcePreviews: List<PythonMiniScriptEngine.DataSourcePreview> = emptyList(),
+    editorTitle: String = "Python"
+) {
+    // Shared state kept across inline <-> fullscreen transitions so editing continues seamlessly
+    var fontSp by remember { mutableFloatStateOf(12f) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var toolbarVisible by remember { mutableStateOf(true) }
+    var showSourcesDialog by remember { mutableStateOf(false) }
+    val undoStack = remember { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember { mutableStateListOf<TextFieldValue>() }
+
+    fun pushChange(next: TextFieldValue) {
+        if (next.text != value.text) {
+            undoStack.add(value)
+            if (undoStack.size > 50) undoStack.removeAt(0)
+            redoStack.clear()
+        }
+        onValueChange(next)
+    }
+
+    if (isFullscreen) {
+        Dialog(
+            onDismissRequest = { isFullscreen = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .testTag("py_fullscreen_root")
+            ) {
+                PythonCodeEditorSurface(
+                    value = value,
+                    onValueChange = onValueChange,
+                    pushChange = ::pushChange,
+                    syntaxError = syntaxError,
+                    autoCompleteKeys = autoCompleteKeys,
+                    autoCompleteSources = autoCompleteSources,
+                    sourceCount = sourcePreviews.size,
+                    editorTitle = editorTitle,
+                    fontSp = fontSp,
+                    onFontSpChange = { fontSp = it },
+                    undoEnabled = undoStack.isNotEmpty(),
+                    redoEnabled = redoStack.isNotEmpty(),
+                    onUndo = {
+                        if (undoStack.isNotEmpty()) {
+                            val prev = undoStack.removeAt(undoStack.lastIndex)
+                            redoStack.add(value)
+                            onValueChange(prev)
+                        }
+                    },
+                    onRedo = {
+                        if (redoStack.isNotEmpty()) {
+                            val next = redoStack.removeAt(redoStack.lastIndex)
+                            undoStack.add(value)
+                            onValueChange(next)
+                        }
+                    },
+                    toolbarVisible = toolbarVisible,
+                    onToggleToolbar = { toolbarVisible = !toolbarVisible },
+                    isFullscreen = true,
+                    onToggleFullscreen = { isFullscreen = false },
+                    onOpenSources = { showSourcesDialog = true },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    } else {
+        PythonCodeEditorSurface(
+            value = value,
+            onValueChange = onValueChange,
+            pushChange = ::pushChange,
+            syntaxError = syntaxError,
+            autoCompleteKeys = autoCompleteKeys,
+            autoCompleteSources = autoCompleteSources,
+            sourceCount = sourcePreviews.size,
+            editorTitle = editorTitle,
+            fontSp = fontSp,
+            onFontSpChange = { fontSp = it },
+            undoEnabled = undoStack.isNotEmpty(),
+            redoEnabled = redoStack.isNotEmpty(),
+            onUndo = {
+                if (undoStack.isNotEmpty()) {
+                    val prev = undoStack.removeAt(undoStack.lastIndex)
+                    redoStack.add(value)
+                    onValueChange(prev)
+                }
+            },
+            onRedo = {
+                if (redoStack.isNotEmpty()) {
+                    val next = redoStack.removeAt(redoStack.lastIndex)
+                    undoStack.add(value)
+                    onValueChange(next)
+                }
+            },
+            toolbarVisible = toolbarVisible,
+            onToggleToolbar = { toolbarVisible = !toolbarVisible },
+            isFullscreen = false,
+            onToggleFullscreen = { isFullscreen = true },
+            onOpenSources = { showSourcesDialog = true },
+            modifier = modifier.fillMaxWidth()
+        )
+    }
+
+    if (showSourcesDialog) {
+        PythonDataSourcesDialog(
+            sourcePreviews = sourcePreviews,
+            onInsertSnippet = { snippet ->
+                pushChange(PythonEditorUtils.insertSmartKeyword(value, snippet))
+            },
+            onDismiss = { showSourcesDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun PythonCodeEditorSurface(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    pushChange: (TextFieldValue) -> Unit,
+    syntaxError: String?,
+    autoCompleteKeys: List<String>,
+    autoCompleteSources: List<String>,
+    sourceCount: Int,
+    editorTitle: String,
+    fontSp: Float,
+    onFontSpChange: (Float) -> Unit,
+    undoEnabled: Boolean,
+    redoEnabled: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    toolbarVisible: Boolean,
+    onToggleToolbar: () -> Unit,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onOpenSources: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val editorBg = if (isDark) Color(0xFF1A1E24) else Color(0xFFF6F8FA)
+    val gutterBg = if (isDark) Color(0xFF14171C) else Color(0xFFECEFF4)
+    val headerBg = if (isDark) Color(0xFF111419) else Color(0xFFE3E8EF)
+    val activeLineBg = if (isDark) Color(0xFF262D38) else Color(0xFFE7EEF8)
+    val errorLineBg = if (isDark) Color(0xFF4A1F24) else Color(0xFFFFE5E8)
+    val textColor = if (isDark) Color(0xFFE6EDF3) else Color(0xFF1F2328)
+    val gutterText = if (isDark) Color(0xFF6E7681) else Color(0xFF7B8794)
+    val guideColor = if (isDark) Color(0x338B949E) else Color(0x3357606A)
+    val warnColor = if (isDark) Color(0xFFE3B341) else Color(0xFFB26A00)
+
+    val bracketHint = remember(syntaxError, value.text) {
+        if (syntaxError == null && value.text.isNotBlank()) {
+            PythonEditorUtils.findBracketOrQuoteHint(value.text)
+        } else null
+    }
+    val borderCol = when {
+        syntaxError != null -> MaterialTheme.colorScheme.error
+        bracketHint != null -> warnColor
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    val visualTransform = remember(isDark) { PythonSyntaxVisualTransformation(isDark) }
+    val errorLine = remember(syntaxError, bracketHint) {
+        PythonEditorUtils.parseErrorLine(syntaxError)
+            ?: PythonEditorUtils.parseErrorLine(bracketHint)
+    }
+    val (cursorLine, cursorCol) = remember(value.text, value.selection.start) {
+        PythonEditorUtils.cursorLineCol(value.text, value.selection.start)
+    }
+    val lines = remember(value.text) { value.text.split('\n') }
+    val suggestions = remember(value.text, value.selection.start, autoCompleteKeys, autoCompleteSources) {
+        if (value.selection.collapsed) {
+            PythonEditorUtils.getAutocompleteSuggestions(
+                text = value.text,
+                cursor = value.selection.start,
+                dictKeys = autoCompleteKeys,
+                sourceNames = autoCompleteSources
+            )
+        } else emptyList()
+    }
+
+    val vScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    var lastTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    val lineHeightSp = (fontSp * 1.5f).sp
+    val lineHeightDp = with(density) { lineHeightSp.toDp() }
+    val monoStyle = TextStyle(
+        fontFamily = JetBrainsMonoFont,
+        fontSize = fontSp.sp,
+        lineHeight = lineHeightSp,
+        color = textColor
+    )
+    val fourSpacePx = remember(fontSp, density) {
+        textMeasurer.measure("    ", style = monoStyle).size.width.toFloat().coerceAtLeast(1f)
+    }
+    val longestLinePx = remember(lines, fontSp, density) {
+        var maxW = 0f
+        for (ln in lines) {
+            if (ln.isNotEmpty()) {
+                val w = textMeasurer.measure(ln, style = monoStyle).size.width.toFloat()
+                if (w > maxW) maxW = w
+            }
+        }
+        maxW
+    }
+    val horizontalPadPx = with(density) { 8.dp.toPx() }
+    val verticalPadPx = with(density) { 8.dp.toPx() }
+    val lineHeightPx = with(density) { lineHeightSp.toPx() }
+    val gutterWidthDp = 40.dp
+    val gutterWidthPx = with(density) { gutterWidthDp.toPx() }
+
+    Surface(
+        shape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(10.dp),
+        color = editorBg,
+        border = if (isFullscreen) null else BorderStroke(1.dp, borderCol),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)) {
+            // Always-visible Slim Header Bar: Title + Data Popup + Hide/Unhide Toolbar + Fullscreen
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(headerBg)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = editorTitle,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = JetBrainsMonoFont,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Data Sources Popup Button
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics { contentDescription = "View selected data sources" }
+                        .clickable(onClick = onOpenSources)
+                        .testTag("py_btn_sources")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storage,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Text(
+                            text = if (sourceCount > 0) "Data ($sourceCount)" else "Data",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+
+                // Toolbar Hide / Unhide Toggle
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (toolbarVisible) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics {
+                            contentDescription = if (toolbarVisible) "Hide coding toolbar" else "Show coding toolbar"
+                        }
+                        .clickable(onClick = onToggleToolbar)
+                        .testTag("py_btn_toggle_toolbar")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Tools",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = if (toolbarVisible) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Fullscreen Expand / Exit Button
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isFullscreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    border = if (isFullscreen) null else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics {
+                            contentDescription = if (isFullscreen) "Exit full screen editor" else "Open full screen editor"
+                        }
+                        .clickable(onClick = onToggleFullscreen)
+                        .testTag("py_btn_fullscreen")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = if (isFullscreen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isFullscreen) {
+                            Text(
+                                text = "Done",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Mobile IDE Coding Toolbar
+            AnimatedVisibility(visible = toolbarVisible) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = borderCol.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(gutterBg)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("py_coding_toolbar"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EditorIconKey(
+                            icon = Icons.AutoMirrored.Rounded.Undo,
+                            contentDesc = "Undo",
+                            tag = "py_key_undo",
+                            enabled = undoEnabled,
+                            onClick = onUndo
+                        )
+                        EditorIconKey(
+                            icon = Icons.AutoMirrored.Rounded.Redo,
+                            contentDesc = "Redo",
+                            tag = "py_key_redo",
+                            enabled = redoEnabled,
+                            onClick = onRedo
+                        )
+                        EditorKeyChip("⇥", "Indent +4", "py_key_indent") {
+                            pushChange(PythonEditorUtils.indentSelection(value, +4))
+                        }
+                        EditorKeyChip("⇤", "Dedent -4", "py_key_dedent") {
+                            pushChange(PythonEditorUtils.indentSelection(value, -4))
+                        }
+                        EditorKeyChip(":", "Colon", "py_key_colon") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, ":"))
+                        }
+                        EditorKeyChip("()", "Parens", "py_key_parens") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "()", 1))
+                        }
+                        EditorKeyChip("[]", "Brackets", "py_key_brackets") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "[]", 1))
+                        }
+                        EditorKeyChip("{}", "Braces", "py_key_braces") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "{}", 1))
+                        }
+                        EditorKeyChip("\"\"", "Double quotes", "py_key_dquote") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "\"\"", 1))
+                        }
+                        EditorKeyChip("''", "Single quotes", "py_key_squote") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "''", 1))
+                        }
+                        EditorKeyChip("f\"\"", "f-string", "py_key_fstr") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "f\"\"", 2))
+                        }
+                        EditorKeyChip("==", "Equals", "py_key_eqeq") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, " == "))
+                        }
+                        EditorKeyChip("!=", "Not equal", "py_key_neq") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, " != "))
+                        }
+                        EditorKeyChip("#", "Comment", "py_key_hash") {
+                            pushChange(PythonEditorUtils.insertAtCursor(value, "# "))
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    val formatted = PythonEditorUtils.autoFormatCode(value.text)
+                                    pushChange(
+                                        TextFieldValue(
+                                            formatted,
+                                            TextRange(formatted.length)
+                                        )
+                                    )
+                                }
+                                .testTag("py_key_format")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AutoFixHigh,
+                                    contentDescription = "Auto-fix indentation",
+                                    modifier = Modifier.size(13.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "Fix Indent",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    // Extra quick keywords strip in fullscreen for faster mobile coding
+                    if (isFullscreen) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(gutterBg)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(
+                                "if " to "if",
+                                "elif " to "elif",
+                                "else:\n    " to "else",
+                                "for r in register:\n    " to "for",
+                                "while " to "while",
+                                "def helper(x):\n    return x" to "def",
+                                "return " to "return",
+                                " and " to "and",
+                                " or " to "or",
+                                " in " to "in",
+                                "not " to "not"
+                            ).forEach { (ins, lbl) ->
+                                EditorKeyChip(lbl, "Insert $lbl", "py_fs_kw_$lbl") {
+                                    pushChange(PythonEditorUtils.insertSmartKeyword(value, ins))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Smart Auto-Complete Strip
+            if (suggestions.isNotEmpty()) {
+                HorizontalDivider(color = borderCol.copy(alpha = 0.4f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isDark) Color(0xFF1F252E) else Color(0xFFEFF3F9))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .testTag("py_autocomplete_bar"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    suggestions.forEach { item ->
+                        val badgeColor = when (item.kind) {
+                            "KEY" -> if (isDark) Color(0xFFC3E88D) else Color(0xFF2E7D32)
+                            "SRC" -> if (isDark) Color(0xFF4EC9B0) else Color(0xFF00695C)
+                            "KW" -> if (isDark) Color(0xFFC792EA) else Color(0xFF7B1FA2)
+                            "FN" -> if (isDark) Color(0xFF82AAFF) else Color(0xFF1565C0)
+                            else -> if (isDark) Color(0xFFFFCB6B) else Color(0xFFB26A00)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.5.dp, badgeColor.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    pushChange(PythonEditorUtils.applySuggestion(value, item))
+                                }
+                                .testTag("py_ac_${item.label}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = item.kind,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = badgeColor
+                                )
+                                Text(
+                                    text = item.label,
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
+
+            // Code body with exact horizontal scrolling (no wrapping) & auto cursor-above-keyboard scrolling
+            BoxWithConstraints(
+                modifier = if (isFullscreen) {
+                    Modifier.fillMaxWidth().weight(1f)
+                } else {
+                    Modifier.fillMaxWidth().heightIn(min = 170.dp, max = 320.dp)
+                }
+            ) {
+                val viewportHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(lineHeightPx * 2f)
+                val codeMinWidthDp = (maxWidth - gutterWidthDp).coerceAtLeast(160.dp)
+                val codeViewportWidthPx = with(density) { codeMinWidthDp.toPx() }.coerceAtLeast(100f)
+                val longestLineDp = with(density) { longestLinePx.toDp() } + 36.dp
+                val canvasWidthDp = maxOf(codeMinWidthDp, longestLineDp)
+
+                // Automatically scroll vertically & horizontally so the active cursor stays visible above the keyboard
+                LaunchedEffect(value.selection, value.text, viewportHeightPx, codeViewportWidthPx, lastTextLayout) {
+                    val layout = lastTextLayout ?: return@LaunchedEffect
+                    val safeEnd = value.selection.end.coerceIn(0, layout.layoutInput.text.length)
+                    val rect = layout.getCursorRect(safeEnd)
+
+                    val curTop = rect.top + verticalPadPx
+                    val curBottom = rect.bottom + verticalPadPx
+                    val bottomPad = lineHeightPx * 1.5f
+                    val topPad = lineHeightPx * 0.5f
+
+                    val visibleTop = vScroll.value.toFloat()
+                    val visibleBottom = visibleTop + viewportHeightPx
+                    when {
+                        curBottom + bottomPad > visibleBottom -> {
+                            val target = (curBottom + bottomPad - viewportHeightPx).toInt().coerceIn(0, vScroll.maxValue)
+                            if (kotlin.math.abs(target - vScroll.value) > lineHeightPx * 4f) {
+                                vScroll.scrollTo(target)
+                            } else {
+                                vScroll.animateScrollTo(target)
+                            }
+                        }
+                        curTop - topPad < visibleTop -> {
+                            val target = (curTop - topPad).toInt().coerceIn(0, vScroll.maxValue)
+                            if (kotlin.math.abs(target - vScroll.value) > lineHeightPx * 4f) {
+                                vScroll.scrollTo(target)
+                            } else {
+                                vScroll.animateScrollTo(target)
+                            }
+                        }
+                    }
+
+                    val curLeft = rect.left + horizontalPadPx
+                    val curRight = rect.right + horizontalPadPx
+                    val hPad = with(density) { 40.dp.toPx() }
+                    val visibleLeft = hScroll.value.toFloat()
+                    val visibleRight = visibleLeft + codeViewportWidthPx
+                    when {
+                        curRight + hPad > visibleRight -> {
+                            val target = (curRight + hPad - codeViewportWidthPx).toInt().coerceIn(0, hScroll.maxValue)
+                            hScroll.scrollTo(target)
+                        }
+                        curLeft - hPad < visibleLeft -> {
+                            val target = (curLeft - hPad).toInt().coerceIn(0, hScroll.maxValue)
+                            hScroll.scrollTo(target)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
+                        .verticalScroll(vScroll)
+                        .height(IntrinsicSize.Min)
+                ) {
+                    // Fixed-width line number gutter
+                    Column(
+                        modifier = Modifier
+                            .width(gutterWidthDp)
+                            .fillMaxHeight()
+                            .background(gutterBg)
+                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        for (idx in lines.indices) {
+                            val ln = idx + 1
+                            val isErr = errorLine == ln
+                            val isCur = cursorLine == ln
+                            Text(
+                                text = ln.toString(),
+                                style = TextStyle(
+                                    fontFamily = JetBrainsMonoFont,
+                                    fontSize = (fontSp - 1f).coerceAtLeast(9f).sp,
+                                    lineHeight = lineHeightSp,
+                                    fontWeight = if (isErr || isCur) FontWeight.Bold else FontWeight.Normal,
+                                    color = when {
+                                        isErr -> if (syntaxError != null) MaterialTheme.colorScheme.error else warnColor
+                                        isCur -> MaterialTheme.colorScheme.primary
+                                        else -> gutterText
+                                    },
+                                    textAlign = TextAlign.End
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    // Horizontally scrollable code canvas (long lines never wrap)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .horizontalScroll(hScroll)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(canvasWidthDp)
+                                .fillMaxHeight()
+                                .drawBehind {
+                                    lines.forEachIndexed { idx, lineText ->
+                                        val leadingSpaces = lineText.takeWhile { it == ' ' }.length
+                                        val levels = leadingSpaces / 4
+                                        if (levels > 0) {
+                                            val yTop = verticalPadPx + idx * lineHeightPx
+                                            val yBot = yTop + lineHeightPx
+                                            for (lvl in 1..levels) {
+                                                val x = horizontalPadPx + lvl * fourSpacePx
+                                                drawLine(
+                                                    color = guideColor,
+                                                    start = Offset(x, yTop),
+                                                    end = Offset(x, yBot),
+                                                    strokeWidth = 1.dp.toPx()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                for (idx in lines.indices) {
+                                    val ln = idx + 1
+                                    val bg = when {
+                                        errorLine == ln && syntaxError != null -> errorLineBg
+                                        cursorLine == ln -> activeLineBg
+                                        else -> Color.Transparent
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(lineHeightDp)
+                                            .background(bg)
+                                    )
+                                }
+                            }
+
+                            BasicTextField(
+                                value = value,
+                                onValueChange = { incoming ->
+                                    pushChange(PythonEditorUtils.applyAutoIndentOnEdit(value, incoming))
+                                },
+                                textStyle = monoStyle,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                visualTransformation = visualTransform,
+                                onTextLayout = { lastTextLayout = it },
+                                modifier = Modifier
+                                    .width(canvasWidthDp)
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("script_token_code_input")
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
+
+            // Status bar (Syntax OK / Error Line jump + A-/A+ Font Size + Ln/Col)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(gutterBg)
+                    .clickable(enabled = errorLine != null) {
+                        errorLine?.let { ln ->
+                            val off = PythonEditorUtils.lineStartOffset(value.text, ln)
+                            onValueChange(value.copy(selection = TextRange(off)))
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                when {
+                    syntaxError != null -> {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = "Syntax error",
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = syntaxError,
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    bracketHint != null -> {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = "Bracket or quote warning",
+                            modifier = Modifier.size(13.dp),
+                            tint = warnColor
+                        )
+                        Text(
+                            text = bracketHint,
+                            fontSize = 10.sp,
+                            color = warnColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = "Syntax OK",
+                            modifier = Modifier.size(13.dp),
+                            tint = if (isDark) Color(0xFF7EE787) else Color(0xFF2E7D32)
+                        )
+                        Text(
+                            text = "Syntax OK",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isDark) Color(0xFF7EE787) else Color(0xFF2E7D32),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Font size A- / A+ customization
+                Text(
+                    text = "A-",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (fontSp > 10f) MaterialTheme.colorScheme.primary else gutterText.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics { contentDescription = "Decrease editor font size" }
+                        .clickable(enabled = fontSp > 10f) { onFontSpChange((fontSp - 1f).coerceAtLeast(10f)) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("py_font_dec")
+                )
+                Text(
+                    text = "A+",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (fontSp < 16f) MaterialTheme.colorScheme.primary else gutterText.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics { contentDescription = "Increase editor font size" }
+                        .clickable(enabled = fontSp < 16f) { onFontSpChange((fontSp + 1f).coerceAtMost(16f)) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("py_font_inc")
+                )
+
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = "Ln $cursorLine:$cursorCol · 4sp",
+                    fontSize = 9.5.sp,
+                    fontFamily = JetBrainsMonoFont,
+                    color = gutterText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorIconKey(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDesc: String,
+    tag: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics { contentDescription = contentDesc }
+            .clickable(enabled = enabled, onClick = onClick)
+            .testTag(tag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDesc,
+            tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .size(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun EditorKeyChip(
+    label: String,
+    contentDesc: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics { contentDescription = contentDesc }
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMonoFont,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+        )
+    }
+}

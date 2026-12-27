@@ -217,7 +217,7 @@ fun HealthExcelBackupLiveGuideCards() {
     val backupText = when (backupMode) {
         "EXPORT" -> "{\n  \"app\": \"Toolkit\",\n  \"data\": { \"events\": [...], \"feeders\": [...] },\n  \"customization\": { \"remarksTemplates\": { \"universalEnabled\": true, ... }, \"customTokens\": [...] }\n}"
         "IMPORT" -> "Import Preview:\n• Events, Feeders, History restore honge\n• Saare Universal Remarks rules, Tokens, Text Tpls & Highlights wapas aayenge\n• Apply dabane se pehle preview dikhta hai."
-        else -> "Reset Defaults:\n• Default 132/33 kV feeders, deduplicated flags, aapka default Report Text Template, aur 5 usefulsupply tokens restore hote hain."
+        else -> "Reset Defaults:\n• Default 132/33 kV feeders, deduplicated flags, aur aapka default Report Text Template restore hote hain (custom tokens list empty reset hoti hai)."
     }
 
     GuideCard(

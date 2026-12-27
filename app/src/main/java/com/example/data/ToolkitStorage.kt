@@ -50,6 +50,16 @@ class ToolkitStorage(context: Context) {
     private val tempFile = File(context.applicationContext.filesDir, "toolkit_state_v1.tmp")
     private val ioMutex = Mutex()
 
+    private companion object {
+        private val LEGACY_DEFAULT_TOKEN_IDS = setOf(
+            "tok-1798032623819--1863108988",
+            "tok-1798032696303-1456230278",
+            "tok-1798032763547--1427123633",
+            "tok-1798032808928--1427123632",
+            "tok-1798032838428--1367094766"
+        )
+    }
+
     suspend fun load(): PersistedToolkitState = withContext(Dispatchers.IO) {
         ioMutex.withLock {
             if (!stateFile.exists()) {
@@ -103,7 +113,16 @@ class ToolkitStorage(context: Context) {
                 payload.preservedRawJson
             }
 
-            PersistedToolkitState(
+            val alreadyClearedDefaults =
+                (root.entries["clearedDefaultTokensV1"] as? JsonVal.Bool)?.value == true
+            val migratedConfig = if (!alreadyClearedDefaults) {
+                val filteredTokens = payload.config.customTokens.filterNot { it.id in LEGACY_DEFAULT_TOKEN_IDS }
+                payload.config.copy(customTokens = filteredTokens)
+            } else {
+                payload.config
+            }
+
+            val loaded = PersistedToolkitState(
                 mode = payload.mode,
                 isDarkTheme = payload.isDarkTheme,
                 zoomScale = zoom.coerceIn(0.7f, 1.6f),
@@ -113,13 +132,17 @@ class ToolkitStorage(context: Context) {
                 zoomTarget = zoomTarget,
                 events = payload.events,
                 feeders = payload.feeders,
-                config = payload.config,
+                config = migratedConfig,
                 history = payload.history,
                 askSaveHistory = payload.askSaveHistory,
                 preservedBackupRawJson = cleanedPreserved,
                 report33CustomCells = payload.report33CustomCells,
                 customTabData = payload.customTabData
             )
+            if (!alreadyClearedDefaults) {
+                saveLocked(loaded)
+            }
+            loaded
         } catch (_: Exception) {
             PersistedToolkitState()
         }
@@ -128,43 +151,48 @@ class ToolkitStorage(context: Context) {
 
     suspend fun save(state: PersistedToolkitState) = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            try {
-                val payload = BackupPayload(
-                    exportedAt = currentIsoTimestamp(),
-                    date = "",
-                    mode = state.mode,
-                    isDarkTheme = state.isDarkTheme,
-                    events = state.events,
-                    feeders = state.feeders,
-                    config = state.config,
-                    history = state.history,
-                    askSaveHistory = state.askSaveHistory,
-                    preservedRawJson = state.preservedBackupRawJson,
-                    report33CustomCells = state.report33CustomCells,
-                    customTabData = state.customTabData
-                )
-                val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
-                val obj = PureJson.parse(baseJson).asObj() ?: return@withLock
-                obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
-                obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
-                obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
-                val tabZoomMap = LinkedHashMap<String, JsonVal>()
-                state.tabZoomScales.forEach { (k, v) ->
-                    tabZoomMap[k] = JsonVal.Num(v.coerceIn(0.7f, 1.6f).toString())
-                }
-                obj.entries["tabZoomScales"] = JsonVal.Obj(tabZoomMap)
-                obj.entries["zoomTarget"] = JsonVal.Str(state.zoomTarget)
-                obj.entries["preservedBackupRawJson"] = JsonVal.Str(state.preservedBackupRawJson)
+            saveLocked(state)
+        }
+    }
 
-                val bytes = PureJson.stringify(obj).toByteArray(Charsets.UTF_8)
-                tempFile.writeBytes(bytes)
-                if (!tempFile.renameTo(stateFile)) {
-                    stateFile.writeBytes(bytes)
-                    tempFile.delete()
-                }
-            } catch (_: Exception) {
-                // Keep UI responsive even if disk write fails temporarily
+    private fun saveLocked(state: PersistedToolkitState) {
+        try {
+            val payload = BackupPayload(
+                exportedAt = currentIsoTimestamp(),
+                date = "",
+                mode = state.mode,
+                isDarkTheme = state.isDarkTheme,
+                events = state.events,
+                feeders = state.feeders,
+                config = state.config,
+                history = state.history,
+                askSaveHistory = state.askSaveHistory,
+                preservedRawJson = state.preservedBackupRawJson,
+                report33CustomCells = state.report33CustomCells,
+                customTabData = state.customTabData
+            )
+            val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
+            val obj = PureJson.parse(baseJson).asObj() ?: return
+            obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+            obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
+            obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
+            val tabZoomMap = LinkedHashMap<String, JsonVal>()
+            state.tabZoomScales.forEach { (k, v) ->
+                tabZoomMap[k] = JsonVal.Num(v.coerceIn(0.7f, 1.6f).toString())
             }
+            obj.entries["tabZoomScales"] = JsonVal.Obj(tabZoomMap)
+            obj.entries["zoomTarget"] = JsonVal.Str(state.zoomTarget)
+            obj.entries["preservedBackupRawJson"] = JsonVal.Str(state.preservedBackupRawJson)
+            obj.entries["clearedDefaultTokensV1"] = JsonVal.Bool(true)
+
+            val bytes = PureJson.stringify(obj).toByteArray(Charsets.UTF_8)
+            tempFile.writeBytes(bytes)
+            if (!tempFile.renameTo(stateFile)) {
+                stateFile.writeBytes(bytes)
+                tempFile.delete()
+            }
+        } catch (_: Exception) {
+            // Keep UI responsive even if disk write fails temporarily
         }
     }
 }

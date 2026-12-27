@@ -390,8 +390,7 @@ class MultiSourceAndUniqueTokenTest {
             cfg.dropdowns.flag.size,
             cfg.dropdowns.flag.map { it.code.trim().lowercase() }.distinct().size
         )
-        assertEquals(5, cfg.customTokens.size)
-        assertTrue(cfg.customTokens.all { it.key.startsWith("usefulsupply_") && it.spec?.fallbackText == "2400" })
+        assertTrue(cfg.customTokens.isEmpty())
         assertTrue(cfg.textTemplate.footerTemplate.contains("40-MVA T/F I-"))
         assertTrue(cfg.textTemplate.footerTemplate.contains("CB NO 74 STB NAGAR - 2400"))
 

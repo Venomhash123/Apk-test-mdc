@@ -14,12 +14,7 @@ import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.TableLayoutConfig
 import com.example.core.model.TextTemplateConfig
-import com.example.core.model.TokenCombine
-import com.example.core.model.TokenFallback
 import com.example.core.model.TokenFormat
-import com.example.core.model.TokenPick
-import com.example.core.model.TokenScope
-import com.example.core.model.TokenSpec
 import com.example.core.model.ToolkitConfig
 import java.util.concurrent.atomic.AtomicLong
 
@@ -200,103 +195,7 @@ object DefaultConfig {
         footerTemplate = "40-MVA T/F I- \nMAX LOAD-  0A\n\n40-MVA T/F II- 2400\nMAX. Load -  0A\n\n63-MVA T/F III- 2400\nMAX Load - 0 A\n\nTOWN ROASTING -NIL \nINDUSTRY ROASTING- NIL\n\n132KV BUS losses +0.00%\n33KV BUS losses +0.00%\n\nCBNO 72 PTPJV- 2400\nMax Load -  0A\n\nCB NO 74 STB NAGAR - 2400\nMax Load -  Only line charge from other end"
     )
 
-    fun defaultCustomTokens(): List<CustomTokenConfig> = listOf(
-        CustomTokenConfig(
-            id = "tok-1798032623819--1863108988",
-            key = "usefulsupply_jagritivihar",
-            value = "",
-            description = "Register > Jagritivihar > Upyogi supply",
-            spec = TokenSpec(
-                source = "REGISTER",
-                column = "usefulSupply",
-                rowIdentity = "f-1",
-                fallbackCb = "72",
-                scope = TokenScope.SINGLE,
-                types = emptyList(),
-                pick = TokenPick.FIRST,
-                format = TokenFormat.HHMM,
-                combine = TokenCombine.PER_LINE,
-                fallback = TokenFallback.CUSTOM,
-                fallbackText = "2400"
-            )
-        ),
-        CustomTokenConfig(
-            id = "tok-1798032696303-1456230278",
-            key = "usefulsupply_shatabdinagr",
-            value = "",
-            description = "Register > Shatabdinagar > Upyogi supply",
-            spec = TokenSpec(
-                source = "REGISTER",
-                column = "usefulSupply",
-                rowIdentity = "f-2",
-                fallbackCb = "74",
-                scope = TokenScope.SINGLE,
-                types = emptyList(),
-                pick = TokenPick.FIRST,
-                format = TokenFormat.HHMM,
-                combine = TokenCombine.PER_LINE,
-                fallback = TokenFallback.CUSTOM,
-                fallbackText = "2400"
-            )
-        ),
-        CustomTokenConfig(
-            id = "tok-1798032763547--1427123633",
-            key = "usefulsupply_40mva1",
-            value = "",
-            description = "Register > 40 mva t/f 1 > Upyogi supply",
-            spec = TokenSpec(
-                source = "REGISTER",
-                column = "usefulSupply",
-                rowIdentity = "f-3",
-                fallbackCb = "781",
-                scope = TokenScope.SINGLE,
-                types = emptyList(),
-                pick = TokenPick.FIRST,
-                format = TokenFormat.HHMM,
-                combine = TokenCombine.PER_LINE,
-                fallback = TokenFallback.CUSTOM,
-                fallbackText = "2400"
-            )
-        ),
-        CustomTokenConfig(
-            id = "tok-1798032808928--1427123632",
-            key = "usefulsupply_40mva2",
-            value = "",
-            description = "Register > 40 mva t/f 2 > Upyogi supply",
-            spec = TokenSpec(
-                source = "REGISTER",
-                column = "usefulSupply",
-                rowIdentity = "f-4",
-                fallbackCb = "782",
-                scope = TokenScope.SINGLE,
-                types = emptyList(),
-                pick = TokenPick.FIRST,
-                format = TokenFormat.HHMM,
-                combine = TokenCombine.PER_LINE,
-                fallback = TokenFallback.CUSTOM,
-                fallbackText = "2400"
-            )
-        ),
-        CustomTokenConfig(
-            id = "tok-1798032838428--1367094766",
-            key = "usefulsupply_63mva3",
-            value = "",
-            description = "Register > 63 mva t/f 3 > Upyogi supply",
-            spec = TokenSpec(
-                source = "REGISTER",
-                column = "usefulSupply",
-                rowIdentity = "f-5",
-                fallbackCb = "783",
-                scope = TokenScope.SINGLE,
-                types = emptyList(),
-                pick = TokenPick.FIRST,
-                format = TokenFormat.HHMM,
-                combine = TokenCombine.PER_LINE,
-                fallback = TokenFallback.CUSTOM,
-                fallbackText = "2400"
-            )
-        )
-    )
+    fun defaultCustomTokens(): List<CustomTokenConfig> = emptyList()
 
     fun defaultReport33Headers(): List<Report33HeaderConfig> = listOf(
         Report33HeaderConfig("substation", "Substation Name", true),

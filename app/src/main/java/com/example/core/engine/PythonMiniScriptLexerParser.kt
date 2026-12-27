@@ -122,13 +122,16 @@ internal class PyLexer(private val src: String, private val lineOffset: Int = 0)
     private val indentStack = ArrayDeque<Int>().apply { addLast(0) }
     private var atLineStart = true
 
+    private fun isSpaceChar(ch: Char): Boolean =
+        ch == ' ' || ch == '\t' || ch == '\u00A0' || ch == '\u2002' || ch == '\u2003' || ch == '\u2009' || ch == '\u3000'
+
     fun tokenize(): List<PyToken> {
         val out = ArrayList<PyToken>()
         while (pos < n) {
             if (atLineStart && parenDepth == 0) {
                 var spaces = 0
                 var tmp = pos
-                while (tmp < n && (src[tmp] == ' ' || src[tmp] == '\t')) {
+                while (tmp < n && isSpaceChar(src[tmp])) {
                     spaces += if (src[tmp] == '\t') 4 else 1
                     tmp++
                 }
@@ -151,6 +154,9 @@ internal class PyLexer(private val src: String, private val lineOffset: Int = 0)
                 pos = tmp
                 val top = indentStack.last()
                 if (spaces > top) {
+                    if (out.isEmpty() || out.last().type == PyTokType.EOF) {
+                        throw ScriptError("Shuru ki line me extra $spaces space(s) hain — pehli line left edge se likhein", line)
+                    }
                     indentStack.addLast(spaces)
                     out.add(PyToken(PyTokType.INDENT, "", line))
                 } else if (spaces < top) {
@@ -159,7 +165,7 @@ internal class PyLexer(private val src: String, private val lineOffset: Int = 0)
                         out.add(PyToken(PyTokType.DEDENT, "", line))
                     }
                     if (indentStack.last() != spaces) {
-                        throw ScriptError("Galat indentation (spacing match nahi hui)", line)
+                        throw ScriptError("Galat indentation — yahan $spaces space(s) hain, expected ${indentStack.toList().joinToString(" ya ")}", line)
                     }
                 }
                 atLineStart = false
@@ -167,7 +173,7 @@ internal class PyLexer(private val src: String, private val lineOffset: Int = 0)
 
             val c = src[pos]
             when {
-                c == ' ' || c == '\t' -> pos++
+                isSpaceChar(c) -> pos++
                 c == '#' -> skipComment()
                 c == '\r' || c == '\n' -> {
                     pos++
@@ -377,7 +383,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
     private fun parseBlock(): List<PyStmt> {
         if (match(PyTokType.NEWLINE)) {
             while (match(PyTokType.NEWLINE)) { /* skip */ }
-            expect(PyTokType.INDENT, "Block ke andar indentation (4 spaces) chahiye")
+            expect(PyTokType.INDENT, "':' ke baad agli line par 4 spaces ka indent chahiye")
             val body = ArrayList<PyStmt>()
             while (peek().type != PyTokType.DEDENT && peek().type != PyTokType.EOF) {
                 while (match(PyTokType.NEWLINE)) { /* skip */ }
@@ -422,6 +428,9 @@ internal class PyParser(private val tokens: List<PyToken>) {
                         }
                         PyStmt.Assign(expr, opTok.lexeme, parseExpr(), opTok.line)
                     }
+                    PyTokType.INDENT -> throw ScriptError("Yahan unexpected indentation hai — is line ke aage extra spaces hataayein", opTok.line)
+                    PyTokType.ELIF -> throw ScriptError("'elif' ko matching 'if' ke barabar indent par likhein", tok.line)
+                    PyTokType.ELSE -> throw ScriptError("'else' ko matching 'if'/'for' ke barabar indent par likhein", tok.line)
                     else -> PyStmt.ExprStmt(expr, tok.line)
                 }
             }
