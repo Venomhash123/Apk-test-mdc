@@ -41,7 +41,7 @@ class PdfPhase4Test {
             assertEquals("-", r.trip?.tak)
             assertEquals("-", r.trip?.dur)
             assertEquals("-", r.bd?.se)
-            assertEquals("-", r.bd?.flag)
+            assertEquals("-", r.bd?.reason)
             assertEquals("-", r.sd?.reason)
             assertEquals("-", r.ro?.type)
             assertEquals("-", r.totalWithRo)

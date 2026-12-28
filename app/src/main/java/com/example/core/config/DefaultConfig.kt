@@ -157,9 +157,21 @@ object DefaultConfig {
             customErrorMsg = "",
             disableManualEntry = true
         ),
+        reason = ColumnRuleConfig(
+            key = EventColumnKey.REASON,
+            label = "G · कारण (Reason)",
+            required = false,
+            allowedMode = ColumnAllowedMode.ANY,
+            minLength = 0,
+            maxLength = 0,
+            customRegex = "",
+            checkOutsideDropdown = false,
+            customErrorMsg = "",
+            disableManualEntry = false
+        ),
         jackBusCb = ColumnRuleConfig(
             key = EventColumnKey.JACK_BUS_CB,
-            label = "G · Jack Bus CB",
+            label = "H · Jack Bus CB",
             required = false,
             allowedMode = ColumnAllowedMode.DIGITS_ONLY,
             minLength = 0,

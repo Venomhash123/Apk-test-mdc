@@ -171,17 +171,17 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     ),
                     DevOptionDetail(
                         "register — प्रकार: list[dict] (Unique Key: regCbNo)",
-                        "Exact Keys: regCbNo, feederName, heading, note, tripSe, tripTak, tripDur, bdSe, bdTak, bdDur, bdFlag, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, totalWithRo, totalWithoutRo, usefulSupply, + custom columns। (Mode E में register खाली list [] होता है; live rows के लिए Mode R चुनें!)",
-                        "out = [f\"CB-{r['regCbNo']} {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\" for r in register if r['tripSe'] != ''] ; return '\\n'.join(out)"
+                        "Exact Keys: regCbNo, feederName, heading, note, tripSe, tripTak, tripDur, tripFlag, bdSe, bdTak, bdDur, bdReason, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, roReason, totalWithRo, totalWithoutRo, usefulSupply, + custom columns। (Mode E में register खाली list [] होता है; live rows के लिए Mode R चुनें!)",
+                        "out = [f\"CB-{r['regCbNo']} {r['tripSe']}-{r['tripTak']} ({r['tripFlag']})\" for r in register if r['tripSe'] != ''] ; return '\\n'.join(out)"
                     ),
                     DevOptionDetail(
                         "report33 — प्रकार: list[dict] (Unique Key: cbNo)",
-                        "Exact Keys: cbNo, substation, feederDisplay, scheduledSupply, actualSupply, compensated, reason, remarks, + custom columns। ('cbNo' केवल 33 kV Report का unique key है।)",
+                        "Exact Keys: cbNo, substation, feederDisplay, scheduledSupply, actualSupply, compensated, reason, remarks, + custom columns। ('cbNo' और 'reason' केवल 33 kV Report की unique keys हैं।)",
                         "return '\\n'.join([f\"{r['feederDisplay']}: {r['actualSupply']}\" for r in report33])"
                     ),
                     DevOptionDetail(
                         "events — प्रकार: list[dict] (Unique Key: evCbNo)",
-                        "Exact Keys: evCbNo, se, flag, tak, type, side, jackBusCb, dur, evRemark।",
+                        "Exact Keys: evCbNo, se, flag, tak, type, side, evReason, jackBusCb, dur, evRemark। ('evReason' Events की कारण कॉलम की unique key है।)",
                         "return str(len([e for e in events if e['type'] == 'TR']))"
                     ),
                     DevOptionDetail(
@@ -237,6 +237,7 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     DevOptionDetail("Control Flow और Shortcuts", "if / elif / else, for x in items:, for k, v in d.items():, while cond:, break, continue, pass, def helper(a): return a, inline 'a if cond else b', list comprehension '[... for r in register if ...]', dict comprehension '{k: v for ...}', f-strings 'f\"CB-{r[\"regCbNo\"]}\"'।", "for i in range(3): out.append(i)।"),
                     DevOptionDetail("String / List / Dict Methods", "String: strip, lstrip, rstrip, upper, lower, title, replace, split, join, find, startswith, endswith, count, isdigit। List: append, extend, pop, remove, reverse, sort, count, clear, slicing [0:2], [-1]। Dict: get, keys, values, items, pop, clear।", "r['feederName'].replace('40 mva t/f', 'T/F').upper()।"),
                     DevOptionDetail("Built-ins, Regex और Time Helpers", "Built-ins: len, str, int, float, bool, abs, round, sum, min, max, list, dict, set, sorted, range, enumerate, zip, any, all। Regex: re_find(pat, text), re_sub(pat, repl, text), re_match(pat, text)। Time: hhmm_to_min('0130'), min_to_hhmm(90), time_diff('0105', '0135')।", "time_diff('1230', '1300') → '0030'।"),
+                    DevOptionDetail("उन्नत Multi-Diagnostic Python Syntax Checker (नया!)", "कोड लिखते ही नीचे लाइव Syntax Check पैनल में सभी ERR और WARN दिखते हैं — line व column नंबर (L2:C5) और Hint सहित! यह चेक करता है: (1) अधूरे quotes (single/double/triple), (2) असंतुलित ब्रैकेट () [] {}, (3) f-string {…} व खाली {} एरर, (4) गलत indentation / tab-space मिक्स, (5) if/for/def/while आदि पर छूटा हुआ ':', (6) खाली block body, (7) if/elif/while में '==' की जगह '=', (8) गलत assignment target, (9) def पैरामीटर (duplicate / non-default after default), (10) loop के बाहर break/continue और अनाथ elif/else, (11) गलत संख्या (1.2.3), (12) unsupported import वार्निंग, (13) duplicate dict keys वार्निंग, (14) undefined variable हिंट।", "गलती मिलते ही Save से पहले exact लाइन और समाधान दिखता है।"),
                     DevOptionDetail("while Loop के लिए maxSteps Safety लिमिट", "हर Script Token में 'Max steps' बॉक्स (डिफ़ॉल्ट 50000, सीमा 100–200000) होता है। यदि किसी while या बड़े loop की वजह से यह लिमिट पार हो जाए तो स्क्रिप्ट तुरंत सुरक्षित रूप से रुक जाती है और फोन हैंग नहीं होता।", "गलत while True: → 'Max steps limit (50000) cross ho gaya' दिखेगा।")
                 )
             ),

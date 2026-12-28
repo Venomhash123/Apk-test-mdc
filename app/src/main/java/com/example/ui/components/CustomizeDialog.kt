@@ -119,6 +119,7 @@ fun CustomizeDialog(
     onFindTokenUsages: (String) -> List<String>,
     onUpdateDropdowns: (DropdownConfig) -> Unit,
     onUpdateColumnRules: (ColumnRulesConfig) -> Unit,
+    onUpdateEngineRules: (com.example.core.model.EngineRulesConfig) -> Unit = {},
     onUpdateRemarksTemplates: (RemarksTemplateConfig) -> Unit,
     onUpdateTextTemplate: (TextTemplateConfig) -> Unit,
     onUpdateTextTemplates: (List<TextTemplateConfig>, String) -> Unit = { _, _ -> },
@@ -290,7 +291,9 @@ fun CustomizeDialog(
                     )
                     CustomizeTab.RULES -> ColumnRulesEditor(
                         rules = config.columnRules,
-                        onUpdate = onUpdateColumnRules
+                        onUpdate = onUpdateColumnRules,
+                        engineRules = config.engineRules,
+                        onUpdateEngineRules = onUpdateEngineRules
                     )
                     CustomizeTab.REMARKS -> RemarksTemplatesEditor(
                         templates = config.remarksTemplates,
@@ -298,7 +301,8 @@ fun CustomizeDialog(
                         customTokens = config.customTokens,
                         tokenContext = tokenContext,
                         dropdowns = config.dropdowns,
-                        feeders = feeders
+                        feeders = feeders,
+                        engineRules = config.engineRules
                     )
                     CustomizeTab.TEXT_TEMPLATE -> TextTemplateEditor(
                         template = config.activeTextTemplate(),

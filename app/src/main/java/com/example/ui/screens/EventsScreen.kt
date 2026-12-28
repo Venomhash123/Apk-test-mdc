@@ -158,6 +158,7 @@ fun EventsScreen(
     val takBase = colBaseW("tak", 77f)
     val typeBase = colBaseW("type", 61f)
     val sideBase = colBaseW("side", 55f)
+    val reasonBase = colBaseW("reason", 92f)
     val jbBase = colBaseW("jackBusCb", 63f)
     val checkBase = colBaseW("check", 140f)
     val actionsBase = colBaseW("actions", 64f)
@@ -168,6 +169,7 @@ fun EventsScreen(
     val takW = (takBase * sheetS).dp
     val typeW = (typeBase * sheetS).dp
     val sideW = (sideBase * sheetS).dp
+    val reasonW = (reasonBase * sheetS).dp
     val jbW = (jbBase * sheetS).dp
     val checkW = (checkBase * sheetS).dp
     val actionsW = (actionsBase * sheetS).dp
@@ -183,7 +185,7 @@ fun EventsScreen(
     }
     val extraColW = (76f * sheetS).dp
     val cellPad = (6f * sheetS).dp
-    val totalBaseWidthDp = cbBase + seBase + flagBase + takBase + typeBase + sideBase + jbBase + checkBase + actionsBase + (visibleExtraCols.size * 76f)
+    val totalBaseWidthDp = cbBase + seBase + flagBase + takBase + typeBase + sideBase + reasonBase + jbBase + checkBase + actionsBase + (visibleExtraCols.size * 76f)
 
     // Memoize card/button tokens
     val cardPad = (8f * appS).dp
@@ -263,6 +265,7 @@ fun EventsScreen(
             EventColumnKey.TAK,
             EventColumnKey.TYPE,
             EventColumnKey.SIDE,
+            EventColumnKey.REASON,
             EventColumnKey.JACK_BUS_CB
         )
         val startPos = order.indexOf(currentCol) + 1
@@ -601,6 +604,9 @@ fun EventsScreen(
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", displayLabel = "Events > Sabhi > Side", isColumnHeader = true)) {
                             EventHeaderCell(rules.side.label, sideW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
                         }
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", displayLabel = "Events > Sabhi > कारण", isColumnHeader = true)) {
+                            EventHeaderCell(rules.reason.label, reasonW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
+                        }
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "jackBusCb", displayLabel = "Events > Sabhi > Jack Bus CB", isColumnHeader = true)) {
                             EventHeaderCell(rules.jackBusCb.label, jbW, headerH, headerFontSp, cellPad, extra.colJackBus, hairline)
                         }
@@ -892,6 +898,33 @@ fun EventsScreen(
                                         )
                                     }
 
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", fId, row.cbNo, "Events > $fName > कारण", row.reason, eventTypesHint = typeHint)) {
+                                        EventPickerOrTextCell(
+                                            rowId = row.id,
+                                            column = EventColumnKey.REASON,
+                                            value = row.reason,
+                                            rule = rules.reason,
+                                            width = reasonW,
+                                            height = rowH,
+                                            fontSp = cellFontSp,
+                                            cellPad = cellPad,
+                                            hairline = hairline,
+                                            borderColor = cellBorderColor,
+                                            numeric = false,
+                                            isEditing = activeEditKey == "${row.id}:${EventColumnKey.REASON.key}",
+                                            onStartEdit = { activeEditKey = "${row.id}:${EventColumnKey.REASON.key}" },
+                                            onStopEdit = { if (activeEditKey == "${row.id}:${EventColumnKey.REASON.key}") focusEditKey(null) },
+                                            onValueChange = { onCellChange(row.id, EventColumnKey.REASON, it) },
+                                            onOpenPicker = {
+                                                focusEditKey(null)
+                                                activePicker = ActivePickerRequest(row.id, index + 1, EventColumnKey.REASON, row.reason)
+                                            },
+                                            maxLines = cellMaxLines,
+                                            onNextFocus = { focusEditKey(nextEditableTarget(index, EventColumnKey.REASON)) },
+                                            tag = "cell_reason_$index"
+                                        )
+                                    }
+
                                     PickableValue(TokenDataAddress(TokenSources.EVENTS, "jackBusCb", fId, row.cbNo, "Events > $fName > Jack Bus CB", row.jackBusCb, eventTypesHint = typeHint)) {
                                         EventPickerOrTextCell(
                                             rowId = row.id,
@@ -1107,6 +1140,7 @@ fun EventsScreen(
             EventColumnKey.FLAG -> flagChoices to ""
             EventColumnKey.TYPE -> typeChoices to ""
             EventColumnKey.SIDE -> sideChoices to ""
+            EventColumnKey.REASON -> emptyList<PickerChoice>() to ""
             else -> emptyList<PickerChoice>() to ""
         }
         OptionPickerDialog(

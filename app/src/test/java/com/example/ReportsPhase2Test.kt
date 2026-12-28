@@ -40,7 +40,7 @@ class ReportsPhase2Test {
         }
         for (row in block.rows) {
             val trip = row.trip?.let { "${it.se},${it.tak},${it.dur}" }.orEmpty()
-            val bd = row.bd?.let { "${it.se},${it.tak},${it.dur},${it.flag}" }.orEmpty()
+            val bd = row.bd?.let { "${it.se},${it.tak},${it.dur},${it.reason}" }.orEmpty()
             val sd = row.sd?.let { "${it.se},${it.tak},${it.dur},${it.reason}" }.orEmpty()
             val ro = row.ro?.let { "${it.se},${it.tak},${it.dur},${it.type}" }.orEmpty()
             sb.append('\n')
@@ -72,11 +72,11 @@ class ReportsPhase2Test {
 
         val expectedRegister = """
             ► CB-1 Civil Line
-            CB-1 | 0915,1045,0130 | ,,,oc |  |  | 0130 | 0130 | 2230
+            CB-1 | 0915,1045,0130 |  |  |  | 0130 | 0130 | 2230
             ► CB-2 Ladies Park
-            CB-2 |  | 1000,1130,0130,ef, t end |  |  | 0130 | 0130 | 2230
+            CB-2 |  | 1000,1130,0130, |  |  | 0130 | 0130 | 2230
             ► CB-3 Shastrinagar
-            CB-3 | 2300,-,- | 2300,2400,0100,86, d end |  |  | 0100 | 0100 | 2300
+            CB-3 | 2300,-,- | 2300,2400,0100, |  |  | 0100 | 0100 | 2300
             ► CB-4 Jagritivihar
             CB-4 |  |  | 0000,2400,2400, |  | 2400 | 2400 | NIL
         """.trimIndent()
@@ -155,9 +155,9 @@ class ReportsPhase2Test {
 
         val expectedRegister = """
             ► CB-1 Civil Line
-            CB-1 | 0500,0630,0130 | 0500,0630,0130,oc, ef, d end |  | 0600,0800,0200,RO | 0545 | 0330 | 1815
+            CB-1 | 0500,0630,0130 | 0500,0630,0130, |  | 0600,0800,0200,RO | 0545 | 0330 | 1815
              |  |  |  | 0900,0930,0030,OP |  |  | 
-             | 1400,1500,0100 | ,,,oc,ef | 1430,1600,0130,d end | 1000,1015,0015,FR |  |  | 
+             | 1400,1500,0100 |  | 1430,1600,0130, | 1000,1015,0015,FR |  |  | 
         """.trimIndent()
         assertEquals(expectedRegister, out.registerBlocks.joinToString("\n", transform = ::formatRegisterBlock))
 
@@ -233,13 +233,13 @@ class ReportsPhase2Test {
         val expectedRegister = """
             ► CB-5 University
             NOTE: fed from jack bus 1030 to 1330
-            CB-5 |  | 1000,1400,0400,86, d end |  |  | 0400 | 0400 | 2000
+            CB-5 |  | 1000,1400,0400, |  |  | 0400 | 0400 | 2000
             ► CB-6 Rangoli
             NOTE: at 1500hrs start feeding from jack bus
-            CB-6 | 1600,1700,0100 | ,,,ef |  |  | 0100 | 0100 | 2300
+            CB-6 | 1600,1700,0100 |  |  |  | 0100 | 0100 | 2300
             ► CB-8 Jack Bus
             NOTE: Jack Bus ne feed kiya: University (CB-5) fed 1030 to 1330, Rangoli (CB-6) start feeding from 1500hrs
-            CB-8 | 1200,1230,0030 | ,,,oc |  |  | 0030 | 0030 | 1130
+            CB-8 | 1200,1230,0030 |  |  |  | 0030 | 0030 | 1130
         """.trimIndent()
         assertEquals(expectedRegister, out.registerBlocks.joinToString("\n", transform = ::formatRegisterBlock))
 

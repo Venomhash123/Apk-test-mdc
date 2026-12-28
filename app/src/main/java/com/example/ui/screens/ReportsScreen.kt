@@ -735,9 +735,11 @@ private fun RegisterTableView(
         }
         val cbW = regColW("cb", "cb", 45f)
         val timeW = regColW("tripSe", null, 40f)
-        val flagW = regColW("bdFlag", "bd", 62f)
+        val tripFlagW = regColW("tripFlag", null, 52f)
+        val bdReasonW = regColW("bdReason", "bd", 68f)
         val reasonW = regColW("sdReason", "sd", 68f)
         val roTypeW = regColW("roType", "ro", 38f)
+        val roReasonW = regColW("roReason", null, 60f)
         val totalW = regColW("totalWithRo", "totalWithRo", 50f)
         val usefulW = regColW("usefulSupply", "usefulSupply", 52f)
         val groupH = ((if (layout.headerHeightDp > 0) layout.headerHeightDp / 2f else 19f) * sheetS).dp
@@ -843,7 +845,8 @@ private fun RegisterTableView(
                         subs = listOf(
                             Triple(seLabel, timeW, "tripSe"),
                             Triple(takLabel, timeW, "tripTak"),
-                            Triple(durLabel, timeW, "tripDur")
+                            Triple(durLabel, timeW, "tripDur"),
+                            Triple(regHdrMap["trip"]?.subLabels?.get("flag")?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_sub_flag), tripFlagW, "tripFlag")
                         ),
                         groupHint = "Tripping"
                     )
@@ -860,7 +863,7 @@ private fun RegisterTableView(
                             Triple(seLabel, timeW, "bdSe"),
                             Triple(takLabel, timeW, "bdTak"),
                             Triple(durLabel, timeW, "bdDur"),
-                            Triple(stringResource(R.string.reg_sub_flag), flagW, "bdFlag")
+                            Triple(regHdrMap["bd"]?.subLabels?.get("reason")?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_sub_reason), bdReasonW, "bdReason")
                         ),
                         groupHint = "Break Down"
                     )
@@ -894,7 +897,8 @@ private fun RegisterTableView(
                             Triple(seLabel, timeW, "roSe"),
                             Triple(takLabel, timeW, "roTak"),
                             Triple(durLabel, timeW, "roDur"),
-                            Triple(stringResource(R.string.reg_sub_type), roTypeW, "roType")
+                            Triple(stringResource(R.string.reg_sub_type), roTypeW, "roType"),
+                            Triple(regHdrMap["ro"]?.subLabels?.get("reason")?.takeIf { it.isNotBlank() } ?: stringResource(R.string.reg_sub_reason), roReasonW, "roReason")
                         ),
                         groupHint = "Rostering"
                     )
@@ -1128,13 +1132,14 @@ private fun RegisterTableView(
                                         PickableRegCell(r.trip?.se.orEmpty(), "tripSe", "Trip Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
                                         PickableRegCell(r.trip?.tak.orEmpty(), "tripTak", "Trip Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
                                         PickableRegCell(r.trip?.dur.orEmpty(), "tripDur", "Trip Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.trip?.flag.orEmpty(), "tripFlag", "Trip Flag", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, tripFlagW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
                                     }
 
                                     if (showBd) {
                                         PickableRegCell(r.bd?.se.orEmpty(), "bdSe", "BD Se", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
                                         PickableRegCell(r.bd?.tak.orEmpty(), "bdTak", "BD Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
                                         PickableRegCell(r.bd?.dur.orEmpty(), "bdDur", "BD Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
-                                        PickableRegCell(r.bd?.flag.orEmpty(), "bdFlag", "BD Flag", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, flagW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.bd?.reason.orEmpty(), "bdReason", "BD कारण", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, bdReasonW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
                                     }
 
                                     if (showSd) {
@@ -1149,6 +1154,7 @@ private fun RegisterTableView(
                                         PickableRegCell(r.ro?.tak.orEmpty(), "roTak", "R/O Tak", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
                                         PickableRegCell(r.ro?.dur.orEmpty(), "roDur", "R/O Avadhi", feederId, block.cbNo, feederName, isTime = true, isMultiRow = isMultiRow, timeW, dataRowH, cellFont, borderColor = borderColor, hairline = hairline)
                                         PickableRegCell(r.ro?.type.orEmpty(), "roType", "R/O Type", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, roTypeW, dataRowH, cellFont, bold = true, borderColor = borderColor, hairline = hairline)
+                                        PickableRegCell(r.ro?.reason.orEmpty(), "roReason", "R/O कारण", feederId, block.cbNo, feederName, isTime = false, isMultiRow = isMultiRow, roReasonW, dataRowH, cellFont, mono = false, borderColor = borderColor, hairline = hairline)
                                     }
 
                                     if (showTwr) {

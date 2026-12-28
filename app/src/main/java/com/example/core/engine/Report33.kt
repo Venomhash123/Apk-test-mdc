@@ -3,6 +3,7 @@ package com.example.core.engine
 import com.example.core.config.DefaultConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
+import com.example.core.model.EngineRulesConfig
 import com.example.core.model.EventRow
 import com.example.core.model.EventTypeCode
 import com.example.core.model.FeederRow
@@ -11,8 +12,11 @@ import com.example.core.model.ParsedValidEvent
 import com.example.core.model.RemarkCustomPlaceholder
 import com.example.core.model.RemarkCustomRule
 import com.example.core.model.RemarksTemplateConfig
+import com.example.core.model.Report33FieldMode
+import com.example.core.model.Report33FieldRule
 import com.example.core.model.Report33Row
 import com.example.core.model.SideCode
+import com.example.core.model.TokenFormat
 import com.example.core.model.ToolkitConfig
 import com.example.core.model.WorkbookOutput
 
@@ -36,7 +40,43 @@ private val PLACEHOLDER_REMARK_DUR = Regex("\\{remarkDur\\}", RegexOption.IGNORE
 private val PLACEHOLDER_REMARK_FLAG = Regex("\\{remarkFlag\\}", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_REMARK_SIDE = Regex("\\{remarkSide\\}", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_REMARK_TYPE = Regex("\\{remarkType\\}", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_REMARK_REASON = Regex("\\{remarkReason\\}", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_REMARK_KV = Regex("\\{remarkKv\\}", RegexOption.IGNORE_CASE)
+
+/**
+ * Formats `{range}` token according to the user's RangeFormatRule inside EngineRulesConfig.
+ * Default matches legacy behavior: `"$seHHMM to $takHHMM"`.
+ */
+fun formatRangeToken(
+    seHHMM: String,
+    takHHMM: String,
+    seMin: Int,
+    takMin: Int,
+    engineRules: EngineRulesConfig = EngineRulesConfig()
+): String {
+    val rf = engineRules.rangeFormat
+    val se = seHHMM.trim()
+    val tak = takHHMM.trim()
+    val dur = minutesToHHMM((takMin - seMin).coerceAtLeast(0))
+    val base = when {
+        se.isEmpty() && tak.isEmpty() -> rf.emptyText
+        se.isNotEmpty() && tak.isEmpty() -> rf.onlySeTemplate
+            .replace("{se}", se, ignoreCase = true)
+            .replace("{dur}", dur, ignoreCase = true)
+        se.isEmpty() && tak.isNotEmpty() -> rf.onlyTakTemplate
+            .replace("{tak}", tak, ignoreCase = true)
+            .replace("{dur}", dur, ignoreCase = true)
+        else -> rf.template
+            .replace("{se}", se, ignoreCase = true)
+            .replace("{tak}", tak, ignoreCase = true)
+            .replace("{dur}", dur, ignoreCase = true)
+    }
+    return if (rf.showDuration && base.isNotBlank() && se.isNotEmpty() && tak.isNotEmpty() && !rf.template.contains("{dur}", ignoreCase = true)) {
+        base + rf.durationTemplate.replace("{dur}", dur, ignoreCase = true)
+    } else {
+        base
+    }
+}
 
 fun formatRemarkTemplate(
     template: String,
@@ -52,10 +92,12 @@ fun formatRemarkTemplate(
     feederName: String,
     kv: String,
     dropdowns: DropdownConfig,
-    customPlaceholders: List<RemarkCustomPlaceholder> = emptyList()
+    customPlaceholders: List<RemarkCustomPlaceholder> = emptyList(),
+    reason: String = "",
+    engineRules: EngineRulesConfig = EngineRulesConfig()
 ): String {
-    val range = "$seHHMM to $takHHMM"
-    val dur = minutesToHHMM(takMin - seMin)
+    val range = formatRangeToken(seHHMM, takHHMM, seMin, takMin, engineRules)
+    val dur = minutesToHHMM((takMin - seMin).coerceAtLeast(0))
     val sideEnd = if (side != SideCode.NONE) "'${side.code.lowercase()}' end" else rawSide
 
     val flagFull = dropdowns.flag
@@ -82,6 +124,7 @@ fun formatRemarkTemplate(
         .replace(PLACEHOLDER_TYPE_FULL) { typeFull }
         .replace(PLACEHOLDER_REMARK_TYPE) { typeCode }
         .replace(PLACEHOLDER_TYPE) { typeCode }
+        .replace(PLACEHOLDER_REMARK_REASON) { reason }
         .replace(PLACEHOLDER_CB) { cbNo }
         .replace(PLACEHOLDER_FEEDER) { feederName }
         .replace(PLACEHOLDER_REMARK_KV) { kv }
@@ -122,7 +165,8 @@ private fun buildRemarkPhrase(
     remarksTemplates: RemarksTemplateConfig,
     feederName: String,
     kv: String,
-    dropdowns: DropdownConfig
+    dropdowns: DropdownConfig,
+    engineRules: EngineRulesConfig = EngineRulesConfig()
 ): String {
     val typeCode = ev.customTypeCode ?: ev.normalizedType.name
     val matchedRule = remarksTemplates.customRules.firstOrNull {
@@ -158,7 +202,9 @@ private fun buildRemarkPhrase(
         feederName = feederName,
         kv = kv,
         dropdowns = dropdowns,
-        customPlaceholders = remarksTemplates.customPlaceholders
+        customPlaceholders = remarksTemplates.customPlaceholders,
+        reason = ev.reason,
+        engineRules = engineRules
     )
 }
 
@@ -167,12 +213,13 @@ val BUILTIN_REMARK_PLACEHOLDERS = listOf(
     "{remarkFlag}", "{flagFull}",
     "{remarkSide}", "{sideEnd}",
     "{remarkType}", "{typeFull}",
+    "{remarkReason}",
     "{cb}", "{feeder}", "{remarkKv}"
 )
 
 private val REMARK_BUILT_IN_KEYS_LOWER = setOf(
     "range", "remarkse", "remarktak", "remarkdur", "remarkflag", "flagfull",
-    "remarkside", "sideend", "remarktype", "typefull", "cb", "feeder", "remarkkv",
+    "remarkside", "sideend", "remarktype", "typefull", "remarkreason", "cb", "feeder", "remarkkv",
     // Legacy aliases preserved for existing saved templates
     "se", "tak", "dur", "flag", "side", "type", "kv"
 )
@@ -260,7 +307,9 @@ fun previewRemarkPhrase(
     customTokens: List<CustomTokenConfig> = emptyList(),
     tokenContext: TokenEvalContext? = null,
     explicitTemplate: String? = null,
-    sampleKv: String = ""
+    sampleKv: String = "",
+    sampleReason: String = "",
+    engineRules: EngineRulesConfig = EngineRulesConfig()
 ): RemarkPreviewResult {
     val dur = sampleDurationMin.coerceIn(1, 1440)
     val seMin = 600 // 10:00
@@ -298,6 +347,7 @@ fun previewRemarkPhrase(
         flag = sampleFlag.trim(),
         side = sideObj,
         rawSide = sampleSide.trim(),
+        reason = sampleReason.trim(),
         resolvedJbCb = null
     )
 
@@ -345,7 +395,9 @@ fun previewRemarkPhrase(
         feederName = fName,
         kv = kv,
         dropdowns = dropdowns,
-        customPlaceholders = remarksTemplates.customPlaceholders
+        customPlaceholders = remarksTemplates.customPlaceholders,
+        reason = sampleReason.trim(),
+        engineRules = engineRules
     )
     return RemarkPreviewResult(
         output = formatted,
@@ -355,12 +407,45 @@ fun previewRemarkPhrase(
     )
 }
 
+private fun evalReport33FieldRule(
+    rule: Report33FieldRule?,
+    defaultVal: String,
+    vars: Map<String, String>
+): String {
+    if (rule == null || rule.mode == Report33FieldMode.DEFAULT) return defaultVal
+    return when (rule.mode) {
+        Report33FieldMode.DEFAULT -> defaultVal
+        Report33FieldMode.STATIC -> {
+            var out = rule.staticValue
+            vars.forEach { (k, v) -> out = out.replace("{$k}", v, ignoreCase = true) }
+            out
+        }
+        Report33FieldMode.FORMULA -> {
+            if (rule.formula.isBlank()) defaultVal
+            else {
+                val res = FormulaEngine.evaluate(rule.formula, vars)
+                if (res.error != null) defaultVal
+                else if (rule.format != TokenFormat.RAW && res.number != null) {
+                    val m = res.number.toInt().coerceAtLeast(0)
+                    when (rule.format) {
+                        TokenFormat.HHMM -> minutesToHHMM(m)
+                        TokenFormat.DOT -> formatSupplyHoursDotMinutes(m)
+                        TokenFormat.MINUTES -> m.toString()
+                        TokenFormat.RAW -> res.text
+                    }
+                } else res.text
+            }
+        }
+    }
+}
+
 fun build33KvReport(
     validEvents: List<ParsedValidEvent>,
     feeders: List<FeederRow>,
     remarksTemplates: RemarksTemplateConfig,
     dropdowns: DropdownConfig,
-    customTokens: List<CustomTokenConfig> = emptyList()
+    customTokens: List<CustomTokenConfig> = emptyList(),
+    engineRules: EngineRulesConfig = EngineRulesConfig()
 ): List<Report33Row> {
     val eligibleFeeders = feeders
         .filter { f ->
@@ -410,6 +495,7 @@ fun build33KvReport(
                     flag = ev.flag,
                     side = ev.side,
                     rawSide = ev.rawSide,
+                    reason = ev.reason,
                     resolvedJbCb = ev.resolvedJbCb
                 )
             },
@@ -447,22 +533,28 @@ fun build33KvReport(
         val jackEventsDuringFeed = jackEventMap.values.toList()
         val jackIntervals = jackEventsDuringFeed.map { Interval(it.seMin, it.takMin) }
 
-        // Supply calculation (exact B8 rule)
-        val supplyMinutes = if (feedEvents.isEmpty()) {
+        val dayMins = engineRules.dayMinutes.coerceAtLeast(60)
+        // Supply calculation (exact B8 rule, configurable via EngineRulesConfig)
+        val rawSupplyMinutes = if (!engineRules.includeJbEventsIn33Kv || feedEvents.isEmpty()) {
             val offMins = totalMinutes(mergeIntervals(ownIntervals))
-            1440 - offMins
+            dayMins - offMins
         } else {
             val u1 = totalMinutes(mergeIntervals(ownIntervals + feedIntervals + jackIntervals))
             val u2 = totalMinutes(mergeIntervals(feedIntervals + jackIntervals))
             val u3 = totalMinutes(mergeIntervals(jackIntervals))
-            1440 - (u1 - u2 + u3)
+            dayMins - (u1 - u2 + u3)
         }
+        val minClamp = engineRules.supplyMinClamp.coerceAtLeast(0)
+        val maxClamp = engineRules.supplyMaxClamp.coerceAtLeast(minClamp)
+        val supplyMinutes = rawSupplyMinutes.coerceIn(minClamp, maxClamp)
 
         // Own events outside JB feed (skip own events completely inside feed)
-        val effectiveOwnEvents = ownEvents.filter { ev ->
+        val effectiveOwnEvents = if (!engineRules.includeJbEventsIn33Kv) ownEvents else ownEvents.filter { ev ->
             subtractIntervals(listOf(Interval(ev.seMin, ev.takMin)), feedIntervals).isNotEmpty()
         }
-        val combinedEvents = sortEventsTimeOrder(effectiveOwnEvents + jackEventsDuringFeed)
+        val combinedEvents = sortEventsTimeOrder(
+            if (engineRules.includeJbEventsIn33Kv) effectiveOwnEvents + jackEventsDuringFeed else effectiveOwnEvents
+        )
 
         // Reason
         var hasDist = false
@@ -475,21 +567,24 @@ fun build33KvReport(
                 hasDist = true
             }
         }
-        val reason = when {
-            hasDist && hasTrans -> "distribution/transmission"
-            hasTrans -> "transmission"
-            hasDist -> "distribution"
+        val distLbl = engineRules.distReasonLabel.ifBlank { "distribution" }
+        val transLbl = engineRules.transReasonLabel.ifBlank { "transmission" }
+        val bothLbl = engineRules.bothReasonLabel.ifBlank { "distribution/transmission" }
+        val defaultReason = when {
+            hasDist && hasTrans -> bothLbl
+            hasTrans -> transLbl
+            hasDist -> distLbl
             else -> ""
         }
 
-        // Remarks: merge exact same-time TR + BD pairs of same CB
+        // Remarks: merge exact same-time TR + BD pairs of same CB (configurable via EngineRulesConfig)
         val consumedBdIndices = HashSet<Int>()
         val remarkPhrases = ArrayList<String>()
 
         for (ev in combinedEvents) {
             if (consumedBdIndices.contains(ev.entryIndex)) continue
 
-            if (ev.customTypeCode == null && ev.normalizedType == EventTypeCode.TR) {
+            if (engineRules.mergeTrBdIn33Kv && ev.customTypeCode == null && ev.normalizedType == EventTypeCode.TR) {
                 val matchingBd = combinedEvents.firstOrNull { other ->
                     !consumedBdIndices.contains(other.entryIndex) &&
                         other.customTypeCode == null &&
@@ -501,6 +596,7 @@ fun build33KvReport(
                 if (matchingBd != null) {
                     consumedBdIndices.add(matchingBd.entryIndex)
                     val mergedFlag = matchingBd.flag.ifEmpty { ev.flag }
+                    val mergedReason = matchingBd.reason.ifEmpty { ev.reason }
                     val mergedRule = remarksTemplates.customRules.firstOrNull {
                         matchesCustomRemarkRule(it, matchingBd, "TRBD", kv = kv, flag = mergedFlag, side = matchingBd.side, rawSide = matchingBd.rawSide)
                     }
@@ -532,14 +628,16 @@ fun build33KvReport(
                         feederName = feederName,
                         kv = kv,
                         dropdowns = dropdowns,
-                        customPlaceholders = remarksTemplates.customPlaceholders
+                        customPlaceholders = remarksTemplates.customPlaceholders,
+                        reason = mergedReason,
+                        engineRules = engineRules
                     )
                     if (mergedPhrase.isNotEmpty()) remarkPhrases.add(mergedPhrase)
                     continue
                 }
             }
 
-            val phrase = buildRemarkPhrase(ev, remarksTemplates, feederName, kv, dropdowns)
+            val phrase = buildRemarkPhrase(ev, remarksTemplates, feederName, kv, dropdowns, engineRules = engineRules)
             val expandedPhrase = if (tokenCtx != null && customTokens.isNotEmpty() && phrase.contains('{')) {
                 TokenEngine.interpolateWithTokens(
                     template = phrase,
@@ -558,17 +656,44 @@ fun build33KvReport(
 
         val eventsRemark = remarkPhrases.joinToString(sep)
         val feedNote = if (feedEvents.isNotEmpty()) "(${buildFedFeederNote(feedEvents)})" else ""
-        val remarks = listOf(eventsRemark, feedNote).filter { it.isNotEmpty() }.joinToString(" ")
+        val defaultRemarks = listOf(eventsRemark, feedNote).filter { it.isNotEmpty() }.joinToString(" ")
+        val defaultSched = engineRules.defaultScheduledSupply.ifBlank { "24" }
+        val defaultActual = formatSupplyHoursDotMinutes(supplyMinutes)
+
+        val fRules = engineRules.report33FieldRules
+        val offMinsTotal = (dayMins - supplyMinutes).coerceAtLeast(0)
+        val r33Vars = linkedMapOf(
+            "dayMinutes" to dayMins.toString(),
+            "supplyMins" to supplyMinutes.toString(),
+            "outageMins" to offMinsTotal.toString(),
+            "ownMins" to totalMinutes(mergeIntervals(ownIntervals)).toString(),
+            "feedMins" to totalMinutes(feedIntervals).toString(),
+            "jackMins" to totalMinutes(mergeIntervals(jackIntervals)).toString(),
+            "scheduledSupply" to defaultSched,
+            "actualSupply" to defaultActual,
+            "compensated" to "",
+            "reason" to defaultReason,
+            "remarks" to defaultRemarks,
+            "cbNo" to cbNo,
+            "feederName" to feederName,
+            "count" to combinedEvents.size.toString()
+        )
+
+        val schedVal = evalReport33FieldRule(fRules["scheduledSupply"], defaultSched, r33Vars)
+        val actualVal = evalReport33FieldRule(fRules["actualSupply"], defaultActual, r33Vars)
+        val compVal = evalReport33FieldRule(fRules["compensated"], "", r33Vars)
+        val reasonVal = evalReport33FieldRule(fRules["reason"], defaultReason, r33Vars)
+        val remarksVal = evalReport33FieldRule(fRules["remarks"], defaultRemarks, r33Vars)
 
         Report33Row(
             cbNo = cbNo,
             substation = if (idx == 0) "Substation" else "",
             feederDisplay = "$feederName, (CB-$cbNo)",
-            scheduledSupply = "24",
-            actualSupply = formatSupplyHoursDotMinutes(supplyMinutes),
-            compensated = "",
-            reason = reason,
-            remarks = remarks
+            scheduledSupply = schedVal,
+            actualSupply = actualVal,
+            compensated = compVal,
+            reason = reasonVal,
+            remarks = remarksVal
         )
     }
 }
@@ -712,14 +837,16 @@ fun evaluateWorkbook(
     val baseBlocks = buildRegisterBlocks(
         validEvents = validEvents,
         feeders = feeders,
-        customColumns = config.customRegisterColumns
+        customColumns = config.customRegisterColumns,
+        engineRules = config.engineRules
     )
     val baseReport33Rows = build33KvReport(
         validEvents = validEvents,
         feeders = feeders,
         remarksTemplates = config.remarksTemplates,
         dropdowns = config.dropdowns,
-        customTokens = config.customTokens
+        customTokens = config.customTokens,
+        engineRules = config.engineRules
     )
 
     val hasR33ColRules = config.report33Headers.any { h ->
@@ -815,7 +942,8 @@ fun evaluateWorkbook(
             feeders = feeders,
             customColumns = config.customRegisterColumns,
             customTokens = config.customTokens,
-            tokenContext = reportTokenCtx
+            tokenContext = reportTokenCtx,
+            engineRules = config.engineRules
         )
     } else {
         baseBlocks
@@ -992,10 +1120,10 @@ fun applyReport33ColumnRules(
 
 val REGISTER_OVERRIDE_BUILT_INS: Set<String> = setOf(
     "value", "cb", "cbno", "feeder", "feedername", "heading", "note",
-    "tripse", "triptak", "tripdur",
-    "bdse", "bdtak", "bddur", "bdflag",
+    "tripse", "triptak", "tripdur", "tripflag",
+    "bdse", "bdtak", "bddur", "bdreason",
     "sdse", "sdtak", "sddur", "sdreason",
-    "rose", "rotak", "rodur", "rotype",
+    "rose", "rotak", "rodur", "rotype", "roreason",
     "totalwithro", "totalwithoutro", "usefulsupply"
 )
 
@@ -1028,10 +1156,11 @@ fun applyRegisterColumnRules(
             .replace(Regex("\\{tripSe\\}", RegexOption.IGNORE_CASE), row.trip?.se.orEmpty())
             .replace(Regex("\\{tripTak\\}", RegexOption.IGNORE_CASE), row.trip?.tak.orEmpty())
             .replace(Regex("\\{tripDur\\}", RegexOption.IGNORE_CASE), row.trip?.dur.orEmpty())
+            .replace(Regex("\\{tripFlag\\}", RegexOption.IGNORE_CASE), row.trip?.flag.orEmpty())
             .replace(Regex("\\{bdSe\\}", RegexOption.IGNORE_CASE), row.bd?.se.orEmpty())
             .replace(Regex("\\{bdTak\\}", RegexOption.IGNORE_CASE), row.bd?.tak.orEmpty())
             .replace(Regex("\\{bdDur\\}", RegexOption.IGNORE_CASE), row.bd?.dur.orEmpty())
-            .replace(Regex("\\{bdFlag\\}", RegexOption.IGNORE_CASE), row.bd?.flag.orEmpty())
+            .replace(Regex("\\{bdReason\\}", RegexOption.IGNORE_CASE), row.bd?.reason.orEmpty())
             .replace(Regex("\\{sdSe\\}", RegexOption.IGNORE_CASE), row.sd?.se.orEmpty())
             .replace(Regex("\\{sdTak\\}", RegexOption.IGNORE_CASE), row.sd?.tak.orEmpty())
             .replace(Regex("\\{sdDur\\}", RegexOption.IGNORE_CASE), row.sd?.dur.orEmpty())
@@ -1040,6 +1169,7 @@ fun applyRegisterColumnRules(
             .replace(Regex("\\{roTak\\}", RegexOption.IGNORE_CASE), row.ro?.tak.orEmpty())
             .replace(Regex("\\{roDur\\}", RegexOption.IGNORE_CASE), row.ro?.dur.orEmpty())
             .replace(Regex("\\{roType\\}", RegexOption.IGNORE_CASE), row.ro?.type.orEmpty())
+            .replace(Regex("\\{roReason\\}", RegexOption.IGNORE_CASE), row.ro?.reason.orEmpty())
             .replace(Regex("\\{totalWithRo\\}", RegexOption.IGNORE_CASE), row.totalWithRo)
             .replace(Regex("\\{totalWithoutRo\\}", RegexOption.IGNORE_CASE), row.totalWithoutRo)
             .replace(Regex("\\{usefulSupply\\}", RegexOption.IGNORE_CASE), row.usefulSupply)

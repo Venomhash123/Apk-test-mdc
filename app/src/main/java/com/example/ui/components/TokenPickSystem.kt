@@ -497,10 +497,11 @@ private fun columnsForSource(source: String): List<Pair<String, String>> = when 
         "tripSe" to "Trip Se",
         "tripTak" to "Trip Tak",
         "tripDur" to "Trip Avadhi",
+        "tripFlag" to "Trip फ्लैग",
         "bdSe" to "BD Se",
         "bdTak" to "BD Tak",
         "bdDur" to "BD Avadhi",
-        "bdFlag" to "BD Flag",
+        "bdReason" to "BD कारण",
         "sdSe" to "SD Se",
         "sdTak" to "SD Tak",
         "sdDur" to "SD Avadhi",
@@ -509,6 +510,7 @@ private fun columnsForSource(source: String): List<Pair<String, String>> = when 
         "roTak" to "RO Tak",
         "roDur" to "RO Avadhi",
         "roType" to "RO Type",
+        "roReason" to "RO कारण",
         "heading" to "Heading",
         "note" to "Note"
     )

@@ -351,7 +351,7 @@ fun RemarksGuideSection() {
         LiveResultBox(
             label = "Live Placeholder Output",
             result = phOut,
-            note = "Built-in keys: {range}, {remarkSe}/{se}, {remarkTak}/{tak}, {remarkDur}/{dur}, {flagFull}, {remarkFlag}/{flag}, {sideEnd}, {remarkSide}/{side}, {typeFull}, {remarkType}/{type}, {cb}, {feeder}, {remarkKv}/{kv}"
+            note = "Built-in keys: {range}, {remarkSe}/{se}, {remarkTak}/{tak}, {remarkDur}/{dur}, {remarkReason}, {flagFull}, {remarkFlag}/{flag}, {sideEnd}, {remarkSide}/{side}, {typeFull}, {remarkType}/{type}, {cb}, {feeder}, {remarkKv}/{kv}"
         )
     }
 
@@ -557,7 +557,7 @@ fun DropdownsRulesGuideSection() {
     GuideCard(
         title = "2. Column Rules (Events Validation)",
         whereLabel = "Customize > Rules",
-        howToUse = "Har Events column (CB, Se, Flag, Tak, Type, Side, Jack Bus) ke liye Allowed Mode, Required, Check outside dropdown, Disable manual typing, Min/Max length, Custom Regex, aur Hindi Error Message set karein.",
+        howToUse = "Har Events column (CB, Se, Flag, Tak, Type, Side, कारण, Jack Bus) ke liye Allowed Mode, Required, Required-With Dependencies, Min/Max length, Custom Regex aur Hindi Error Message set karein. Upar sub-tabs se Engine & Range ({range} format), Register Calc aur 33kV Calc formulas bhi badal sakte hain.",
         effectText = "Galat entry karte hi H·Check column laal (error) ho jata hai aur aapka likha custom Hindi message dikhata hai."
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

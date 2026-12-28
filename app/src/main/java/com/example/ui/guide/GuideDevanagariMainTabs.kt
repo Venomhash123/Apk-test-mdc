@@ -23,7 +23,7 @@ internal fun DevanagariEventsManual() = DevanagariManualView(
             ),
             DevTopicBlock(
                 title = "2. Events के हर कॉलम का मतलब और काम",
-                badge = "7 मुख्य कॉलम + Check + Extra Cols",
+                badge = "8 मुख्य कॉलम + Check + Extra Cols",
                 summary = "हर पंक्ति (Row) एक बिजली घटना को दर्शाती है।",
                 options = listOf(
                     DevOptionDetail("CB No.", "फीडर का सर्किट ब्रेकर नंबर (Feeders टैब से मैच होना चाहिए)।", "CB = 1 (CIL फीडर) या 72 (132 kV PTPJV)।"),
@@ -32,8 +32,9 @@ internal fun DevanagariEventsManual() = DevanagariManualView(
                     DevOptionDetail("Tak (खत्म होने का समय)", "4 अंकों में खत्म होने का समय (0001 से 2400)। सामान्यतः Tak हमेशा Se से बड़ा होना चाहिए।", "Se=0505, Tak=0510 → अवधि 0005 (5 मिनट)।"),
                     DevOptionDetail("Type (घटना का प्रकार)", "TR (ट्रिपिंग), BD (ब्रेक डाउन), TRBD (दोनों साथ), SD (शट डाउन), RO (रोस्टिंग), OP (ओपन), FR (फ्री), JB (जैक बस फीड)।", "Type = TR → Register के ट्रिपिंग कॉलम में जाएगा।"),
                     DevOptionDetail("Side (एंड)", "D (Distribution end) या T (Transmission end)। रिमार्क में {sideEnd} बनने के काम आता है।", "Side = D → रिमार्क: 0705 to 1020 s/d 'd' end।"),
+                    DevOptionDetail("कारण (Reason — evReason)", "Side कॉलम के ठीक बाद नया कॉलम। इसमें घटना का कारण लिखें (जैसे 'इंसुलेटर पंचर', 'लाइन परमिट', 'ग्रिड फेल')। यही कारण डिफ़ॉल्ट रूप से Register के BD/SD/RO 'कारण' कॉलम और Remarks के {remarkReason} में ऑटो-सिंक होता है।", "कारण = 'जंपर टूटा' → BD कारण और {remarkReason} दोनों में दिखेगा।"),
                     DevOptionDetail("Jack Bus CB", "जब Type = JB हो, तब यहाँ उस जैक बस फीडर का CB नंबर डालें जिससे सप्लाई चालू थी।", "CB-1 में Type=JB, Jack Bus CB=8 → सप्लाई CB-8 से फीड मानी जाएगी।"),
-                    DevOptionDetail("Check कॉलम", "ऑटोमेटिक जाँच का नतीजा (OK या ग़लती का कारण)। ओवरलैप, गलत समय, या अनजान CB तुरंत दिखता है।", "Se=1200, Tak=1100 → लाल एरर: Tak, Se से छोटा है।")
+                    DevOptionDetail("Check कॉलम", "ऑटोमेटिक जाँच का नतीजा (OK या ग़लती का कारण)। ओवरलैप, गलत समय, अनजान CB, और Rules की क्रॉस-कॉलम शर्तें (requiredWithColumns) तुरंत दिखती हैं।", "Se=1200, Tak=1100 → लाल एरर: Tak, Se से छोटा है।")
                 )
             ),
             DevTopicBlock(
@@ -128,12 +129,12 @@ internal fun DevanagariReportsManual() = DevanagariManualView(
                 summary = "हर फीडर के लिए एक अलग ब्लॉक बनता है जिसमें उस फीडर की सारी घटनाएँ समय के क्रम में दिखती हैं।",
                 options = listOf(
                     DevOptionDetail("CB", "फीडर का CB नंबर (जैसे CB-1)। डिफ़ॉल्ट फॉर्मेट RAW रहता है ताकि CB कभी टाइम न बने।", "पहली रो में CB-1, दूसरी रो खाली।"),
-                    DevOptionDetail("ट्रिपिंग (Se / Tak / Dur)", "TR और TRBD घटनाएँ यहाँ दिखती हैं। TRBD होने पर Tak और Dur में '-' दिखता है।", "0105 से 0110 → Dur = 0005 (DOT में 0.05, MINUTES में 5)।"),
-                    DevOptionDetail("ब्रेक डाउन (Se / Tak / Dur / Flag)", "BD और TRBD घटनाओं का समय, अवधि और रिले फ्लैग/साइड।", "0430 से 0705, 0235, oc/ef 'd' end।"),
-                    DevOptionDetail("शट डाउन (Se / Tak / Dur / Reason)", "SD घटनाएँ और उनका साइड/कारण।", "0705 से 1020, 0315, 'd' end।"),
-                    DevOptionDetail("रोस्टिंग / OP / FR", "RO, OP और FR घटनाएँ और उनका प्रकार।", "1400 से 1500, 0100, RO।"),
-                    DevOptionDetail("कुल व्यवधान (RO सहित / RO छोड़कर)", "सभी ओवरलैप मर्ज करके निकला असली कुल व्यवधान।", "यदि TR=1000–1030 और BD=1015–1045, तो ओवरलैप हटकर कुल 0045 बनेगा।"),
-                    DevOptionDetail("उपयोगी आपूर्ति (Useful Supply)", "सामान्य फीडर = 24:00 − कुल व्यवधान। Jack Bus = JB फीड समय − कुल व्यवधान। 0 होने पर NIL।", "2355 (HHMM) या 23.55 (DOT) या 1435 (MINUTES)।")
+                    DevOptionDetail("ट्रिपिंग (Se / Tak / Dur / फ्लैग)", "TR और TRBD घटनाएँ यहाँ दिखती हैं। अवधि के ठीक बाद नया 'फ्लैग' (tripFlag) कॉलम है जिसमें डिफ़ॉल्ट रूप से Events का Flag जाता है। TRBD होने पर Tak और Dur में '-' दिखता है।", "0105 से 0110, 0005, oc (DOT में 0.05, MINUTES में 5)।"),
+                    DevOptionDetail("ब्रेक डाउन (Se / Tak / Dur / कारण)", "BD और TRBD घटनाओं का समय, अवधि और नया 'कारण' (bdReason) कॉलम (पुराने Flag की जगह) जिसमें डिफ़ॉल्ट रूप से Events का कारण जाता है।", "0430 से 0705, 0235, जंपर टूटा।"),
+                    DevOptionDetail("शट डाउन (Se / Tak / Dur / कारण)", "SD घटनाएँ और उनका 'कारण' (sdReason) — डिफ़ॉल्ट रूप से Events का कारण जाता है।", "0705 से 1020, 0315, लाइन परमिट।"),
+                    DevOptionDetail("रोस्टिंग / OP / FR (Se / Tak / Dur / प्रकार / कारण)", "RO, OP और FR घटनाएँ, उनका प्रकार और नया 'कारण' (roReason) कॉलम।", "1400 से 1500, 0100, RO, ग्रिड लोड कंट्रोल।"),
+                    DevOptionDetail("कुल व्यवधान (RO सहित / RO छोड़कर)", "सभी ओवरलैप मर्ज करके निकला असली कुल व्यवधान। Rules → Register Calc से इसका फ़ॉर्मूला खुद बदल सकते हैं।", "यदि TR=1000–1030 और BD=1015–1045, तो ओवरलैप हटकर कुल 0045 बनेगा।"),
+                    DevOptionDetail("उपयोगी आपूर्ति (Useful Supply)", "सामान्य फीडर = 24:00 − कुल व्यवधान। Jack Bus = JB फीड समय − कुल व्यवधान। 0 होने पर NIL। Rules → Register Calc और Engine & Range से पूरा कंट्रोल आपके हाथ में है।", "2355 (HHMM) या 23.55 (DOT) या 1435 (MINUTES)।")
                 )
             ),
             DevTopicBlock(

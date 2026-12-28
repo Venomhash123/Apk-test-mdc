@@ -95,7 +95,7 @@ fun parseSeTime(raw: String): ParsedTimeResult {
     return ParsedTimeResult(valid = true, is2400 = false, minutes = hh * 60 + mm, hhmm = cleaned)
 }
 
-fun parseTakTime(raw: String): ParsedTimeResult {
+fun parseTakTime(raw: String, treat0000As2400: Boolean = true, dayMinutes: Int = 1440): ParsedTimeResult {
     val cleaned = raw.replace(TIME_STRIP_REGEX, "")
     if (!FOUR_DIGITS_REGEX.matches(cleaned)) {
         return ParsedTimeResult(valid = false, is2400 = false, minutes = 0, hhmm = "")
@@ -105,8 +105,8 @@ fun parseTakTime(raw: String): ParsedTimeResult {
     if (mm > 59 || hh > 24 || (hh == 24 && mm > 0)) {
         return ParsedTimeResult(valid = false, is2400 = false, minutes = 0, hhmm = "")
     }
-    if (cleaned == "0000" || cleaned == "2400") {
-        return ParsedTimeResult(valid = true, is2400 = true, minutes = 1440, hhmm = "2400")
+    if (cleaned == "2400" || (treat0000As2400 && cleaned == "0000")) {
+        return ParsedTimeResult(valid = true, is2400 = true, minutes = dayMinutes.coerceAtLeast(1), hhmm = "2400")
     }
     return ParsedTimeResult(valid = true, is2400 = false, minutes = hh * 60 + mm, hhmm = cleaned)
 }
@@ -295,6 +295,49 @@ fun validateEvents(
     val typeCodesWithAlias = (typeCodes + "FREE").distinct()
     val sideCodes = config.dropdowns.side.map { it.code }
     val rules = config.columnRules
+    val engineRules = config.engineRules
+    val dayMinutes = engineRules.dayMinutes.coerceAtLeast(60)
+
+    fun eventCellValue(row: EventRow, colKey: String): String = when (colKey.trim()) {
+        "cbNo" -> row.cbNo
+        "se" -> row.se
+        "flag" -> row.flag
+        "tak" -> row.tak
+        "type" -> row.type
+        "side" -> row.side
+        "reason" -> row.reason
+        "jackBusCb" -> row.jackBusCb
+        else -> row.customValues[colKey].orEmpty()
+    }.trim()
+
+    fun colDisplayLabel(colKey: String): String = when (colKey.trim()) {
+        "cbNo" -> rules.cbNo.label
+        "se" -> rules.se.label
+        "flag" -> rules.flag.label
+        "tak" -> rules.tak.label
+        "type" -> rules.type.label
+        "side" -> rules.side.label
+        "reason" -> rules.reason.label
+        "jackBusCb" -> rules.jackBusCb.label
+        else -> colKey
+    }
+
+    fun checkRequiredWithDependencies(row: EventRow): String? {
+        for (rule in rules.orderedList()) {
+            if (rule.requiredWithColumns.isEmpty()) continue
+            val triggerVal = eventCellValue(row, rule.key.key)
+            if (triggerVal.isEmpty()) continue
+            val missing = rule.requiredWithColumns
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals(rule.key.key, ignoreCase = true) }
+                .filter { eventCellValue(row, it).isEmpty() }
+            if (missing.isNotEmpty()) {
+                val missingLabels = missing.joinToString(", ") { colDisplayLabel(it) }
+                return "CHECK: ${rule.label} bhara hai to $missingLabels bhi bharna zaroori hai"
+            }
+        }
+        return null
+    }
 
     val pass1 = MutableList(events.size) { idx ->
         val row = events[idx]
@@ -305,6 +348,7 @@ fun validateEvents(
                 row.tak.trim().isEmpty() &&
                 row.type.trim().isEmpty() &&
                 row.side.trim().isEmpty() &&
+                row.reason.trim().isEmpty() &&
                 row.jackBusCb.trim().isEmpty()
 
         if (isEmpty) {
@@ -327,6 +371,7 @@ fun validateEvents(
         }
         val rawSide = row.side.trim()
         val flag = row.flag.trim()
+        val reason = row.reason.trim()
 
         // 1. Column rule on cbNo
         val cbRuleErr = checkColumnRule(row.cbNo, rules.cbNo, feederCbList)
@@ -438,8 +483,8 @@ fun validateEvents(
             )
         }
 
-        // 7. Se 2400 invalid
-        if (seParsed.is2400) {
+        // 7. Se 2400 invalid (unless allowed by Engine Rules)
+        if (seParsed.is2400 && !engineRules.allowSe2400) {
             return@MutableList ValidatedEvent(
                 id = row.id,
                 entryIndex = idx,
@@ -451,7 +496,8 @@ fun validateEvents(
                 customTypeCode = customTypeCode,
                 flag = flag,
                 side = normalizedSide,
-                rawSide = rawSide
+                rawSide = rawSide,
+                reason = reason
             )
         }
 
@@ -471,12 +517,17 @@ fun validateEvents(
                 seHHMM = seParsed.hhmm,
                 flag = flag,
                 side = normalizedSide,
-                rawSide = rawSide
+                rawSide = rawSide,
+                reason = reason
             )
         }
 
         // 9. Tak parse
-        val takParsed = parseTakTime(row.tak)
+        val takParsed = parseTakTime(
+            raw = row.tak,
+            treat0000As2400 = engineRules.treatTak0000As2400,
+            dayMinutes = dayMinutes
+        )
         if (!takParsed.valid) {
             return@MutableList ValidatedEvent(
                 id = row.id,
@@ -491,12 +542,18 @@ fun validateEvents(
                 seHHMM = seParsed.hhmm,
                 flag = flag,
                 side = normalizedSide,
-                rawSide = rawSide
+                rawSide = rawSide,
+                reason = reason
             )
         }
 
-        // 10. Tak > Se
-        if (takParsed.minutes <= seParsed.minutes) {
+        // 10. Tak > Se (or midnight rollover when enabled in Engine Rules)
+        val effectiveTakMin = if (engineRules.midnightRollover && takParsed.minutes < seParsed.minutes) {
+            takParsed.minutes + dayMinutes
+        } else {
+            takParsed.minutes
+        }
+        if (effectiveTakMin <= seParsed.minutes) {
             return@MutableList ValidatedEvent(
                 id = row.id,
                 entryIndex = idx,
@@ -512,7 +569,8 @@ fun validateEvents(
                 takHHMM = takParsed.hhmm,
                 flag = flag,
                 side = normalizedSide,
-                rawSide = rawSide
+                rawSide = rawSide,
+                reason = reason
             )
         }
 
@@ -656,11 +714,12 @@ fun validateEvents(
                 normalizedType = normalizedType,
                 seMin = seParsed.minutes,
                 seHHMM = seParsed.hhmm,
-                takMin = takParsed.minutes,
+                takMin = effectiveTakMin,
                 takHHMM = takParsed.hhmm,
                 flag = flag,
                 side = SideCode.NONE,
                 rawSide = rawSide,
+                reason = reason,
                 resolvedJbCb = resolvedJbCb
             )
         }
@@ -679,11 +738,58 @@ fun validateEvents(
                 customTypeCode = customTypeCode,
                 seMin = seParsed.minutes,
                 seHHMM = seParsed.hhmm,
-                takMin = takParsed.minutes,
+                takMin = effectiveTakMin,
                 takHHMM = takParsed.hhmm,
                 flag = flag,
                 side = normalizedSide,
-                rawSide = rawSide
+                rawSide = rawSide,
+                reason = reason
+            )
+        }
+
+        // 16b. Column rule on reason (कारण)
+        val reasonRuleErr = checkColumnRule(row.reason, rules.reason, emptyList())
+        if (reasonRuleErr != null) {
+            return@MutableList ValidatedEvent(
+                id = row.id,
+                entryIndex = idx,
+                isEmpty = false,
+                checkMessage = reasonRuleErr,
+                isValid = false,
+                cbNo = cbNo,
+                normalizedType = normalizedType,
+                customTypeCode = customTypeCode,
+                seMin = seParsed.minutes,
+                seHHMM = seParsed.hhmm,
+                takMin = effectiveTakMin,
+                takHHMM = takParsed.hhmm,
+                flag = flag,
+                side = normalizedSide,
+                rawSide = rawSide,
+                reason = reason
+            )
+        }
+
+        // 16c. Cross-column presence dependency check (Rules -> requiredWithColumns)
+        val depErr = checkRequiredWithDependencies(row)
+        if (depErr != null) {
+            return@MutableList ValidatedEvent(
+                id = row.id,
+                entryIndex = idx,
+                isEmpty = false,
+                checkMessage = depErr,
+                isValid = false,
+                cbNo = cbNo,
+                normalizedType = normalizedType,
+                customTypeCode = customTypeCode,
+                seMin = seParsed.minutes,
+                seHHMM = seParsed.hhmm,
+                takMin = effectiveTakMin,
+                takHHMM = takParsed.hhmm,
+                flag = flag,
+                side = normalizedSide,
+                rawSide = rawSide,
+                reason = reason
             )
         }
 
@@ -704,11 +810,12 @@ fun validateEvents(
                 customTypeCode = customTypeCode,
                 seMin = seParsed.minutes,
                 seHHMM = seParsed.hhmm,
-                takMin = takParsed.minutes,
+                takMin = effectiveTakMin,
                 takHHMM = takParsed.hhmm,
                 flag = flag,
                 side = normalizedSide,
-                rawSide = rawSide
+                rawSide = rawSide,
+                reason = reason
             )
         }
 
@@ -723,11 +830,12 @@ fun validateEvents(
             customTypeCode = customTypeCode,
             seMin = seParsed.minutes,
             seHHMM = seParsed.hhmm,
-            takMin = takParsed.minutes,
+            takMin = effectiveTakMin,
             takHHMM = takParsed.hhmm,
             flag = flag,
             side = normalizedSide,
-            rawSide = rawSide
+            rawSide = rawSide,
+            reason = reason
         )
     }
 

@@ -2,11 +2,15 @@ package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +60,7 @@ import com.example.core.model.ColumnRulesConfig
 import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
+import com.example.core.model.EngineRulesConfig
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.ManualInputType
@@ -257,12 +262,23 @@ fun DropdownsEditor(
     }
 }
 
+private enum class RulesSubTab(val label: String, val tag: String) {
+    COLUMNS("Column Rules", "rules_tab_columns"),
+    ENGINE("Engine & Range", "rules_tab_engine"),
+    REGISTER("Register Calc", "rules_tab_reg_calc"),
+    REPORT33("33kV Calc", "rules_tab_r33_calc")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColumnRulesEditor(
     rules: ColumnRulesConfig,
-    onUpdate: (ColumnRulesConfig) -> Unit
+    onUpdate: (ColumnRulesConfig) -> Unit,
+    engineRules: EngineRulesConfig = EngineRulesConfig(),
+    onUpdateEngineRules: (EngineRulesConfig) -> Unit = {}
 ) {
     val extra = LocalToolkitColors.current
+    var activeSubTab by remember { mutableStateOf(RulesSubTab.COLUMNS) }
     val allRules = rules.orderedList()
     var selectedKey by remember { mutableStateOf(EventColumnKey.CB_NO) }
     val activeRule = rules.get(selectedKey)
@@ -276,6 +292,7 @@ fun ColumnRulesEditor(
             EventColumnKey.TAK -> rules.copy(tak = updated)
             EventColumnKey.TYPE -> rules.copy(type = updated)
             EventColumnKey.SIDE -> rules.copy(side = updated)
+            EventColumnKey.REASON -> rules.copy(reason = updated)
             EventColumnKey.JACK_BUS_CB -> rules.copy(jackBusCb = updated)
         }
         onUpdate(next)
@@ -285,8 +302,54 @@ fun ColumnRulesEditor(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            RulesSubTab.entries.forEach { tab ->
+                FilterChip(
+                    selected = activeSubTab == tab,
+                    onClick = { activeSubTab = tab },
+                    label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
+                    modifier = Modifier.testTag(tab.tag)
+                )
+            }
+        }
+
+        HorizontalDivider(color = extra.gridBorder)
+
+        when (activeSubTab) {
+            RulesSubTab.ENGINE -> {
+                EngineWorkingAndRangeSection(
+                    engineRules = engineRules,
+                    onUpdate = onUpdateEngineRules,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                return@Column
+            }
+            RulesSubTab.REGISTER -> {
+                RegisterCalcRulesSection(
+                    engineRules = engineRules,
+                    onUpdate = onUpdateEngineRules,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                return@Column
+            }
+            RulesSubTab.REPORT33 -> {
+                Report33CalcRulesSection(
+                    engineRules = engineRules,
+                    onUpdate = onUpdateEngineRules,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                return@Column
+            }
+            RulesSubTab.COLUMNS -> Unit
+        }
+
         // Horizontal column selector chips (wrapped cleanly across 2 rows via LazyColumn or simple flow)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             allRules.chunked(4).forEach { chunk ->
@@ -436,6 +499,63 @@ fun ColumnRulesEditor(
                     onCheckedChange = { saveRule(activeRule.copy(disableManualEntry = it)) },
                     testTag = "cust_rule_disable_manual"
                 )
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, extra.gridBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Agar \"${activeRule.key.key}\" me data ho to ye columns zaroori hon:",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Selected columns khali hone par Events me CHECK error flag aayega.",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            allRules.filter { it.key != activeRule.key }.forEach { other ->
+                                val isReq = activeRule.requiredWithColumns.any {
+                                    it.equals(other.key.key, ignoreCase = true)
+                                }
+                                FilterChip(
+                                    selected = isReq,
+                                    onClick = {
+                                        val nextList = if (isReq) {
+                                            activeRule.requiredWithColumns.filterNot {
+                                                it.equals(other.key.key, ignoreCase = true)
+                                            }
+                                        } else {
+                                            activeRule.requiredWithColumns + other.key.key
+                                        }
+                                        saveRule(activeRule.copy(requiredWithColumns = nextList))
+                                    },
+                                    label = {
+                                        Text(
+                                            text = other.key.key,
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontSize = 10.5.sp
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("cust_rule_req_with_${activeRule.key.key}_${other.key.key}")
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             item {

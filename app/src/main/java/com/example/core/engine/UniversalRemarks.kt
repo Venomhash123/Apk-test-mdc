@@ -2,6 +2,7 @@ package com.example.core.engine
 
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
+import com.example.core.model.EngineRulesConfig
 import com.example.core.model.EventTypeCode
 import com.example.core.model.FeederRow
 import com.example.core.model.Interval
@@ -28,7 +29,7 @@ object UniversalRemarksEngine {
 
     private val REMARK_KEYS_LOWER = setOf(
         "range", "remarkse", "remarktak", "remarkdur", "remarkflag", "flagfull",
-        "remarkside", "sideend", "remarktype", "typefull", "cb", "feeder", "remarkkv",
+        "remarkside", "sideend", "remarktype", "typefull", "remarkreason", "cb", "feeder", "remarkkv",
         "se", "tak", "dur", "flag", "side", "type", "kv"
     )
 
@@ -129,7 +130,9 @@ object UniversalRemarksEngine {
         remarksTemplates: RemarksTemplateConfig,
         dropdowns: DropdownConfig,
         customTokens: List<CustomTokenConfig>,
-        tokenContext: TokenEvalContext?
+        tokenContext: TokenEvalContext?,
+        reason: String = "",
+        engineRules: EngineRulesConfig = EngineRulesConfig()
     ): String {
         val withTokens = if (tokenContext != null && customTokens.isNotEmpty() && rawTemplate.contains('{')) {
             TokenEngine.interpolateWithTokens(
@@ -158,7 +161,9 @@ object UniversalRemarksEngine {
             feederName = feederName,
             kv = kv,
             dropdowns = dropdowns,
-            customPlaceholders = remarksTemplates.customPlaceholders
+            customPlaceholders = remarksTemplates.customPlaceholders,
+            reason = reason,
+            engineRules = engineRules
         ).replace(MULTI_SPACE, " ").trim()
     }
 
@@ -168,7 +173,8 @@ object UniversalRemarksEngine {
         remarksTemplates: RemarksTemplateConfig,
         dropdowns: DropdownConfig,
         customTokens: List<CustomTokenConfig> = emptyList(),
-        tokenContext: TokenEvalContext? = null
+        tokenContext: TokenEvalContext? = null,
+        engineRules: EngineRulesConfig = EngineRulesConfig()
     ): String {
         val kv = feeder?.kv?.trim().orEmpty()
         if (!isKvEnabled(kv, remarksTemplates)) return ""
@@ -201,7 +207,9 @@ object UniversalRemarksEngine {
             remarksTemplates = remarksTemplates,
             dropdowns = dropdowns,
             customTokens = customTokens,
-            tokenContext = tokenContext
+            tokenContext = tokenContext,
+            reason = ev.reason,
+            engineRules = engineRules
         )
     }
 
@@ -212,7 +220,8 @@ object UniversalRemarksEngine {
         dropdowns: DropdownConfig,
         customTokens: List<CustomTokenConfig> = emptyList(),
         tokenContext: TokenEvalContext? = null,
-        kvFilter: String? = null
+        kvFilter: String? = null,
+        engineRules: EngineRulesConfig = EngineRulesConfig()
     ): List<FeederRemarkEntry> {
         if (!remarksTemplates.universalEnabled) return emptyList()
 
@@ -331,7 +340,9 @@ object UniversalRemarksEngine {
                                 remarksTemplates = remarksTemplates,
                                 dropdowns = dropdowns,
                                 customTokens = customTokens,
-                                tokenContext = tokenContext
+                                tokenContext = tokenContext,
+                                reason = matchingBd.reason.ifEmpty { ev.reason },
+                                engineRules = engineRules
                             )
                             if (phrase.isNotEmpty()) phrases.add(phrase)
                         }
@@ -363,7 +374,9 @@ object UniversalRemarksEngine {
                     remarksTemplates = remarksTemplates,
                     dropdowns = dropdowns,
                     customTokens = customTokens,
-                    tokenContext = tokenContext
+                    tokenContext = tokenContext,
+                    reason = ev.reason,
+                    engineRules = engineRules
                 )
                 if (phrase.isNotEmpty()) phrases.add(phrase)
             }

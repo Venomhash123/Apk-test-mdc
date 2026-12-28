@@ -17,6 +17,7 @@ enum class EventColumnKey(val key: String) {
     TAK("tak"),
     TYPE("type"),
     SIDE("side"),
+    REASON("reason"),
     JACK_BUS_CB("jackBusCb");
 
     companion object {
@@ -63,7 +64,8 @@ data class ColumnRuleConfig(
     val inputType: ManualInputType = ManualInputType.ANY_TEXT,
     val minNumber: String = "",
     val maxNumber: String = "",
-    val options: List<String> = emptyList()
+    val options: List<String> = emptyList(),
+    val requiredWithColumns: List<String> = emptyList()
 )
 
 data class ColumnRulesConfig(
@@ -73,6 +75,18 @@ data class ColumnRulesConfig(
     val tak: ColumnRuleConfig,
     val type: ColumnRuleConfig,
     val side: ColumnRuleConfig,
+    val reason: ColumnRuleConfig = ColumnRuleConfig(
+        key = EventColumnKey.REASON,
+        label = "G · कारण (Reason)",
+        required = false,
+        allowedMode = ColumnAllowedMode.ANY,
+        minLength = 0,
+        maxLength = 0,
+        customRegex = "",
+        checkOutsideDropdown = false,
+        customErrorMsg = "",
+        disableManualEntry = false
+    ),
     val jackBusCb: ColumnRuleConfig
 ) {
     fun get(key: EventColumnKey): ColumnRuleConfig = when (key) {
@@ -82,10 +96,11 @@ data class ColumnRulesConfig(
         EventColumnKey.TAK -> tak
         EventColumnKey.TYPE -> type
         EventColumnKey.SIDE -> side
+        EventColumnKey.REASON -> reason
         EventColumnKey.JACK_BUS_CB -> jackBusCb
     }
 
-    fun orderedList(): List<ColumnRuleConfig> = listOf(cbNo, se, flag, tak, type, side, jackBusCb)
+    fun orderedList(): List<ColumnRuleConfig> = listOf(cbNo, se, flag, tak, type, side, reason, jackBusCb)
 }
 
 data class RemarkCustomRule(
@@ -890,7 +905,8 @@ data class ToolkitConfig(
     val report33HighlightRules: List<HighlightRuleConfig> = emptyList(),
     val customTabs: List<CustomTabConfig> = emptyList(),
     val registerLayout: TableLayoutConfig = TableLayoutConfig(rowHeightDp = 0, fontSizeSp = 9.0f, wrapText = true),
-    val report33Layout: TableLayoutConfig = TableLayoutConfig(rowHeightDp = 0, fontSizeSp = 9.5f, wrapText = true)
+    val report33Layout: TableLayoutConfig = TableLayoutConfig(rowHeightDp = 0, fontSizeSp = 9.5f, wrapText = true),
+    val engineRules: EngineRulesConfig = EngineRulesConfig()
 ) {
     fun effectiveTextTemplates(): List<TextTemplateConfig> =
         if (textTemplates.isNotEmpty()) textTemplates else listOf(textTemplate)
@@ -923,6 +939,7 @@ data class EventRow(
     val tak: String = "",
     val type: String = "",
     val side: String = "",
+    val reason: String = "",
     val jackBusCb: String = "",
     val customValues: Map<String, String> = emptyMap()
 ) {
@@ -933,6 +950,7 @@ data class EventRow(
             tak.isBlank() &&
             type.isBlank() &&
             side.isBlank() &&
+            reason.isBlank() &&
             jackBusCb.isBlank()
 
     fun hasCustomValues(): Boolean = customValues.values.any { it.isNotBlank() }
@@ -966,6 +984,7 @@ data class ValidatedEvent(
     val flag: String = "",
     val side: SideCode = SideCode.NONE,
     val rawSide: String = "",
+    val reason: String = "",
     val resolvedJbCb: String? = null
 )
 
@@ -988,20 +1007,22 @@ data class ParsedValidEvent(
     val flag: String,
     val side: SideCode,
     val rawSide: String,
+    val reason: String = "",
     val resolvedJbCb: String? = null
 )
 
 data class RegisterTripCell(
     val se: String,
     val tak: String,
-    val dur: String
+    val dur: String,
+    val flag: String = ""
 )
 
 data class RegisterBdCell(
     val se: String,
     val tak: String,
     val dur: String,
-    val flag: String
+    val reason: String = ""
 )
 
 data class RegisterSdCell(
@@ -1015,7 +1036,8 @@ data class RegisterRoCell(
     val se: String,
     val tak: String,
     val dur: String,
-    val type: String
+    val type: String,
+    val reason: String = ""
 )
 
 data class RegisterRow(

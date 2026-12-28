@@ -12,10 +12,10 @@ val TEXT_BUILT_IN_KEYS = setOf(
     "rowindex", "date", "totalrows", "mode", "validcount", "errorcount", "historycount",
     "cbno", "substation", "feederdisplay", "scheduledsupply", "actualsupply",
     "compensated", "reason", "remarks",
-    "regcbno", "feedername", "heading", "note", "tripse", "triptak", "tripdur",
-    "bdse", "bdtak", "bddur", "bdflag", "sdse", "sdtak", "sddur", "sdreason",
-    "rose", "rotak", "rodur", "rotype", "totalwithro", "totalwithoutro", "usefulsupply",
-    "evcbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur",
+    "regcbno", "feedername", "heading", "note", "tripse", "triptak", "tripdur", "tripflag",
+    "bdse", "bdtak", "bddur", "bdreason", "sdse", "sdtak", "sddur", "sdreason",
+    "rose", "rotak", "rodur", "rotype", "roreason", "totalwithro", "totalwithoutro", "usefulsupply",
+    "evcbno", "se", "flag", "tak", "type", "side", "evreason", "jackbuscb", "dur",
     "fdcbno", "kv", "name", "hidein33kv", "isjackbus",
     "inputkey", "inputlabel", "inputvalue", "inputunit",
     "tokenkey", "tokenlabel", "tokenvalue", "tokensource",
@@ -179,10 +179,11 @@ internal fun buildRegisterBlockRowMaps(
     m["tripSe"] = row.trip?.se.orEmpty()
     m["tripTak"] = row.trip?.tak.orEmpty()
     m["tripDur"] = row.trip?.dur.orEmpty()
+    m["tripFlag"] = row.trip?.flag.orEmpty()
     m["bdSe"] = row.bd?.se.orEmpty()
     m["bdTak"] = row.bd?.tak.orEmpty()
     m["bdDur"] = row.bd?.dur.orEmpty()
-    m["bdFlag"] = row.bd?.flag.orEmpty()
+    m["bdReason"] = row.bd?.reason.orEmpty()
     m["sdSe"] = row.sd?.se.orEmpty()
     m["sdTak"] = row.sd?.tak.orEmpty()
     m["sdDur"] = row.sd?.dur.orEmpty()
@@ -191,6 +192,7 @@ internal fun buildRegisterBlockRowMaps(
     m["roTak"] = row.ro?.tak.orEmpty()
     m["roDur"] = row.ro?.dur.orEmpty()
     m["roType"] = row.ro?.type.orEmpty()
+    m["roReason"] = row.ro?.reason.orEmpty()
     m["totalWithRo"] = row.totalWithRo
     m["totalWithoutRo"] = row.totalWithoutRo
     m["usefulSupply"] = row.usefulSupply
@@ -209,6 +211,7 @@ internal fun buildEventRowMap(
     m["tak"] = ev.takHHMM
     m["type"] = ev.customTypeCode ?: ev.normalizedType.name
     m["side"] = if (ev.side != com.example.core.model.SideCode.NONE) ev.side.code else ev.rawSide
+    m["evReason"] = ev.reason
     m["jackBusCb"] = ev.resolvedJbCb.orEmpty()
     m["dur"] = minutesToHHMM((ev.takMin - ev.seMin).coerceAtLeast(0))
     m["evRemark"] = context?.remarkForEvent(ev).orEmpty()

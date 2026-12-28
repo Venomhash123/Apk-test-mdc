@@ -46,18 +46,15 @@ object PythonMiniScriptEngine {
 
     fun clampMaxSteps(raw: Int): Int = raw.coerceIn(MIN_MAX_STEPS, MAX_MAX_STEPS)
 
-    fun validateSyntax(code: String): String? {
-        if (code.isBlank()) return "Code khali hai"
-        return try {
-            val toks = PyLexer(code).tokenize()
-            PyParser(toks).parseProgram()
-            null
-        } catch (e: ScriptError) {
-            e.message ?: "Syntax error"
-        } catch (e: Exception) {
-            e.message ?: "Syntax error"
-        }
-    }
+    fun validateSyntax(code: String): String? =
+        PythonSyntaxChecker.firstErrorMessage(code)
+
+    fun checkSyntaxDetailed(
+        code: String,
+        selectedSources: List<String> = emptyList(),
+        params: List<String> = emptyList()
+    ): List<PythonSyntaxChecker.Diagnostic> =
+        PythonSyntaxChecker.check(code, selectedSources, params)
 
     fun evaluate(
         spec: ScriptTokenSpec,
@@ -123,10 +120,10 @@ object PythonMiniScriptEngine {
         val defaultKeysMap = mapOf(
             "register" to listOf(
                 "regCbNo", "feederName", "heading", "note",
-                "tripSe", "tripTak", "tripDur",
-                "bdSe", "bdTak", "bdDur", "bdFlag",
+                "tripSe", "tripTak", "tripDur", "tripFlag",
+                "bdSe", "bdTak", "bdDur", "bdReason",
                 "sdSe", "sdTak", "sdDur", "sdReason",
-                "roSe", "roTak", "roDur", "roType",
+                "roSe", "roTak", "roDur", "roType", "roReason",
                 "totalWithRo", "totalWithoutRo", "usefulSupply"
             ),
             "report33" to listOf(
@@ -134,7 +131,7 @@ object PythonMiniScriptEngine {
                 "actualSupply", "compensated", "reason", "remarks"
             ),
             "events" to listOf(
-                "evCbNo", "se", "flag", "tak", "type", "side", "jackBusCb", "dur", "evRemark"
+                "evCbNo", "se", "flag", "tak", "type", "side", "evReason", "jackBusCb", "dur", "evRemark"
             ),
             "feeders" to listOf(
                 "fdCbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark"
@@ -341,7 +338,8 @@ object PythonMiniScriptEngine {
         "dur", "tripDur", "bdDur", "sdDur", "roDur" -> "0030"
         "type", "roType" -> "TR"
         "side" -> "D"
-        "flag", "bdFlag" -> "oc"
+        "flag", "tripFlag" -> "oc"
+        "evReason", "bdReason", "sdReason", "roReason", "reason" -> "Insulator burst"
         "scheduledSupply" -> "24"
         "actualSupply" -> "23.30"
         "totalWithRo", "totalWithoutRo" -> "0030"

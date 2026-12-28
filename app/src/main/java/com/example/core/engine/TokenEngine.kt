@@ -105,10 +105,11 @@ object TokenEngine {
         "tripse" to "Register",
         "triptak" to "Register",
         "tripdur" to "Register",
+        "tripflag" to "Register",
         "bdse" to "Register",
         "bdtak" to "Register",
         "bddur" to "Register",
-        "bdflag" to "Register",
+        "bdreason" to "Register",
         "sdse" to "Register",
         "sdtak" to "Register",
         "sddur" to "Register",
@@ -117,6 +118,7 @@ object TokenEngine {
         "rotak" to "Register",
         "rodur" to "Register",
         "rotype" to "Register",
+        "roreason" to "Register",
         "totalwithro" to "Register",
         "totalwithoutro" to "Register",
         "usefulsupply" to "Register",
@@ -128,6 +130,7 @@ object TokenEngine {
         "flag" to "Events",
         "type" to "Events",
         "side" to "Events",
+        "evreason" to "Events",
         "jackbuscb" to "Events",
         // Feeders
         "fdcbno" to "Feeders",
@@ -149,6 +152,7 @@ object TokenEngine {
         "remarkflag" to "Remarks Template",
         "remarkside" to "Remarks Template",
         "remarktype" to "Remarks Template",
+        "remarkreason" to "Remarks Template",
         "remarkkv" to "Remarks Template",
         // Universal Remarks (132 kV, 33 kV & All Feeders)
         "allremarks" to "Universal Remarks",
@@ -369,10 +373,11 @@ object TokenEngine {
         "tripse" -> "Trip Se"
         "triptak" -> "Trip Tak"
         "tripdur" -> "Trip Avadhi"
+        "tripflag" -> "Trip Flag"
         "bdse" -> "BD Se"
         "bdtak" -> "BD Tak"
         "bddur" -> "BD Avadhi"
-        "bdflag" -> "BD Flag"
+        "bdreason" -> "BD कारण (Reason)"
         "sdse" -> "SD Se"
         "sdtak" -> "SD Tak"
         "sddur" -> "SD Avadhi"
@@ -381,6 +386,7 @@ object TokenEngine {
         "rotak" -> "RO Tak"
         "rodur" -> "RO Avadhi"
         "rotype" -> "RO Type"
+        "roreason" -> "RO कारण (Reason)"
         "heading" -> "Heading"
         "note" -> "Note"
         "actualsupply" -> "Actual supply"
@@ -399,6 +405,8 @@ object TokenEngine {
         "flag" -> "Flag"
         "type" -> "Type"
         "side" -> "Side"
+        "evreason" -> "Events कारण (Reason)"
+        "remarkreason" -> "Remark कारण (Reason)"
         "jackbuscb" -> "Jack Bus CB"
         "kv" -> "kV"
         "name" -> "Name"
@@ -1099,10 +1107,11 @@ object TokenEngine {
                     "tripse" -> row.trip?.se
                     "triptak" -> row.trip?.tak
                     "tripdur" -> row.trip?.dur
+                    "tripflag" -> row.trip?.flag
                     "bdse" -> row.bd?.se
                     "bdtak" -> row.bd?.tak
                     "bddur" -> row.bd?.dur
-                    "bdflag" -> row.bd?.flag
+                    "bdreason" -> row.bd?.reason
                     "sdse" -> row.sd?.se
                     "sdtak" -> row.sd?.tak
                     "sddur" -> row.sd?.dur
@@ -1111,6 +1120,7 @@ object TokenEngine {
                     "rotak" -> row.ro?.tak
                     "rodur" -> row.ro?.dur
                     "rotype" -> row.ro?.type
+                    "roreason" -> row.ro?.reason
                     else -> null
                 }?.trim()?.takeIf { it.isNotEmpty() }
             }

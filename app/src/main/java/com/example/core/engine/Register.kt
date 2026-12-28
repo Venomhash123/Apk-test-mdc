@@ -4,6 +4,7 @@ import com.example.core.model.CustomRegOp
 import com.example.core.model.CustomRegScope
 import com.example.core.model.CustomRegisterColumnConfig
 import com.example.core.model.CustomTokenConfig
+import com.example.core.model.EngineRulesConfig
 import com.example.core.model.EventTypeCode
 import com.example.core.model.FeederRow
 import com.example.core.model.Interval
@@ -13,6 +14,8 @@ import com.example.core.model.RegisterBlock
 import com.example.core.model.RegisterRoCell
 import com.example.core.model.RegisterRow
 import com.example.core.model.RegisterSdCell
+import com.example.core.model.RegisterSubColMode
+import com.example.core.model.RegisterSubColRule
 import com.example.core.model.RegisterTripCell
 import com.example.core.model.SideCode
 import com.example.core.model.TokenFormat
@@ -51,6 +54,7 @@ internal fun toParsedValidEvents(validated: List<ValidatedEvent>): List<ParsedVa
             flag = v.flag,
             side = v.side,
             rawSide = v.rawSide,
+            reason = v.reason,
             resolvedJbCb = v.resolvedJbCb
         )
     }
@@ -156,7 +160,7 @@ private fun computeCustomRegValue(
             if (matched.isEmpty()) ""
             else matched.mapNotNull { ev ->
                 val sideStr = if (ev.side != SideCode.NONE) ev.side.code else ev.rawSide.trim()
-                val combined = listOf(ev.flag.trim(), sideStr).filter { it.isNotEmpty() }.joinToString(" ")
+                val combined = listOf(ev.flag.trim(), ev.reason.trim(), sideStr).filter { it.isNotEmpty() }.joinToString(" ")
                 combined.ifEmpty { null }
             }.distinct().joinToString(", ")
         }
@@ -196,30 +200,64 @@ private fun computeCustomRegValue(
     }
 }
 
-private fun formatFlagAndSide(
-    trip: ParsedValidEvent?,
-    bd: ParsedValidEvent?,
-    trbd: ParsedValidEvent?
-): String {
-    val parts = ArrayList<String>()
-    if (trbd != null) {
-        if (trbd.flag.isNotEmpty()) parts.add(trbd.flag)
-        if (trbd.side != SideCode.NONE) {
-            parts.add(if (trbd.side == SideCode.D) "d end" else "t end")
-        }
-        return parts.joinToString(", ")
+private fun pickEventField(ev: ParsedValidEvent?, field: String): String {
+    if (ev == null) return ""
+    return when (field.trim().lowercase()) {
+        "se" -> ev.seHHMM
+        "tak" -> ev.takHHMM
+        "dur" -> minutesToHHMM((ev.takMin - ev.seMin).coerceAtLeast(0))
+        "flag" -> ev.flag
+        "reason" -> ev.reason
+        "side" -> if (ev.side != SideCode.NONE) ev.side.code else ev.rawSide
+        "type" -> ev.customTypeCode ?: ev.normalizedType.name
+        "cbno", "cb" -> ev.cbNo
+        "jackbuscb" -> ev.resolvedJbCb.orEmpty()
+        else -> ""
     }
+}
 
-    val trFlag = trip?.flag.orEmpty()
-    val bdFlag = bd?.flag.orEmpty()
-    if (trFlag.isNotEmpty()) parts.add(trFlag)
-    if (bdFlag.isNotEmpty() && !bdFlag.equals(trFlag, ignoreCase = true)) {
-        parts.add(bdFlag)
+private fun evalRegisterSubColRule(
+    rule: RegisterSubColRule?,
+    defaultVal: String,
+    primaryEvent: ParsedValidEvent?,
+    rowEvents: List<ParsedValidEvent>,
+    ownEvents: List<ParsedValidEvent>,
+    vars: Map<String, String>,
+    dayMinutes: Int
+): String {
+    if (rule == null || rule.mode == RegisterSubColMode.DEFAULT) return defaultVal
+    return when (rule.mode) {
+        RegisterSubColMode.DEFAULT -> defaultVal
+        RegisterSubColMode.STATIC -> rule.staticValue
+        RegisterSubColMode.EVENT_FIELD -> {
+            if (rule.field.isBlank()) defaultVal else pickEventField(primaryEvent, rule.field)
+        }
+        RegisterSubColMode.FORMULA -> {
+            if (rule.formula.isBlank()) defaultVal
+            else {
+                val res = FormulaEngine.evaluate(rule.formula, vars)
+                if (res.error != null) defaultVal
+                else if (rule.format != TokenFormat.RAW && res.number != null) {
+                    formatCustomRegMinutes(res.number.toInt(), rule.format)
+                } else res.text
+            }
+        }
+        RegisterSubColMode.SUM_TYPES -> {
+            val matched = ownEvents.filter { matchesColTypes(it, rule.types) }
+            val mins = totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
+            formatCustomRegMinutes(mins, if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
+        }
+        RegisterSubColMode.SUBTRACT_TYPES -> {
+            val minsA = totalMinutes(mergeIntervals(ownEvents.filter { matchesColTypes(it, rule.types) }.map { Interval(it.seMin, it.takMin) }))
+            val minsB = totalMinutes(mergeIntervals(ownEvents.filter { matchesColTypes(it, rule.subtractTypes) }.map { Interval(it.seMin, it.takMin) }))
+            formatCustomRegMinutes((minsA - minsB).coerceAtLeast(0), if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
+        }
+        RegisterSubColMode.SUBTRACT_FROM_DAY -> {
+            val matched = ownEvents.filter { matchesColTypes(it, rule.types) }
+            val mins = totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
+            formatCustomRegMinutes((dayMinutes - mins).coerceAtLeast(0), if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
+        }
     }
-    if (bd != null && bd.side != SideCode.NONE) {
-        parts.add(if (bd.side == SideCode.D) "d end" else "t end")
-    }
-    return parts.joinToString(", ")
 }
 
 fun buildRegisterBlocks(
@@ -227,7 +265,8 @@ fun buildRegisterBlocks(
     feeders: List<FeederRow>,
     customColumns: List<CustomRegisterColumnConfig> = emptyList(),
     customTokens: List<CustomTokenConfig> = emptyList(),
-    tokenContext: TokenEvalContext? = null
+    tokenContext: TokenEvalContext? = null,
+    engineRules: EngineRulesConfig = EngineRulesConfig()
 ): List<RegisterBlock> {
     val feederMap = LinkedHashMap<String, FeederRow>()
     for (f in feeders) {
@@ -333,7 +372,9 @@ fun buildRegisterBlocks(
             packed.add(InternalRowSlot())
         }
 
-        // Totals
+        // Totals driven by EngineRulesConfig (default values match exact legacy logic)
+        val dayMins = engineRules.dayMinutes.coerceAtLeast(60)
+        val nilText = engineRules.nilLabel.ifBlank { "NIL" }
         val mergedAllOwn = mergeIntervals(ownEvents.map { Interval(it.seMin, it.takMin) })
         val mergedNonRoOwn = mergeIntervals(
             ownEvents
@@ -342,79 +383,103 @@ fun buildRegisterBlocks(
         )
         val totalOutageWithRoMins = totalMinutes(mergedAllOwn)
         val totalOutageWithoutRoMins = totalMinutes(mergedNonRoOwn)
+        val tripMinsTotal = totalMinutes(mergeIntervals(ownEvents.filter { it.normalizedType == EventTypeCode.TR || it.normalizedType == EventTypeCode.TRBD }.map { Interval(it.seMin, it.takMin) }))
+        val bdMinsTotal = totalMinutes(mergeIntervals(ownEvents.filter { it.normalizedType == EventTypeCode.BD || it.normalizedType == EventTypeCode.TRBD }.map { Interval(it.seMin, it.takMin) }))
+        val sdMinsTotal = totalMinutes(mergeIntervals(ownEvents.filter { it.normalizedType == EventTypeCode.SD }.map { Interval(it.seMin, it.takMin) }))
+        val roMinsTotal = totalMinutes(mergeIntervals(ownEvents.filter { isRosterType(it.normalizedType) }.map { Interval(it.seMin, it.takMin) }))
+        val feedMinsTotal = totalMinutes(mergeIntervals(jbOutEvents.map { Interval(it.seMin, it.takMin) }))
 
-        val usefulSupplyText = if (isJackBus) {
-            if (jbOutEvents.isEmpty()) {
-                "NIL"
-            } else {
+        val defaultUsefulMins = if (isJackBus && engineRules.jackBusUsesFeedEvents) {
+            if (jbOutEvents.isEmpty()) 0
+            else {
                 val feedMerged = mergeIntervals(jbOutEvents.map { Interval(it.seMin, it.takMin) })
-                val remMins = totalMinutes(subtractIntervals(feedMerged, mergedAllOwn))
-                if (remMins <= 0) "NIL" else minutesToHHMM(remMins)
+                totalMinutes(subtractIntervals(feedMerged, mergedAllOwn))
             }
         } else {
-            val remMins = 1440 - totalOutageWithRoMins
-            if (remMins <= 0) "NIL" else minutesToHHMM(remMins)
+            val deduct = if (engineRules.includeRosterInUsefulSupply) totalOutageWithRoMins else totalOutageWithoutRoMins
+            dayMins - deduct
         }
+        val usefulSupplyDefault = if (defaultUsefulMins <= 0) nilText else minutesToHHMM(defaultUsefulMins)
 
-        val totalWithRoStr = minutesToHHMM(totalOutageWithRoMins)
-        val totalWithoutRoStr = minutesToHHMM(totalOutageWithoutRoMins)
+        val totalWithRoDefault = minutesToHHMM(totalOutageWithRoMins)
+        val totalWithoutRoDefault = minutesToHHMM(totalOutageWithoutRoMins)
+        val subRules = engineRules.registerSubColumnRules
 
         val rows = packed.mapIndexed { rowIndex, slot ->
-            val tripCell = when {
-                slot.trbd != null -> RegisterTripCell(
-                    se = slot.trbd!!.seHHMM,
-                    tak = "-",
-                    dur = "-"
-                )
-                slot.trip != null -> RegisterTripCell(
-                    se = slot.trip!!.seHHMM,
-                    tak = slot.trip!!.takHHMM,
-                    dur = minutesToHHMM(slot.trip!!.takMin - slot.trip!!.seMin)
-                )
-                else -> null
-            }
-
+            val tripSource = slot.trbd ?: slot.trip
             val bdSource = slot.trbd ?: slot.bd
-            val flagText = formatFlagAndSide(slot.trip, slot.bd, slot.trbd)
-            val bdCell = when {
-                bdSource != null -> RegisterBdCell(
-                    se = bdSource.seHHMM,
-                    tak = bdSource.takHHMM,
-                    dur = minutesToHHMM(bdSource.takMin - bdSource.seMin),
-                    flag = flagText
-                )
-                flagText.isNotEmpty() -> RegisterBdCell(
-                    se = "",
-                    tak = "",
-                    dur = "",
-                    flag = flagText
-                )
-                else -> null
-            }
+            val sdSource = slot.sd
+            val roSource = slot.ro
 
-            val sdCell = slot.sd?.let { sd ->
-                val sideText = when (sd.side) {
-                    SideCode.D -> "d end"
-                    SideCode.T -> "t end"
-                    SideCode.NONE -> sd.rawSide
-                }
-                val reason = listOf(sd.flag, sideText).filter { it.isNotEmpty() }.joinToString(" ")
-                RegisterSdCell(
-                    se = sd.seHHMM,
-                    tak = sd.takHHMM,
-                    dur = minutesToHHMM(sd.takMin - sd.seMin),
-                    reason = reason
-                )
-            }
+            val baseVars = linkedMapOf(
+                "dayMinutes" to dayMins.toString(),
+                "outageAll" to totalOutageWithRoMins.toString(),
+                "outageNoRo" to totalOutageWithoutRoMins.toString(),
+                "tripMins" to tripMinsTotal.toString(),
+                "bdMins" to bdMinsTotal.toString(),
+                "sdMins" to sdMinsTotal.toString(),
+                "roMins" to roMinsTotal.toString(),
+                "feedMins" to feedMinsTotal.toString(),
+                "usefulMins" to defaultUsefulMins.coerceAtLeast(0).toString(),
+                "count" to ownEvents.size.toString(),
+                "cbNo" to cbNo,
+                "feederName" to feederName
+            )
 
-            val roCell = slot.ro?.let { ro ->
-                RegisterRoCell(
-                    se = ro.seHHMM,
-                    tak = ro.takHHMM,
-                    dur = minutesToHHMM(ro.takMin - ro.seMin),
-                    type = ro.normalizedType.name
-                )
-            }
+            // Default mapping: Flag -> tripFlag, कारण -> bdReason / sdReason / roReason
+            val tripSeDef = tripSource?.seHHMM.orEmpty()
+            val tripTakDef = when { slot.trbd != null -> "-"; slot.trip != null -> slot.trip!!.takHHMM; else -> "" }
+            val tripDurDef = when { slot.trbd != null -> "-"; slot.trip != null -> minutesToHHMM(slot.trip!!.takMin - slot.trip!!.seMin); else -> "" }
+            val tripFlagDef = tripSource?.flag.orEmpty()
+
+            val bdSeDef = bdSource?.seHHMM.orEmpty()
+            val bdTakDef = bdSource?.takHHMM.orEmpty()
+            val bdDurDef = bdSource?.let { minutesToHHMM(it.takMin - it.seMin) }.orEmpty()
+            val bdReasonDef = bdSource?.reason.orEmpty()
+
+            val sdSeDef = sdSource?.seHHMM.orEmpty()
+            val sdTakDef = sdSource?.takHHMM.orEmpty()
+            val sdDurDef = sdSource?.let { minutesToHHMM(it.takMin - it.seMin) }.orEmpty()
+            val sdReasonDef = sdSource?.reason.orEmpty()
+
+            val roSeDef = roSource?.seHHMM.orEmpty()
+            val roTakDef = roSource?.takHHMM.orEmpty()
+            val roDurDef = roSource?.let { minutesToHHMM(it.takMin - it.seMin) }.orEmpty()
+            val roTypeDef = roSource?.normalizedType?.name.orEmpty()
+            val roReasonDef = roSource?.reason.orEmpty()
+
+            val tripSe = evalRegisterSubColRule(subRules["tripSe"], tripSeDef, tripSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val tripTak = evalRegisterSubColRule(subRules["tripTak"], tripTakDef, tripSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val tripDur = evalRegisterSubColRule(subRules["tripDur"], tripDurDef, tripSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val tripFlag = evalRegisterSubColRule(subRules["tripFlag"], tripFlagDef, tripSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val tripCell = if (tripSource != null || tripSe.isNotEmpty() || tripTak.isNotEmpty() || tripDur.isNotEmpty() || tripFlag.isNotEmpty()) {
+                RegisterTripCell(se = tripSe, tak = tripTak, dur = tripDur, flag = tripFlag)
+            } else null
+
+            val bdSe = evalRegisterSubColRule(subRules["bdSe"], bdSeDef, bdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val bdTak = evalRegisterSubColRule(subRules["bdTak"], bdTakDef, bdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val bdDur = evalRegisterSubColRule(subRules["bdDur"], bdDurDef, bdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val bdReason = evalRegisterSubColRule(subRules["bdReason"], bdReasonDef, bdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val bdCell = if (bdSource != null || bdSe.isNotEmpty() || bdTak.isNotEmpty() || bdDur.isNotEmpty() || bdReason.isNotEmpty()) {
+                RegisterBdCell(se = bdSe, tak = bdTak, dur = bdDur, reason = bdReason)
+            } else null
+
+            val sdSe = evalRegisterSubColRule(subRules["sdSe"], sdSeDef, sdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val sdTak = evalRegisterSubColRule(subRules["sdTak"], sdTakDef, sdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val sdDur = evalRegisterSubColRule(subRules["sdDur"], sdDurDef, sdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val sdReason = evalRegisterSubColRule(subRules["sdReason"], sdReasonDef, sdSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val sdCell = if (sdSource != null || sdSe.isNotEmpty() || sdTak.isNotEmpty() || sdDur.isNotEmpty() || sdReason.isNotEmpty()) {
+                RegisterSdCell(se = sdSe, tak = sdTak, dur = sdDur, reason = sdReason)
+            } else null
+
+            val roSe = evalRegisterSubColRule(subRules["roSe"], roSeDef, roSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val roTak = evalRegisterSubColRule(subRules["roTak"], roTakDef, roSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val roDur = evalRegisterSubColRule(subRules["roDur"], roDurDef, roSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val roType = evalRegisterSubColRule(subRules["roType"], roTypeDef, roSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val roReason = evalRegisterSubColRule(subRules["roReason"], roReasonDef, roSource, slot.rowEvents, ownEvents, baseVars, dayMins)
+            val roCell = if (roSource != null || roSe.isNotEmpty() || roTak.isNotEmpty() || roDur.isNotEmpty() || roType.isNotEmpty() || roReason.isNotEmpty()) {
+                RegisterRoCell(se = roSe, tak = roTak, dur = roDur, type = roType, reason = roReason)
+            } else null
 
             val customVals = if (customColumns.isEmpty()) {
                 emptyMap()
@@ -436,15 +501,25 @@ fun buildRegisterBlocks(
                 map
             }
 
+            val totalWithRoStr = if (rowIndex == 0) {
+                evalRegisterSubColRule(subRules["totalWithRo"], totalWithRoDefault, null, slot.rowEvents, ownEvents, baseVars, dayMins)
+            } else ""
+            val totalWithoutRoStr = if (rowIndex == 0) {
+                evalRegisterSubColRule(subRules["totalWithoutRo"], totalWithoutRoDefault, null, slot.rowEvents, ownEvents, baseVars, dayMins)
+            } else ""
+            val usefulSupplyStr = if (rowIndex == 0) {
+                evalRegisterSubColRule(subRules["usefulSupply"], usefulSupplyDefault, null, slot.rowEvents, ownEvents, baseVars, dayMins)
+            } else ""
+
             RegisterRow(
                 cbDisplay = if (rowIndex == 0) "CB-$cbNo" else "",
                 trip = tripCell,
                 bd = bdCell,
                 sd = sdCell,
                 ro = roCell,
-                totalWithRo = if (rowIndex == 0) totalWithRoStr else "",
-                totalWithoutRo = if (rowIndex == 0) totalWithoutRoStr else "",
-                usefulSupply = if (rowIndex == 0) usefulSupplyText else "",
+                totalWithRo = totalWithRoStr,
+                totalWithoutRo = totalWithoutRoStr,
+                usefulSupply = usefulSupplyStr,
                 customValues = customVals
             )
         }

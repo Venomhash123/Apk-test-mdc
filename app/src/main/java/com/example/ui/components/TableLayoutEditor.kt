@@ -54,8 +54,9 @@ private val EVENTS_LAYOUT_COLS = listOf(
     "tak" to "D · Tak",
     "type" to "E · Type",
     "side" to "F · Side",
-    "jackBusCb" to "G · Jack Bus CB",
-    "check" to "H · Check",
+    "reason" to "G · कारण",
+    "jackBusCb" to "H · Jack Bus CB",
+    "check" to "I · Check",
     "actions" to "Actions"
 )
 
@@ -71,9 +72,11 @@ private val FEEDERS_LAYOUT_COLS = listOf(
 private val REGISTER_LAYOUT_COLS = listOf(
     "cb" to "CB",
     "tripSe" to "Trip/Time (Se/Tak/Dur)",
-    "bdFlag" to "BD Flag",
+    "tripFlag" to "Trip फ्लैग",
+    "bdReason" to "BD कारण",
     "sdReason" to "SD Reason",
     "roType" to "RO Type",
+    "roReason" to "RO कारण",
     "totalWithRo" to "Totals (RO+/-)",
     "usefulSupply" to "Useful Supply"
 )
@@ -338,7 +341,7 @@ fun TableLayoutEditor(
                                 val widths = when (target) {
                                     "events" -> computeBestFitWidths(true, layout.fontSizeSp, events, feeders)
                                     "feeders" -> computeBestFitWidths(false, layout.fontSizeSp, events, feeders)
-                                    "register" -> mapOf("cb" to 45, "tripSe" to 40, "bdFlag" to 64, "sdReason" to 68, "roType" to 40, "totalWithRo" to 52, "usefulSupply" to 52)
+                                    "register" -> mapOf("cb" to 45, "tripSe" to 40, "tripFlag" to 54, "bdReason" to 68, "sdReason" to 68, "roType" to 40, "roReason" to 64, "totalWithRo" to 52, "usefulSupply" to 52)
                                     else -> mapOf("substation" to 72, "feederDisplay" to 108, "scheduledSupply" to 60, "actualSupply" to 60, "compensated" to 68, "reason" to 100, "remarks" to 210)
                                 }
                                 onUpdate(layout.copy(columnWidths = widths))

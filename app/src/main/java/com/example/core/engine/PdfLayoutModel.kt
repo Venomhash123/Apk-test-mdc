@@ -201,27 +201,29 @@ object PdfLayoutModel {
                     raw.add(RegisterPdfColumnSpec("tripSe", "trip", grp, h.subLabels["se"]?.ifBlank { "से" } ?: "से", customW("tripSe", 34f)))
                     raw.add(RegisterPdfColumnSpec("tripTak", "trip", grp, h.subLabels["tak"]?.ifBlank { "तक" } ?: "तक", customW("tripTak", 34f)))
                     raw.add(RegisterPdfColumnSpec("tripDur", "trip", grp, h.subLabels["dur"]?.ifBlank { "अवधि" } ?: "अवधि", customW("tripDur", 34f)))
+                    raw.add(RegisterPdfColumnSpec("tripFlag", "trip", grp, h.subLabels["flag"]?.ifBlank { "फ्लैग" } ?: "फ्लैग", customW("tripFlag", 48f)))
                 }
                 "bd" -> {
                     val grp = g.ifBlank { "ब्रेक डाउन" }
                     raw.add(RegisterPdfColumnSpec("bdSe", "bd", grp, h.subLabels["se"]?.ifBlank { "से" } ?: "से", customW("bdSe", 34f)))
                     raw.add(RegisterPdfColumnSpec("bdTak", "bd", grp, h.subLabels["tak"]?.ifBlank { "तक" } ?: "तक", customW("bdTak", 34f)))
                     raw.add(RegisterPdfColumnSpec("bdDur", "bd", grp, h.subLabels["dur"]?.ifBlank { "अवधि" } ?: "अवधि", customW("bdDur", 34f)))
-                    raw.add(RegisterPdfColumnSpec("bdFlag", "bd", grp, h.subLabels["flag"]?.ifBlank { "फ्लैग" } ?: "फ्लैग", customW("bdFlag", hw ?: 76f)))
+                    raw.add(RegisterPdfColumnSpec("bdReason", "bd", grp, h.subLabels["reason"]?.ifBlank { "कारण" } ?: "कारण", customW("bdReason", hw ?: 68f)))
                 }
                 "sd" -> {
                     val grp = g.ifBlank { "शट डाउन" }
                     raw.add(RegisterPdfColumnSpec("sdSe", "sd", grp, h.subLabels["se"]?.ifBlank { "से" } ?: "से", customW("sdSe", 34f)))
                     raw.add(RegisterPdfColumnSpec("sdTak", "sd", grp, h.subLabels["tak"]?.ifBlank { "तक" } ?: "तक", customW("sdTak", 34f)))
                     raw.add(RegisterPdfColumnSpec("sdDur", "sd", grp, h.subLabels["dur"]?.ifBlank { "अवधि" } ?: "अवधि", customW("sdDur", 34f)))
-                    raw.add(RegisterPdfColumnSpec("sdReason", "sd", grp, h.subLabels["reason"]?.ifBlank { "कारण" } ?: "कारण", customW("sdReason", hw ?: 74f)))
+                    raw.add(RegisterPdfColumnSpec("sdReason", "sd", grp, h.subLabels["reason"]?.ifBlank { "कारण" } ?: "कारण", customW("sdReason", hw ?: 68f)))
                 }
                 "ro" -> {
                     val grp = g.ifBlank { "रोस्टिंग / CB open / Free" }
                     raw.add(RegisterPdfColumnSpec("roSe", "ro", grp, h.subLabels["se"]?.ifBlank { "से" } ?: "से", customW("roSe", 34f)))
                     raw.add(RegisterPdfColumnSpec("roTak", "ro", grp, h.subLabels["tak"]?.ifBlank { "तक" } ?: "तक", customW("roTak", 34f)))
                     raw.add(RegisterPdfColumnSpec("roDur", "ro", grp, h.subLabels["dur"]?.ifBlank { "अवधि" } ?: "अवधि", customW("roDur", 34f)))
-                    raw.add(RegisterPdfColumnSpec("roType", "ro", grp, h.subLabels["type"]?.ifBlank { "प्रकार" } ?: "प्रकार", customW("roType", hw ?: 40f)))
+                    raw.add(RegisterPdfColumnSpec("roType", "ro", grp, h.subLabels["type"]?.ifBlank { "प्रकार" } ?: "प्रकार", customW("roType", hw ?: 38f)))
+                    raw.add(RegisterPdfColumnSpec("roReason", "ro", grp, h.subLabels["reason"]?.ifBlank { "कारण" } ?: "कारण", customW("roReason", 56f)))
                 }
                 "totalWithRo" -> raw.add(RegisterPdfColumnSpec("totalWithRo", "", "", h.label.ifBlank { "कुल व्यवधान\nRO सहित" }, customW("totalWithRo", hw ?: 49f), isBold = true))
                 "totalWithoutRo" -> raw.add(RegisterPdfColumnSpec("totalWithoutRo", "", "", h.label.ifBlank { "कुल व्यवधान\nRO छोड़कर" }, customW("totalWithoutRo", hw ?: 49f), isBold = true))

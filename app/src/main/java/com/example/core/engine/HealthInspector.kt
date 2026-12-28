@@ -1605,12 +1605,12 @@ object HealthInspector {
         return when {
             raw == "register" -> setOf(
                 "rowindex", "date", "totalrows", "regcbno", "feedername", "heading", "note",
-                "tripse", "triptak", "tripdur", "bdse", "bdtak", "bddur", "bdflag",
-                "sdse", "sdtak", "sddur", "sdreason", "rose", "rotak", "rodur", "rotype",
+                "tripse", "triptak", "tripdur", "tripflag", "bdse", "bdtak", "bddur", "bdreason",
+                "sdse", "sdtak", "sddur", "sdreason", "rose", "rotak", "rodur", "rotype", "roreason",
                 "totalwithro", "totalwithoutro", "usefulsupply"
             )
             raw == "events" -> setOf(
-                "rowindex", "date", "totalrows", "evcbno", "se", "flag", "tak", "type", "side", "jackbuscb", "dur", "evremark"
+                "rowindex", "date", "totalrows", "evcbno", "se", "flag", "tak", "type", "side", "evreason", "jackbuscb", "dur", "evremark"
             )
             raw == "feeders" -> setOf(
                 "rowindex", "date", "totalrows", "fdcbno", "kv", "name", "hidein33kv", "isjackbus", "fdremark"

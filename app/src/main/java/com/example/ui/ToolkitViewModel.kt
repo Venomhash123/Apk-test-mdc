@@ -493,6 +493,7 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
                     EventColumnKey.TAK -> row.copy(tak = value)
                     EventColumnKey.TYPE -> row.copy(type = value)
                     EventColumnKey.SIDE -> row.copy(side = value)
+                    EventColumnKey.REASON -> row.copy(reason = value)
                     EventColumnKey.JACK_BUS_CB -> row.copy(jackBusCb = value)
                 }
             }
@@ -765,6 +766,12 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
     fun updateColumnRules(rules: ColumnRulesConfig) {
         _uiState.update { state ->
             state.copy(config = state.config.copy(columnRules = rules))
+        }
+    }
+
+    fun updateEngineRules(engineRules: com.example.core.model.EngineRulesConfig) {
+        _uiState.update { state ->
+            state.copy(config = state.config.copy(engineRules = engineRules))
         }
     }
 

@@ -17,15 +17,16 @@ internal fun DevanagariRemarksManual() = DevanagariManualView(
                 options = listOf(
                     DevOptionDetail("वोल्टेज चिप्स (33 / 132 / 11 / 220 kV)", "जिस kV पर टैप करेंगे, प्रीव्यू उसी kV के कस्टम रूल्स जाँचेगा।", "132 kV टैप करने पर सिर्फ 132 kV वाले रूल्स का असर दिखेगा।"),
                     DevOptionDetail("Type चिप्स (TR / BD / TRBD / SD / RO / OP / FR)", "अलग-अलग घटना चुनकर देखें कि उसका टेंपलेट कैसा वाक्य बना रहा है।", "SD चुनते ही '0705 to 1020 s/d 'd' end' दिखेगा।"),
-                    DevOptionDetail("Flag / Side / Min / CB बॉक्स", "अपना सैंपल डेटा बदलकर अवधि (Min), साइड (D/T), फ्लैग (oc/ef) और CB नंबर के साथ शर्तें जाँचें।", "Min = 45 डालने पर maxMinutes=30 वाला रूल बंद हो जाएगा।")
+                    DevOptionDetail("Flag / Side / Min / CB / कारण बॉक्स", "अपना सैंपल डेटा बदलकर अवधि (Min), साइड (D/T), फ्लैग (oc/ef), CB नंबर और कारण ({remarkReason}) के साथ रिमार्क आउटपुट लाइव जाँचें।", "कारण = 'इंसुलेटर पंचर' लिखते ही '{remarkReason}' में दिखने लगेगा।")
                 )
             ),
             DevTopicBlock(
                 title = "2. प्लेसहोल्डर्स (Placeholders) — टैप करके वाक्य में जोड़ें",
-                badge = "13 बिल्ट-इन + आपके कस्टम प्लेसहोल्डर्स",
+                badge = "14 बिल्ट-इन + आपके कस्टम प्लेसहोल्डर्स",
                 options = listOf(
-                    DevOptionDetail("{range} / {remarkSe} / {remarkTak} / {remarkDur}", "समय सीमा (0500 to 0530), शुरू समय (0500), खत्म समय (0530), और अवधि (0030)।", "'{range} trip' → '0500 to 0530 trip'।"),
+                    DevOptionDetail("{range} / {remarkSe} / {remarkTak} / {remarkDur}", "समय सीमा (0500 to 0530), शुरू समय (0500), खत्म समय (0530), और अवधि (0030)। {range} का फॉर्मेट अब Customize → Rules → Engine & Range से बदला जा सकता है!", "'{range} trip' → '0500 to 0530 trip'।"),
                     DevOptionDetail("{remarkFlag} व {flagFull}", "छोटा कोड (oc) या Dropdowns में भरा पूरा नाम (Over Current)।", "'{flagFull}' → 'Over Current'।"),
+                    DevOptionDetail("{remarkReason} (नया! कारण प्लेसहोल्डर)", "Events के 'कारण' कॉलम का टेक्स्ट रिमार्क में जोड़ने के लिए यूनिक प्लेसहोल्डर।", "'{range} b/d {remarkReason}' → '0430 to 0705 b/d जंपर टूटा'।"),
                     DevOptionDetail("{remarkSide} व {sideEnd}", "अक्षर (D/T) या पूरा एंड टेक्स्ट ('d' end / 't' end)।", "'{range} s/d {sideEnd}' → '0705 to 1020 s/d 'd' end'।"),
                     DevOptionDetail("{remarkType} व {typeFull}", "प्रकार का कोड (TR) या पूरा नाम (Tripping)।", "'{typeFull}' → 'Tripping'।"),
                     DevOptionDetail("{cb}, {feeder}, {remarkKv}", "CB नंबर, फीडर का नाम और उसका वोल्टेज।", "'CB-{cb} {feeder} ({remarkKv}kV)' → 'CB-1 CIL (33kV)'।"),
@@ -197,20 +198,28 @@ internal fun DevanagariDropdownsAndRulesManual() = DevanagariManualView(
                 )
             ),
             DevTopicBlock(
-                title = "2. Rules टैब (कॉलम वैलिडेशन नियम)",
-                badge = "ग़लत एंट्री तुरंत पकड़ें",
+                title = "2. Rules टैब — 4 सब-टैब (पूरे इंजन का कंट्रोल आपके हाथ में!)",
+                badge = "Default व्यवहार सुरक्षित + पूरा कस्टमाइजेशन",
                 options = listOf(
-                    DevOptionDetail("Allowed Mode (ANY / DIGITS / LETTERS / ALPHANUMERIC / TIME आदि)", "कॉलम में सिर्फ किस प्रकार के अक्षर मान्य हों।", "CB पर DIGITS या ALPHANUMERIC रखने से गलत सिंबल पकड़े जाएँगे।"),
-                    DevOptionDetail("Required (ज़रुरी) और Min / Max Length", "खाली छोड़ने पर या तय लंबाई से कम/ज़्यादा लिखने पर लाल एरर।", "Se/Tak पर Min=4, Max=4 → '505' लिखते ही एरर।"),
-                    DevOptionDetail("Custom Regex + Custom Error Message", "अपना खुद का पैटर्न और अपनी भाषा में एरर संदेश।", "Regex='^[0-9]+$', Message='सिर्फ अंक भरें'।")
+                    DevOptionDetail("Column Rules (8 कॉलम: cbNo, se, flag, tak, type, side, reason, jackBusCb)", "हर Events कॉलम के लिए Allowed Mode, Required, Min/Max Length, Custom Regex, Custom Error Message और नई मल्टी-सेलेक्ट क्रॉस-कॉलम शर्त (requiredWithColumns)।", "उदाहरण: अगर 'flag' में डेटा हो तो 'se', 'tak' और 'reason' भी ज़रूरी हों — खाली रहने पर Check में CHECK एरर फ्लैग दिखेगा!"),
+                    DevOptionDetail("Engine & Range ({range} फॉर्मेट + कोर नियम)", "{range} टोकन का पूरा कंट्रोल (template, onlySeTemplate, onlyTakTemplate, emptyText, showDuration, durationTemplate — लाइव प्रीव्यू के साथ), dayMinutes (1440), midnightRollover, allowSe2400, treatTak0000As2400, defaultScheduledSupply (24), nilLabel (NIL), Reason लेबल्स, includeRosterInUsefulSupply, jackBusUsesFeedEvents, includeJbEventsIn33Kv, mergeTrBdIn33Kv, supplyMinClamp/MaxClamp।", "{range} को '{se}-{tak}' या '({dur})' सहित तुरंत बदलें — Remarks और हर रिपोर्ट में ऑटो-सिंक!"),
+                    DevOptionDetail("Register Calc (सभी 20 सब-कॉलम की गणना)", "tripSe..tripFlag, bdSe..bdReason, sdSe..sdReason, roSe..roReason, totalWithRo, totalWithoutRo, usefulSupply — हर एक के लिए मोड: DEFAULT, FORMULA, EVENT_FIELD, STATIC, SUM_TYPES, SUBTRACT_TYPES, SUBTRACT_FROM_DAY।", "उदाहरण: usefulSupply = CLAMP(dayMinutes - outageNoRo, 0, dayMinutes)।"),
+                    DevOptionDetail("33kV Calc (5 मुख्य रिपोर्ट कॉलम)", "scheduledSupply, actualSupply, compensated, reason, remarks — हर एक के लिए मोड: DEFAULT, FORMULA, STATIC और Format (RAW/HHMM/DOT/MINUTES)।", "उदाहरण: actualSupply = ROUND((dayMinutes - outageMins) / 60, 2)।"),
+                    DevOptionDetail("Formula Engine के ऑपरेटर्स और फ़ंक्शंस", "गणित: + - * / % | तुलना: == != < <= > >= | लॉजिक: and, or, not | फ़ंक्शंस: MIN, MAX, SUM, AVG, ABS, ROUND, FLOOR, CEIL, CLAMP, IF, DUR, HHMM, DOT, CONCAT, LEN, UPPER, LOWER, COALESCE।", "गलत फ़ॉर्मूला लिखने पर तुरंत लाल सिंटैक्स संकेत मिलता है।")
                 ),
                 combos = listOf(
                     DevComboExample(
-                        title = "सख्त समय और फ्लैग जाँच",
-                        combination = "Se/Tak: Required=ON, Min=4, Max=4 | Flag: Dropdown में सिर्फ मान्य कोड",
-                        output = "टाइपिंग की एक छोटी गलती भी Report बनने से पहले Events में लाल पकड़ ली जाती है।"
+                        title = "क्रॉस-कॉलम जाँच (requiredWithColumns)",
+                        combination = "type में डेटा हो → se, tak और side ज़रूरी चुनें | कारण में डेटा हो → type ज़रूरी चुनें",
+                        output = "यदि कोई भी ज़रूरी कॉलम खाली रह जाए तो Events की Check सेल में तुरंत CHECK एरर फ्लैग दिखता है।"
+                    ),
+                    DevComboExample(
+                        title = "रोस्टिंग छोड़कर सप्लाई निकालना (Custom Formula)",
+                        combination = "Register Calc → usefulSupply → FORMULA: dayMinutes - outageNoRo (Format: HHMM)",
+                        output = "Register और उससे जुड़ी रिपोर्ट में उपयोगी आपूर्ति बिना RO घटाए लाइव कैलकुलेट होगी।"
                     )
-                )
+                ),
+                tip = "सभी Engine नियम डिफ़ॉल्ट रूप से ऐप के पुराने व्यवहार पर सेट होते हैं। 'Defaults' बटन दबाकर कभी भी सब रीसेट किया जा सकता है। सारे नियम Backup JSON में भी सुरक्षित रहते हैं।"
             )
         )
     )

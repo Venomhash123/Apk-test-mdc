@@ -419,8 +419,8 @@ object ConditionalTokenEvaluator {
         }
         return when (srcUp) {
             TokenSources.REPORT33 -> listOf("substation", "feederDisplay", "scheduledSupply", "actualSupply", "compensated", "reason", "remarks", "count")
-            TokenSources.REGISTER -> listOf("cb", "tripSe", "tripTak", "tripDur", "bdSe", "bdTak", "bdDur", "bdFlag", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "totalWithRo", "totalWithoutRo", "usefulSupply", "count")
-            TokenSources.EVENTS -> listOf("cbNo", "se", "flag", "tak", "type", "side", "jackBusCb", "duration", "evRemark", "count")
+            TokenSources.REGISTER -> listOf("cb", "tripSe", "tripTak", "tripDur", "tripFlag", "bdSe", "bdTak", "bdDur", "bdReason", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "roReason", "totalWithRo", "totalWithoutRo", "usefulSupply", "count")
+            TokenSources.EVENTS -> listOf("cbNo", "se", "flag", "tak", "type", "side", "reason", "jackBusCb", "duration", "evRemark", "count")
             TokenSources.FEEDERS -> listOf("cbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark", "count")
             TokenSources.META -> listOf("date", "mode", "validCount", "errorCount", "historyCount", "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks")
             "TOKEN" -> tokenKeys
@@ -730,6 +730,7 @@ object ConditionalTokenEvaluator {
                     "flag" -> first.flag
                     "type" -> first.customTypeCode ?: first.normalizedType.name
                     "side" -> first.rawSide.ifBlank { first.side.code }
+                    "reason", "evreason" -> first.reason
                     "jackbuscb" -> first.resolvedJbCb.orEmpty()
                     "evremark" -> context.remarkForEvent(first)
                     else -> ""
@@ -762,9 +763,13 @@ object ConditionalTokenEvaluator {
                     "totalwithoutro" -> b.rows.lastOrNull { it.totalWithoutRo.isNotBlank() }?.totalWithoutRo.orEmpty()
                     "usefulsupply", "upyogi" -> b.rows.lastOrNull { it.usefulSupply.isNotBlank() }?.usefulSupply.orEmpty()
                     "tripdur" -> b.rows.firstNotNullOfOrNull { it.trip?.dur }.orEmpty()
+                    "tripflag" -> b.rows.firstNotNullOfOrNull { it.trip?.flag }.orEmpty()
                     "bddur" -> b.rows.firstNotNullOfOrNull { it.bd?.dur }.orEmpty()
+                    "bdreason" -> b.rows.firstNotNullOfOrNull { it.bd?.reason }.orEmpty()
                     "sddur" -> b.rows.firstNotNullOfOrNull { it.sd?.dur }.orEmpty()
+                    "sdreason" -> b.rows.firstNotNullOfOrNull { it.sd?.reason }.orEmpty()
                     "rodur" -> b.rows.firstNotNullOfOrNull { it.ro?.dur }.orEmpty()
+                    "roreason" -> b.rows.firstNotNullOfOrNull { it.ro?.reason }.orEmpty()
                     else -> b.rows.firstNotNullOfOrNull { it.customValues[column]?.takeIf { v -> v.isNotBlank() } }.orEmpty()
                 }
             }
@@ -868,18 +873,20 @@ object DefaultTokensCatalog {
             DefaultTokenInfo("tripSe", "{tripSe}", "Register", "Trip Se (Start)", "Events sheet ke TR rows (Register engine)", "Register table & Text Report (register source)", regRow?.trip?.se.orEmpty(), "Time (HHMM)", "0500"),
             DefaultTokenInfo("tripTak", "{tripTak}", "Register", "Trip Tak (End)", "Events sheet ke TR rows (Register engine)", "Register table & Text Report (register source)", regRow?.trip?.tak.orEmpty(), "Time (HHMM)", "0530"),
             DefaultTokenInfo("tripDur", "{tripDur}", "Register", "Trip Duration", "TR (Tak − Se) interval calculation", "Register table & Text Report (register source)", regRow?.trip?.dur.orEmpty(), "Duration (HHMM)", "0030"),
+            DefaultTokenInfo("tripFlag", "{tripFlag}", "Register", "Trip Flag", "Events sheet ke Flag column se (TR/TRBD rows)", "Register table & Text Report (register source)", regRow?.trip?.flag.orEmpty(), "Text / Code", "OC / EF"),
             DefaultTokenInfo("bdSe", "{bdSe}", "Register", "BD Se", "Events sheet ke BD/TRBD rows (Register engine)", "Register table & Text Report (register source)", regRow?.bd?.se.orEmpty(), "Time (HHMM)", "1015"),
             DefaultTokenInfo("bdTak", "{bdTak}", "Register", "BD Tak", "Events sheet ke BD/TRBD rows (Register engine)", "Register table & Text Report (register source)", regRow?.bd?.tak.orEmpty(), "Time (HHMM)", "1100"),
             DefaultTokenInfo("bdDur", "{bdDur}", "Register", "BD Duration", "BD (Tak − Se) interval calculation", "Register table & Text Report (register source)", regRow?.bd?.dur.orEmpty(), "Duration (HHMM)", "0045"),
-            DefaultTokenInfo("bdFlag", "{bdFlag}", "Register", "BD Flag", "Events sheet ke Flag column se (BD rows)", "Register table & Text Report (register source)", regRow?.bd?.flag.orEmpty(), "Text / Code", "EF"),
+            DefaultTokenInfo("bdReason", "{bdReason}", "Register", "BD कारण (Reason)", "Events sheet ke कारण column se (BD/TRBD rows)", "Register table & Text Report (register source)", regRow?.bd?.reason.orEmpty(), "Text", "Insulator burst"),
             DefaultTokenInfo("sdSe", "{sdSe}", "Register", "SD Se", "Events sheet ke SD rows (Register engine)", "Register table & Text Report (register source)", regRow?.sd?.se.orEmpty(), "Time (HHMM)", "1400"),
             DefaultTokenInfo("sdTak", "{sdTak}", "Register", "SD Tak", "Events sheet ke SD rows (Register engine)", "Register table & Text Report (register source)", regRow?.sd?.tak.orEmpty(), "Time (HHMM)", "1530"),
             DefaultTokenInfo("sdDur", "{sdDur}", "Register", "SD Duration", "SD (Tak − Se) interval calculation", "Register table & Text Report (register source)", regRow?.sd?.dur.orEmpty(), "Duration (HHMM)", "0130"),
-            DefaultTokenInfo("sdReason", "{sdReason}", "Register", "SD Reason", "Events ke Side/Flag se (SD rows)", "Register table & Text Report (register source)", regRow?.sd?.reason.orEmpty(), "Text", "D end SD"),
+            DefaultTokenInfo("sdReason", "{sdReason}", "Register", "SD कारण (Reason)", "Events sheet ke कारण column se (SD rows)", "Register table & Text Report (register source)", regRow?.sd?.reason.orEmpty(), "Text", "Line maintenance"),
             DefaultTokenInfo("roSe", "{roSe}", "Register", "RO/OP/FR Se", "Events sheet ke RO/OP/FR rows", "Register table & Text Report (register source)", regRow?.ro?.se.orEmpty(), "Time (HHMM)", "0600"),
             DefaultTokenInfo("roTak", "{roTak}", "Register", "RO/OP/FR Tak", "Events sheet ke RO/OP/FR rows", "Register table & Text Report (register source)", regRow?.ro?.tak.orEmpty(), "Time (HHMM)", "0630"),
             DefaultTokenInfo("roDur", "{roDur}", "Register", "RO/OP/FR Duration", "RO/OP/FR (Tak − Se) calculation", "Register table & Text Report (register source)", regRow?.ro?.dur.orEmpty(), "Duration (HHMM)", "0030"),
             DefaultTokenInfo("roType", "{roType}", "Register", "RO/OP/FR Type", "Events sheet ke Type column se (RO/OP/FR)", "Register table & Text Report (register source)", regRow?.ro?.type.orEmpty(), "Code", "RO / OP / FR"),
+            DefaultTokenInfo("roReason", "{roReason}", "Register", "RO/OP/FR कारण (Reason)", "Events sheet ke कारण column se (RO/OP/FR rows)", "Register table & Text Report (register source)", regRow?.ro?.reason.orEmpty(), "Text", "Grid roster"),
             DefaultTokenInfo("totalWithRo", "{totalWithRo}", "Register", "Total (RO Sahit)", "Register engine (TR+BD+SD+RO merged union)", "Register table, PDF & Text Report", reg?.rows?.lastOrNull()?.totalWithRo.orEmpty(), "Duration (HHMM)", "0230"),
             DefaultTokenInfo("totalWithoutRo", "{totalWithoutRo}", "Register", "Total (RO Chhodkar)", "Register engine (TR+BD+SD merged union)", "Register table, PDF & Text Report", reg?.rows?.lastOrNull()?.totalWithoutRo.orEmpty(), "Duration (HHMM)", "0200"),
             DefaultTokenInfo("usefulSupply", "{usefulSupply}", "Register", "Upyogi Supply", "Register engine (24:00 − Total without RO)", "Register table, PDF & Text Report", reg?.rows?.lastOrNull()?.usefulSupply.orEmpty(), "Duration (HHMM)", "2200"),
@@ -891,7 +898,8 @@ object DefaultTokensCatalog {
             DefaultTokenInfo("flag", "{flag}", "Events", "Relay Flag", "Events sheet column C (Flag)", "Text Report (events source), Highlights", ev?.flag.orEmpty(), "Code", "OC / EF"),
             DefaultTokenInfo("type", "{type}", "Events", "Event Type", "Events sheet column E (TR/BD/SD/RO...)", "Text Report (events source), Highlights", ev?.customTypeCode ?: ev?.normalizedType?.name.orEmpty(), "Code", "TR / BD / SD"),
             DefaultTokenInfo("side", "{side}", "Events", "Side (D/T)", "Events sheet column F (Side)", "Text Report (events source), Highlights", ev?.rawSide.orEmpty(), "Code (1 Letter)", "D ya T"),
-            DefaultTokenInfo("jackBusCb", "{jackBusCb}", "Events", "Jack Bus CB", "Events sheet column G (Jack Bus CB)", "Text Report (events source), Register", ev?.resolvedJbCb.orEmpty(), "Text / Code", "5"),
+            DefaultTokenInfo("evReason", "{evReason}", "Events", "Event कारण (Reason)", "Events sheet column G (कारण)", "Text Report (events source), Register, Remarks", ev?.reason.orEmpty(), "Text", "Insulator flashover"),
+            DefaultTokenInfo("jackBusCb", "{jackBusCb}", "Events", "Jack Bus CB", "Events sheet column H (Jack Bus CB)", "Text Report (events source), Register", ev?.resolvedJbCb.orEmpty(), "Text / Code", "5"),
             DefaultTokenInfo("dur", "{dur}", "Events", "Event Duration", "Calculated Tak − Se (Events row)", "Text Report (events source)", ev?.let { minutesToHHMM((it.takMin - it.seMin).coerceAtLeast(0)) }.orEmpty(), "Duration (HHMM)", "0130"),
 
             // Feeders built-in tokens
@@ -902,7 +910,7 @@ object DefaultTokensCatalog {
             DefaultTokenInfo("isJackBus", "{isJackBus}", "Feeders", "Jack Bus (Y/N)", "Feeders master sheet ke JB flag se", "Text Report (feeders source), JB logic", fd?.isJackBus.orEmpty(), "Boolean (Y/N)", "Y ya N"),
 
             // Remarks Templates built-in placeholders (strictly unique names)
-            DefaultTokenInfo("range", "{range}", "Remarks Template", "Time Range", "Event se/tak (e.g. 05:00 to 06:30)", "Customize > Remarks templates & custom rules", "05:00 to 06:30", "Time Range (Text)", "05:00 to 06:30"),
+            DefaultTokenInfo("range", "{range}", "Remarks Template", "Time Range", "Event se/tak (Rules > Range Format se customizable)", "Customize > Remarks templates & custom rules", "05:00 to 06:30", "Time Range (Text)", "05:00 to 06:30"),
             DefaultTokenInfo("sideEnd", "{sideEnd}", "Remarks Template", "Side End Text", "Side code (D = distribution end, T = transmission end)", "Customize > Remarks templates (BD/SD/TRBD)", "distribution end", "Text", "distribution end"),
             DefaultTokenInfo("duration", "{duration}", "Remarks Template", "Duration (Remarks)", "Event Tak − Se formatted duration", "Customize > Remarks templates & custom rules", "01:30", "Duration (HH:MM)", "01:30"),
             DefaultTokenInfo("cb", "{cb}", "Remarks Template", "Feeder CB (Remarks)", "Event row ka CB number", "Customize > Remarks custom rules", ev?.cbNo.orEmpty(), "Text / Code", "1"),
@@ -915,6 +923,7 @@ object DefaultTokensCatalog {
             DefaultTokenInfo("remarkFlag", "{remarkFlag}", "Remarks Template", "Remark Flag", "Event flag code (Remarks)", "Customize > Remarks templates", ev?.flag.orEmpty(), "Code", "OC"),
             DefaultTokenInfo("remarkSide", "{remarkSide}", "Remarks Template", "Remark Side", "Event side code (Remarks)", "Customize > Remarks templates", ev?.rawSide.orEmpty(), "Code (1 Letter)", "D ya T"),
             DefaultTokenInfo("remarkType", "{remarkType}", "Remarks Template", "Remark Type", "Event type code (Remarks)", "Customize > Remarks templates", ev?.customTypeCode ?: ev?.normalizedType?.name.orEmpty(), "Code", "TR"),
+            DefaultTokenInfo("remarkReason", "{remarkReason}", "Remarks Template", "Remark कारण (Reason)", "Events sheet ke कारण column se (Remarks)", "Customize > Remarks templates & custom rules", ev?.reason.orEmpty(), "Text", "Insulator burst"),
             DefaultTokenInfo("remarkKv", "{remarkKv}", "Remarks Template", "Remark Voltage (kV)", "Event feeder kV (Remarks)", "Customize > Remarks templates", fd?.kv.orEmpty(), "Number / Text", "33"),
 
             // Universal Remarks summary & per-row tokens

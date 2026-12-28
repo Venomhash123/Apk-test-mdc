@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.engine.PythonMiniScriptEngine
+import com.example.core.engine.PythonSyntaxChecker
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.ScriptTokenSpec
@@ -93,6 +94,12 @@ fun ScriptTokenBuilderDialog(
     val parsedParams = remember(paramsRaw) {
         paramsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
+    val liveDiagnostics = remember(codeText, selectedSources, parsedParams) {
+        if (codeText.isBlank()) emptyList()
+        else PythonSyntaxChecker.check(codeText, selectedSources, parsedParams)
+    }
+    val liveErrorCount = liveDiagnostics.count { it.severity == PythonSyntaxChecker.Severity.ERROR }
+    val liveWarnCount = liveDiagnostics.count { it.severity == PythonSyntaxChecker.Severity.WARNING }
     val parsedTestArgs = remember(testArgsRaw) {
         if (testArgsRaw.isEmpty()) emptyList()
         else testArgsRaw.split("|").map { it.trim() }
@@ -465,6 +472,71 @@ fun ScriptTokenBuilderDialog(
                     editorTitle = keyText.trim().removePrefix("{").removeSuffix("}").ifEmpty { "Python" },
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (liveDiagnostics.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (liveErrorCount > 0) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (liveErrorCount > 0) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                            else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("python_diagnostics_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Syntax Check: $liveErrorCount error(s), $liveWarnCount warning(s)",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (liveErrorCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                            )
+                            liveDiagnostics.take(12).forEach { d ->
+                                val isErr = d.severity == PythonSyntaxChecker.Severity.ERROR
+                                val tagLabel = if (isErr) "ERR" else "WARN"
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "[$tagLabel L${d.line}:C${d.column}] ${d.message}",
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontSize = 9.5.sp,
+                                        color = if (isErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (d.hint.isNotBlank()) {
+                                        Text(
+                                            text = "  Hint: ${d.hint}",
+                                            fontSize = 9.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            if (liveDiagnostics.size > 12) {
+                                Text(
+                                    text = "+${liveDiagnostics.size - 12} more diagnostics...",
+                                    fontSize = 9.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                } else if (codeText.isNotBlank()) {
+                    Text(
+                        text = "✓ Syntax OK (0 errors, 0 warnings)",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = extra.validBadgeText,
+                        modifier = Modifier.testTag("python_diagnostics_ok")
+                    )
+                }
 
                 Text(
                     text = "Safety: maxSteps=$parsedMaxSteps (100–200000) infinite while/loop rokta hai. Sheets read-only hain, import/file/net band hai.",

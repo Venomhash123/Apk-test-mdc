@@ -43,11 +43,11 @@ class UniversalRemarksTest {
         FeederRow(id = "f11", cbNo = "11", kv = "11", name = "Aux 11kV", hideIn33kV = "N", isJackBus = "N")
     )
     private val events = listOf(
-        ParsedValidEvent("e1", 0, "101", EventTypeCode.TR, null, 300, 320, "0500", "0520", "oc", SideCode.T, "T", null),
-        ParsedValidEvent("e2", 1, "101", EventTypeCode.BD, null, 303, 322, "0503", "0522", "ef", SideCode.T, "T", null),
-        ParsedValidEvent("e3", 2, "101", EventTypeCode.RO, null, 600, 660, "1000", "1100", "ro", SideCode.D, "D", null),
-        ParsedValidEvent("e4", 3, "1", EventTypeCode.TR, null, 480, 495, "0800", "0815", "oc", SideCode.D, "D", null),
-        ParsedValidEvent("e5", 4, "11", EventTypeCode.SD, null, 720, 780, "1200", "1300", "sd", SideCode.D, "D", null)
+        ParsedValidEvent("e1", 0, "101", EventTypeCode.TR, null, 300, 320, "0500", "0520", "oc", SideCode.T, "T", resolvedJbCb = null),
+        ParsedValidEvent("e2", 1, "101", EventTypeCode.BD, null, 303, 322, "0503", "0522", "ef", SideCode.T, "T", resolvedJbCb = null),
+        ParsedValidEvent("e3", 2, "101", EventTypeCode.RO, null, 600, 660, "1000", "1100", "ro", SideCode.D, "D", resolvedJbCb = null),
+        ParsedValidEvent("e4", 3, "1", EventTypeCode.TR, null, 480, 495, "0800", "0815", "oc", SideCode.D, "D", resolvedJbCb = null),
+        ParsedValidEvent("e5", 4, "11", EventTypeCode.SD, null, 720, 780, "1200", "1300", "sd", SideCode.D, "D", resolvedJbCb = null)
     )
 
     @Test

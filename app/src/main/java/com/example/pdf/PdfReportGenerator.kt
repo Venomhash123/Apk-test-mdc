@@ -527,10 +527,11 @@ object PdfReportGenerator {
         key == "tripSe" -> r.trip?.se.orEmpty()
         key == "tripTak" -> r.trip?.tak.orEmpty()
         key == "tripDur" -> r.trip?.dur.orEmpty()
+        key == "tripFlag" -> r.trip?.flag.orEmpty()
         key == "bdSe" -> r.bd?.se.orEmpty()
         key == "bdTak" -> r.bd?.tak.orEmpty()
         key == "bdDur" -> r.bd?.dur.orEmpty()
-        key == "bdFlag" -> r.bd?.flag.orEmpty()
+        key == "bdReason" -> r.bd?.reason.orEmpty()
         key == "sdSe" -> r.sd?.se.orEmpty()
         key == "sdTak" -> r.sd?.tak.orEmpty()
         key == "sdDur" -> r.sd?.dur.orEmpty()
@@ -539,6 +540,7 @@ object PdfReportGenerator {
         key == "roTak" -> r.ro?.tak.orEmpty()
         key == "roDur" -> r.ro?.dur.orEmpty()
         key == "roType" -> r.ro?.type.orEmpty()
+        key == "roReason" -> r.ro?.reason.orEmpty()
         key == "totalWithRo" -> r.totalWithRo
         key == "totalWithoutRo" -> r.totalWithoutRo
         key == "usefulSupply" -> r.usefulSupply

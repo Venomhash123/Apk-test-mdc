@@ -108,18 +108,20 @@ fun RemarksTemplatesEditor(
     customTokens: List<CustomTokenConfig> = emptyList(),
     tokenContext: TokenEvalContext? = null,
     dropdowns: DropdownConfig = DefaultConfig.defaultDropdowns(),
-    feeders: List<FeederRow> = emptyList()
+    feeders: List<FeederRow> = emptyList(),
+    engineRules: com.example.core.model.EngineRulesConfig = com.example.core.model.EngineRulesConfig()
 ) {
     val extra = LocalToolkitColors.current
     var activeTarget by remember { mutableStateOf(RemarkFieldTarget.TR) }
     var sampleType by remember { mutableStateOf("TR") }
     var sampleFlag by remember { mutableStateOf(dropdowns.flag.firstOrNull()?.code ?: "oc") }
     var sampleSide by remember { mutableStateOf(dropdowns.side.firstOrNull()?.code ?: "D") }
+    var sampleReason by remember { mutableStateOf("") }
     var sampleDurMin by remember { mutableStateOf("30") }
     var sampleKv by remember { mutableStateOf("33") }
     var sampleCb by remember { mutableStateOf(feeders.firstOrNull { it.kv.trim() == "33" }?.cbNo ?: "1") }
 
-    val preview = remember(templates, dropdowns, feeders, customTokens, tokenContext, sampleType, sampleFlag, sampleSide, sampleDurMin, sampleCb, sampleKv) {
+    val preview = remember(templates, dropdowns, feeders, customTokens, tokenContext, sampleType, sampleFlag, sampleSide, sampleReason, sampleDurMin, sampleCb, sampleKv, engineRules) {
         previewRemarkPhrase(
             sampleTypeCode = sampleType,
             sampleFlag = sampleFlag,
@@ -131,7 +133,9 @@ fun RemarksTemplatesEditor(
             feeders = feeders,
             customTokens = customTokens,
             tokenContext = tokenContext,
-            sampleKv = sampleKv
+            sampleKv = sampleKv,
+            sampleReason = sampleReason,
+            engineRules = engineRules
         )
     }
     val hiddenSet = remember(templates.hiddenPlaceholders) {
@@ -233,6 +237,13 @@ fun RemarksTemplatesEditor(
                             modifier = Modifier.weight(0.7f)
                         )
                     }
+                    OutlinedTextField(
+                        value = sampleReason,
+                        onValueChange = { sampleReason = it },
+                        label = { Text("कारण (Sample {remarkReason})", fontSize = 10.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("remarks_preview_sample_reason")
+                    )
                     LivePreviewFeedbackCard(
                         feedback = ValidationFeedback(
                             previewText = "${preview.output.ifBlank { "(khali)" }}\nSource: ${preview.usedRuleName ?: preview.templateSource}",
@@ -781,10 +792,10 @@ private fun sourcePlaceholdersList(
                 listOf("cbNo", "substation", "feederDisplay", "scheduledSupply", "actualSupply", "compensated", "reason", "remarks")
             )
             low == "register" -> out.addAll(
-                listOf("regCbNo", "feederName", "heading", "note", "tripSe", "tripTak", "tripDur", "bdSe", "bdTak", "bdDur", "bdFlag", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "totalWithRo", "totalWithoutRo", "usefulSupply")
+                listOf("regCbNo", "feederName", "heading", "note", "tripSe", "tripTak", "tripDur", "tripFlag", "bdSe", "bdTak", "bdDur", "bdReason", "sdSe", "sdTak", "sdDur", "sdReason", "roSe", "roTak", "roDur", "roType", "roReason", "totalWithRo", "totalWithoutRo", "usefulSupply")
             )
             low == "events" -> out.addAll(
-                listOf("evCbNo", "se", "tak", "dur", "flag", "type", "side", "jackBusCb", "evRemark")
+                listOf("evCbNo", "se", "tak", "dur", "flag", "type", "side", "evReason", "jackBusCb", "evRemark")
             )
             low == "feeders" -> out.addAll(
                 listOf("fdCbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark")

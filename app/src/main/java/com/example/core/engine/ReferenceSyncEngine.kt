@@ -196,6 +196,28 @@ object ReferenceSyncEngine {
             pdfSummaryFilterValue = renameTokenKeyInText(config.report33Layout.pdfSummaryFilterValue, oldClean, newClean)
         )
 
+        val er = config.engineRules
+        val updatedEngineRules = er.copy(
+            rangeFormat = er.rangeFormat.copy(
+                template = renameTokenKeyInText(er.rangeFormat.template, oldClean, newClean),
+                onlySeTemplate = renameTokenKeyInText(er.rangeFormat.onlySeTemplate, oldClean, newClean),
+                onlyTakTemplate = renameTokenKeyInText(er.rangeFormat.onlyTakTemplate, oldClean, newClean),
+                durationTemplate = renameTokenKeyInText(er.rangeFormat.durationTemplate, oldClean, newClean)
+            ),
+            registerSubColumnRules = er.registerSubColumnRules.mapValues { (_, r) ->
+                r.copy(
+                    formula = renameTokenKeyInText(r.formula, oldClean, newClean),
+                    staticValue = renameTokenKeyInText(r.staticValue, oldClean, newClean)
+                )
+            },
+            report33FieldRules = er.report33FieldRules.mapValues { (_, r) ->
+                r.copy(
+                    formula = renameTokenKeyInText(r.formula, oldClean, newClean),
+                    staticValue = renameTokenKeyInText(r.staticValue, oldClean, newClean)
+                )
+            }
+        )
+
         val updatedConfig = config.copy(
             textTemplate = updatedActiveTpl,
             textTemplates = updatedTextTemplates,
@@ -209,7 +231,8 @@ object ReferenceSyncEngine {
             report33ExtraColumns = renameInExtraCols(config.report33ExtraColumns, oldClean, newClean),
             customTabs = updatedCustomTabs,
             registerLayout = updatedRegLayout,
-            report33Layout = updatedR33Layout
+            report33Layout = updatedR33Layout,
+            engineRules = updatedEngineRules
         )
         return updatedConfig to updatedTabData
     }

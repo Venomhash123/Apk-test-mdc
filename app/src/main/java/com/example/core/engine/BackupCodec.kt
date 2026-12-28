@@ -22,6 +22,7 @@ import com.example.core.model.ConditionalTokenSpec
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.DropdownConfig
 import com.example.core.model.DropdownOptionItem
+import com.example.core.model.EngineRulesConfig
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
 import com.example.core.model.ExtraColCalcSpec
@@ -36,10 +37,15 @@ import com.example.core.model.HighlightRuleConfig
 import com.example.core.model.HistoryEntry
 import com.example.core.model.ManualInputType
 import com.example.core.model.ManualTokenSpec
+import com.example.core.model.RangeFormatRule
 import com.example.core.model.RegisterHeaderConfig
+import com.example.core.model.RegisterSubColMode
+import com.example.core.model.RegisterSubColRule
 import com.example.core.model.RemarkCustomPlaceholder
 import com.example.core.model.RemarkCustomRule
 import com.example.core.model.RemarksTemplateConfig
+import com.example.core.model.Report33FieldMode
+import com.example.core.model.Report33FieldRule
 import com.example.core.model.Report33HeaderConfig
 import com.example.core.model.ScriptTokenSpec
 import com.example.core.model.TableLayoutConfig
@@ -181,6 +187,7 @@ object BackupCodec {
                 tak = obj.entries["tak"]?.asStr().orEmpty(),
                 type = obj.entries["type"]?.asStr().orEmpty(),
                 side = obj.entries["side"]?.asStr().orEmpty(),
+                reason = obj.entries["reason"]?.asStr().orEmpty(),
                 jackBusCb = obj.entries["jackBusCb"]?.asStr().orEmpty(),
                 customValues = parseStringMap(obj.entries["customValues"]?.asObj())
             )
@@ -196,6 +203,7 @@ object BackupCodec {
                 "tak" to JsonVal.Str(ev.tak),
                 "type" to JsonVal.Str(ev.type),
                 "side" to JsonVal.Str(ev.side),
+                "reason" to JsonVal.Str(ev.reason),
                 "jackBusCb" to JsonVal.Str(ev.jackBusCb)
             )
             if (ev.customValues.isNotEmpty()) {
@@ -318,8 +326,133 @@ object BackupCodec {
             inputType = ManualInputType.fromRaw(obj.entries["inputType"]?.asStr()),
             minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
             maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
-            options = obj.entries["options"]?.asArr()?.items?.mapNotNull { it.asStr() }.orEmpty()
+            options = obj.entries["options"]?.asArr()?.items?.mapNotNull { it.asStr() }.orEmpty(),
+            requiredWithColumns = parseStringList(obj.entries["requiredWithColumns"]?.asArr())
         )
+    }
+
+    private fun parseEngineRules(obj: JsonVal.Obj?, fallback: EngineRulesConfig): EngineRulesConfig {
+        if (obj == null) return fallback
+        val rfObj = obj.entries["rangeFormat"]?.asObj()
+        val rf = if (rfObj != null) {
+            RangeFormatRule(
+                template = rfObj.entries["template"]?.asStr() ?: fallback.rangeFormat.template,
+                onlySeTemplate = rfObj.entries["onlySeTemplate"]?.asStr() ?: fallback.rangeFormat.onlySeTemplate,
+                onlyTakTemplate = rfObj.entries["onlyTakTemplate"]?.asStr() ?: fallback.rangeFormat.onlyTakTemplate,
+                emptyText = rfObj.entries["emptyText"]?.asStr() ?: fallback.rangeFormat.emptyText,
+                showDuration = rfObj.entries["showDuration"]?.asBool() ?: fallback.rangeFormat.showDuration,
+                durationTemplate = rfObj.entries["durationTemplate"]?.asStr() ?: fallback.rangeFormat.durationTemplate
+            )
+        } else fallback.rangeFormat
+
+        val regRulesObj = obj.entries["registerSubColumnRules"]?.asObj()
+        val regRules = LinkedHashMap<String, RegisterSubColRule>()
+        if (regRulesObj != null) {
+            for ((k, v) in regRulesObj.entries) {
+                val ro = v.asObj() ?: continue
+                regRules[k] = RegisterSubColRule(
+                    key = k,
+                    mode = RegisterSubColMode.fromRaw(ro.entries["mode"]?.asStr().orEmpty()),
+                    formula = ro.entries["formula"]?.asStr().orEmpty(),
+                    types = parseStringList(ro.entries["types"]?.asArr()),
+                    subtractTypes = parseStringList(ro.entries["subtractTypes"]?.asArr()),
+                    field = ro.entries["field"]?.asStr().orEmpty(),
+                    staticValue = ro.entries["staticValue"]?.asStr().orEmpty(),
+                    format = TokenFormat.fromRaw(ro.entries["format"]?.asStr().orEmpty())
+                )
+            }
+        }
+
+        val r33RulesObj = obj.entries["report33FieldRules"]?.asObj()
+        val r33Rules = LinkedHashMap<String, Report33FieldRule>()
+        if (r33RulesObj != null) {
+            for ((k, v) in r33RulesObj.entries) {
+                val ro = v.asObj() ?: continue
+                r33Rules[k] = Report33FieldRule(
+                    key = k,
+                    mode = Report33FieldMode.fromRaw(ro.entries["mode"]?.asStr().orEmpty()),
+                    formula = ro.entries["formula"]?.asStr().orEmpty(),
+                    staticValue = ro.entries["staticValue"]?.asStr().orEmpty(),
+                    format = TokenFormat.fromRaw(ro.entries["format"]?.asStr().orEmpty())
+                )
+            }
+        }
+
+        return EngineRulesConfig(
+            dayMinutes = (obj.entries["dayMinutes"]?.asInt() ?: fallback.dayMinutes).coerceIn(60, 2880),
+            midnightRollover = obj.entries["midnightRollover"]?.asBool() ?: fallback.midnightRollover,
+            allowSe2400 = obj.entries["allowSe2400"]?.asBool() ?: fallback.allowSe2400,
+            treatTak0000As2400 = obj.entries["treatTak0000As2400"]?.asBool() ?: fallback.treatTak0000As2400,
+            defaultScheduledSupply = obj.entries["defaultScheduledSupply"]?.asStr() ?: fallback.defaultScheduledSupply,
+            nilLabel = obj.entries["nilLabel"]?.asStr() ?: fallback.nilLabel,
+            distReasonLabel = obj.entries["distReasonLabel"]?.asStr() ?: fallback.distReasonLabel,
+            transReasonLabel = obj.entries["transReasonLabel"]?.asStr() ?: fallback.transReasonLabel,
+            bothReasonLabel = obj.entries["bothReasonLabel"]?.asStr() ?: fallback.bothReasonLabel,
+            includeRosterInUsefulSupply = obj.entries["includeRosterInUsefulSupply"]?.asBool() ?: fallback.includeRosterInUsefulSupply,
+            jackBusUsesFeedEvents = obj.entries["jackBusUsesFeedEvents"]?.asBool() ?: fallback.jackBusUsesFeedEvents,
+            includeJbEventsIn33Kv = obj.entries["includeJbEventsIn33Kv"]?.asBool() ?: fallback.includeJbEventsIn33Kv,
+            mergeTrBdIn33Kv = obj.entries["mergeTrBdIn33Kv"]?.asBool() ?: fallback.mergeTrBdIn33Kv,
+            supplyMinClamp = (obj.entries["supplyMinClamp"]?.asInt() ?: fallback.supplyMinClamp).coerceAtLeast(0),
+            supplyMaxClamp = (obj.entries["supplyMaxClamp"]?.asInt() ?: fallback.supplyMaxClamp).coerceAtLeast(60),
+            rangeFormat = rf,
+            registerSubColumnRules = regRules,
+            report33FieldRules = r33Rules
+        )
+    }
+
+    private fun serializeEngineRules(er: EngineRulesConfig): JsonVal.Obj {
+        val regMap = LinkedHashMap<String, JsonVal>()
+        for ((k, r) in er.registerSubColumnRules) {
+            if (r.mode == RegisterSubColMode.DEFAULT) continue
+            regMap[k] = JsonVal.Obj(linkedMapOf(
+                "key" to JsonVal.Str(k),
+                "mode" to JsonVal.Str(r.mode.raw),
+                "formula" to JsonVal.Str(r.formula),
+                "types" to JsonVal.Arr(ArrayList(r.types.map { JsonVal.Str(it) })),
+                "subtractTypes" to JsonVal.Arr(ArrayList(r.subtractTypes.map { JsonVal.Str(it) })),
+                "field" to JsonVal.Str(r.field),
+                "staticValue" to JsonVal.Str(r.staticValue),
+                "format" to JsonVal.Str(r.format.raw)
+            ))
+        }
+        val r33Map = LinkedHashMap<String, JsonVal>()
+        for ((k, r) in er.report33FieldRules) {
+            if (r.mode == Report33FieldMode.DEFAULT) continue
+            r33Map[k] = JsonVal.Obj(linkedMapOf(
+                "key" to JsonVal.Str(k),
+                "mode" to JsonVal.Str(r.mode.raw),
+                "formula" to JsonVal.Str(r.formula),
+                "staticValue" to JsonVal.Str(r.staticValue),
+                "format" to JsonVal.Str(r.format.raw)
+            ))
+        }
+        return JsonVal.Obj(linkedMapOf(
+            "dayMinutes" to JsonVal.Num(er.dayMinutes.toString()),
+            "midnightRollover" to JsonVal.Bool(er.midnightRollover),
+            "allowSe2400" to JsonVal.Bool(er.allowSe2400),
+            "treatTak0000As2400" to JsonVal.Bool(er.treatTak0000As2400),
+            "defaultScheduledSupply" to JsonVal.Str(er.defaultScheduledSupply),
+            "nilLabel" to JsonVal.Str(er.nilLabel),
+            "distReasonLabel" to JsonVal.Str(er.distReasonLabel),
+            "transReasonLabel" to JsonVal.Str(er.transReasonLabel),
+            "bothReasonLabel" to JsonVal.Str(er.bothReasonLabel),
+            "includeRosterInUsefulSupply" to JsonVal.Bool(er.includeRosterInUsefulSupply),
+            "jackBusUsesFeedEvents" to JsonVal.Bool(er.jackBusUsesFeedEvents),
+            "includeJbEventsIn33Kv" to JsonVal.Bool(er.includeJbEventsIn33Kv),
+            "mergeTrBdIn33Kv" to JsonVal.Bool(er.mergeTrBdIn33Kv),
+            "supplyMinClamp" to JsonVal.Num(er.supplyMinClamp.toString()),
+            "supplyMaxClamp" to JsonVal.Num(er.supplyMaxClamp.toString()),
+            "rangeFormat" to JsonVal.Obj(linkedMapOf(
+                "template" to JsonVal.Str(er.rangeFormat.template),
+                "onlySeTemplate" to JsonVal.Str(er.rangeFormat.onlySeTemplate),
+                "onlyTakTemplate" to JsonVal.Str(er.rangeFormat.onlyTakTemplate),
+                "emptyText" to JsonVal.Str(er.rangeFormat.emptyText),
+                "showDuration" to JsonVal.Bool(er.rangeFormat.showDuration),
+                "durationTemplate" to JsonVal.Str(er.rangeFormat.durationTemplate)
+            )),
+            "registerSubColumnRules" to JsonVal.Obj(regMap),
+            "report33FieldRules" to JsonVal.Obj(r33Map)
+        ))
     }
 
     private fun parseCustomization(cust: JsonVal.Obj, defaults: ToolkitConfig): ToolkitConfig {
@@ -338,6 +471,7 @@ object BackupCodec {
             tak = parseRule(crObj?.entries?.get("tak")?.asObj(), defaults.columnRules.tak),
             type = parseRule(crObj?.entries?.get("type")?.asObj(), defaults.columnRules.type),
             side = parseRule(crObj?.entries?.get("side")?.asObj(), defaults.columnRules.side),
+            reason = parseRule(crObj?.entries?.get("reason")?.asObj(), defaults.columnRules.reason),
             jackBusCb = parseRule(crObj?.entries?.get("jackBusCb")?.asObj(), defaults.columnRules.jackBusCb)
         )
 
@@ -437,7 +571,8 @@ object BackupCodec {
             registerHighlightRules = registerHighlightRules,
             report33HighlightRules = report33HighlightRules,
             registerLayout = registerLayout,
-            report33Layout = report33Layout
+            report33Layout = report33Layout,
+            engineRules = parseEngineRules(cust.entries["engineRules"]?.asObj(), defaults.engineRules)
         )
     }
 
@@ -458,8 +593,10 @@ object BackupCodec {
         rulesMap[EventColumnKey.TAK.key] = mergeRule(existingRules["tak"]?.asObj(), config.columnRules.tak)
         rulesMap[EventColumnKey.TYPE.key] = mergeRule(existingRules["type"]?.asObj(), config.columnRules.type)
         rulesMap[EventColumnKey.SIDE.key] = mergeRule(existingRules["side"]?.asObj(), config.columnRules.side)
+        rulesMap[EventColumnKey.REASON.key] = mergeRule(existingRules["reason"]?.asObj(), config.columnRules.reason)
         rulesMap[EventColumnKey.JACK_BUS_CB.key] = mergeRule(existingRules["jackBusCb"]?.asObj(), config.columnRules.jackBusCb)
         cust["columnRules"] = JsonVal.Obj(rulesMap)
+        cust["engineRules"] = serializeEngineRules(config.engineRules)
 
         val existingRt = existing.entries["remarksTemplates"]?.asObj()?.entries ?: emptyMap()
         val rtMap = LinkedHashMap<String, JsonVal>(existingRt)
@@ -1268,6 +1405,7 @@ object BackupCodec {
         map["minNumber"] = JsonVal.Str(rule.minNumber)
         map["maxNumber"] = JsonVal.Str(rule.maxNumber)
         map["options"] = JsonVal.Arr(ArrayList(rule.options.map { JsonVal.Str(it) }))
+        map["requiredWithColumns"] = JsonVal.Arr(ArrayList(rule.requiredWithColumns.map { JsonVal.Str(it) }))
         return JsonVal.Obj(map)
     }
 
