@@ -87,9 +87,10 @@ import com.example.ui.theme.JetBrainsMonoFont
 object PythonEditorUtils {
     private const val TAB = "    "
     private val ERROR_LINE_RX = Regex("^Line\\s+(\\d+)\\s*:", RegexOption.IGNORE_CASE)
-    private val DEDENT_AFTER_KW_RX = Regex("^(return|break|continue|pass)(\\b|$)")
+    private val DEDENT_AFTER_KW_RX = Regex("^(return|break|continue|pass|raise)(\\b|$)")
     private val UNICODE_SPACE_RX = Regex("[\u00A0\u2002\u2003\u2009\u3000]")
     private val DICT_KEY_RX = Regex("""\[\s*(['"])([^'"\n]*)$""")
+    private val DOT_METHOD_RX = Regex("""(?:[A-Za-z0-9_)\]"'])\s*\.([A-Za-z_]*)$""")
     private val IDENT_TAIL_RX = Regex("""([A-Za-z_][A-Za-z0-9_]*)$""")
     private val USER_DEF_RX = Regex("""^\s*def\s+([A-Za-z_][A-Za-z0-9_]*)""")
     private val USER_VAR_RX = Regex("""^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)""")
@@ -224,7 +225,7 @@ object PythonEditorUtils {
         val curBefore = text.substring(lineStart, start)
         val curIndent = text.substring(lineStart, lineEnd).takeWhile { it == ' ' }
         val isBlockHeader = snippet.trimStart().let {
-            it.startsWith("elif") || it.startsWith("else")
+            it.startsWith("elif") || it.startsWith("else") || it.startsWith("except") || it.startsWith("finally")
         }
 
         if (isBlockHeader && curBefore.all { it == ' ' }) {
@@ -293,36 +294,79 @@ object PythonEditorUtils {
         val rawLines = normalizeSpaces(code).replace("\r\n", "\n").replace("\r", "\n").split('\n')
         val out = ArrayList<String>(rawLines.size)
         var expectedDepth = 0
-        val dedentKwRx = Regex("^(elif\\b|else\\s*:)")
-        val returnKwRx = Regex("^(return|break|continue|pass)(\\b|$)")
+        val dedentKwRx = Regex("^(elif\\b|else\\s*:|except\\b|finally\\s*:)")
+        val returnKwRx = Regex("^(return|break|continue|pass|raise)(\\b|$)")
         var parenDepth = 0
+        var inTriple: Char? = null
 
         for (raw in rawLines) {
+            if (inTriple != null) {
+                out.add(raw)
+                inTriple = advanceTripleQuote(raw, inTriple)
+                continue
+            }
+            val nextTriple = advanceTripleQuote(raw, null)
             val trimmedRight = raw.trimEnd()
             val trimmed = trimmedRight.trimStart()
             if (trimmed.isEmpty()) {
                 out.add("")
+                inTriple = nextTriple
                 continue
             }
             if (parenDepth > 0) {
                 out.add(TAB.repeat(expectedDepth + 1) + trimmed)
                 parenDepth = (parenDepth + countParenDelta(trimmed)).coerceAtLeast(0)
+                inTriple = nextTriple
                 continue
             }
             if (dedentKwRx.containsMatchIn(trimmed) && expectedDepth > 0) {
                 expectedDepth--
             }
             out.add(TAB.repeat(expectedDepth) + trimmed)
-            val codeOnly = stripTrailingComment(trimmed).trim()
-            parenDepth = (parenDepth + countParenDelta(codeOnly)).coerceAtLeast(0)
-            if (parenDepth == 0) {
-                when {
-                    codeOnly.endsWith(":") -> expectedDepth++
-                    returnKwRx.containsMatchIn(codeOnly) && expectedDepth > 0 -> expectedDepth--
+            if (nextTriple == null) {
+                val codeOnly = stripTrailingComment(trimmed).trim()
+                parenDepth = (parenDepth + countParenDelta(codeOnly)).coerceAtLeast(0)
+                if (parenDepth == 0) {
+                    when {
+                        codeOnly.endsWith(":") -> expectedDepth++
+                        returnKwRx.containsMatchIn(codeOnly) && expectedDepth > 0 -> expectedDepth--
+                    }
                 }
             }
+            inTriple = nextTriple
         }
         return out.joinToString("\n")
+    }
+
+    private fun advanceTripleQuote(line: String, current: Char?): Char? {
+        var triple = current
+        var single: Char? = null
+        var i = 0
+        val n = line.length
+        while (i < n) {
+            val c = line[i]
+            if (triple != null) {
+                if (c == '\\' && i + 1 < n) { i += 2; continue }
+                if (i + 2 < n && c == triple && line[i + 1] == triple && line[i + 2] == triple) {
+                    triple = null; i += 3; continue
+                }
+                i++; continue
+            }
+            if (single != null) {
+                if (c == '\\' && i + 1 < n) { i += 2; continue }
+                if (c == single) single = null
+                i++; continue
+            }
+            if (c == '#') return null
+            if (c == '\'' || c == '"') {
+                if (i + 2 < n && line[i + 1] == c && line[i + 2] == c) {
+                    triple = c; i += 3; continue
+                }
+                single = c
+            }
+            i++
+        }
+        return triple
     }
 
     private fun countParenDelta(line: String): Int {
@@ -427,6 +471,28 @@ object PythonEditorUtils {
                 }
         }
 
+        // Mode 1.5: Method completion after `expr.partial`
+        val methodMatch = DOT_METHOD_RX.find(beforeOnLine)
+        if (methodMatch != null) {
+            val prefix = methodMatch.groupValues[1]
+            val prefixLower = prefix.lowercase()
+            val replaceStart = safe - prefix.length
+            return PY_EDITOR_METHODS
+                .filter { it.lowercase().startsWith(prefixLower) && it != prefix }
+                .take(maxItems)
+                .map { m ->
+                    val cursorOff = m.length + 1
+                    AutoCompleteItem(
+                        label = ".$m()",
+                        insertText = "$m()",
+                        cursorOffset = cursorOff,
+                        kind = "MTH",
+                        replaceStart = replaceStart,
+                        replaceEnd = safe
+                    )
+                }
+        }
+
         // Mode 2: Identifier completion (sources, user defs/vars, keywords, built-ins)
         val identMatch = IDENT_TAIL_RX.find(beforeOnLine) ?: return emptyList()
         val prefix = identMatch.groupValues[1]
@@ -498,31 +564,144 @@ object PythonEditorUtils {
      */
     fun findBracketOrQuoteHint(code: String): String? {
         data class OpenSym(val ch: Char, val line: Int)
+        data class HintFState(var inFormatSpec: Boolean = false, var bracketDepth: Int = 0, var dictDepth: Int = 0)
         val stack = ArrayDeque<OpenSym>()
         var inStr: Char? = null
+        var inTriple = false
+        var isFStr = false
+        var isRawStr = false
+        val fStack = ArrayDeque<HintFState>()
+        var fInnerQ: Char? = null
+        var fInnerTriple = false
+        var fInnerComment = false
         var strLine = 1
-        var escaped = false
         var inComment = false
         var line = 1
+        var i = 0
+        val n = code.length
 
-        for (c in code) {
+        while (i < n) {
+            val c = code[i]
             if (c == '\n') {
-                if (inStr != null) return "Line $strLine: Unclosed quote $inStr"
+                if (inStr != null && !inTriple) return "Line $strLine: Unclosed quote $inStr"
                 line++
-                escaped = false
                 inComment = false
+                fInnerComment = false
+                i++
                 continue
             }
-            if (inComment) continue
-            if (escaped) { escaped = false; continue }
+            if (inComment) { i++; continue }
             if (inStr != null) {
-                if (c == '\\') escaped = true
-                else if (c == inStr) inStr = null
-                continue
+                if (isFStr && fStack.isNotEmpty()) {
+                    val top = fStack.last()
+                    if (top.inFormatSpec) {
+                        when {
+                            !inTriple && c == inStr -> return "Line $line: Unclosed '{' in f-string"
+                            inTriple && i + 2 < n && c == inStr && code[i + 1] == inStr && code[i + 2] == inStr ->
+                                return "Line $line: Unclosed '{' in f-string"
+                            c == '{' -> fStack.addLast(HintFState())
+                            c == '}' -> fStack.removeLast()
+                        }
+                        i++; continue
+                    }
+                    if (fInnerComment) { i++; continue }
+                    if (fInnerQ != null) {
+                        if (c == '\\' && i + 1 < n) { i += 2; continue }
+                        if (fInnerTriple && i + 2 < n && c == fInnerQ && code[i + 1] == fInnerQ && code[i + 2] == fInnerQ) {
+                            fInnerQ = null; fInnerTriple = false; i += 3; continue
+                        }
+                        if (!fInnerTriple && c == fInnerQ) fInnerQ = null
+                        i++; continue
+                    }
+                    when (c) {
+                        '#' -> fInnerComment = true
+                        '\'', '"' -> {
+                            if (i + 2 < n && code[i + 1] == c && code[i + 2] == c) {
+                                fInnerQ = c; fInnerTriple = true; i += 3; continue
+                            } else {
+                                fInnerQ = c; fInnerTriple = false
+                            }
+                        }
+                        '(', '[' -> top.bracketDepth++
+                        ')', ']' -> if (top.bracketDepth > 0) top.bracketDepth--
+                        '{' -> top.dictDepth++
+                        '}' -> if (top.dictDepth > 0) top.dictDepth-- else fStack.removeLast()
+                        ':' -> if (top.bracketDepth == 0 && top.dictDepth == 0 && !(i + 1 < n && code[i + 1] == '=')) {
+                            top.inFormatSpec = true
+                        }
+                    }
+                    i++; continue
+                }
+                if (!isRawStr && c == '\\' && i + 1 < n) {
+                    if (code[i + 1] == '\n') line++
+                    i += 2
+                    continue
+                }
+                if (isRawStr && c == '\\' && i + 1 < n && (code[i + 1] == inStr || code[i + 1] == '\\')) {
+                    i += 2
+                    continue
+                }
+                if (isFStr && c == '{') {
+                    if (i + 1 < n && code[i + 1] == '{') { i += 2; continue }
+                    fStack.addLast(HintFState()); i++; continue
+                }
+                if (isFStr && c == '}') {
+                    if (i + 1 < n && code[i + 1] == '}') { i += 2; continue }
+                    return "Line $line: Unescaped '}' in f-string"
+                }
+                if (inTriple && i + 2 < n && c == inStr && code[i + 1] == inStr && code[i + 2] == inStr) {
+                    inStr = null; inTriple = false; isFStr = false; isRawStr = false
+                    i += 3; continue
+                }
+                if (!inTriple && c == inStr) {
+                    inStr = null; isFStr = false; isRawStr = false
+                }
+                i++; continue
             }
+
+            // Detect string prefix (rf, fr, f, r, u, b)
+            if (i == 0 || (!code[i - 1].isLetterOrDigit() && code[i - 1] != '_')) {
+                if (i + 2 < n && (code[i + 2] == '\'' || code[i + 2] == '"')) {
+                    val p2 = "${c.lowercaseChar()}${code[i + 1].lowercaseChar()}"
+                    if (p2 in setOf("rf", "fr", "rb", "br")) {
+                        isFStr = p2.contains('f')
+                        isRawStr = p2.contains('r')
+                        val q = code[i + 2]
+                        inStr = q
+                        inTriple = i + 4 < n && code[i + 3] == q && code[i + 4] == q
+                        strLine = line
+                        fStack.clear(); fInnerQ = null
+                        i += if (inTriple) 5 else 3
+                        continue
+                    }
+                }
+                if (c.lowercaseChar() in setOf('f', 'r', 'b', 'u') &&
+                    i + 1 < n && (code[i + 1] == '\'' || code[i + 1] == '"')
+                ) {
+                    isFStr = c.lowercaseChar() == 'f'
+                    isRawStr = c.lowercaseChar() == 'r'
+                    val q = code[i + 1]
+                    inStr = q
+                    inTriple = i + 3 < n && code[i + 2] == q && code[i + 3] == q
+                    strLine = line
+                    fStack.clear(); fInnerQ = null
+                    i += if (inTriple) 4 else 2
+                    continue
+                }
+            }
+
             when (c) {
                 '#' -> inComment = true
-                '\'', '"' -> { inStr = c; strLine = line }
+                '\'', '"' -> {
+                    inStr = c
+                    isFStr = false
+                    isRawStr = false
+                    fStack.clear(); fInnerQ = null
+                    inTriple = i + 2 < n && code[i + 1] == c && code[i + 2] == c
+                    strLine = line
+                    i += if (inTriple) 3 else 1
+                    continue
+                }
                 '(', '[', '{' -> stack.addLast(OpenSym(c, line))
                 ')', ']', '}' -> {
                     val expected = when (c) { ')' -> '('; ']' -> '['; else -> '{' }
@@ -533,8 +712,12 @@ object PythonEditorUtils {
                     }
                 }
             }
+            i++
         }
-        if (inStr != null) return "Line $strLine: Unclosed quote $inStr"
+        if (inStr != null) {
+            return if (inTriple) "Line $strLine: Unclosed triple quote $inStr$inStr$inStr"
+            else "Line $strLine: Unclosed quote $inStr"
+        }
         val leftover = stack.lastOrNull() ?: return null
         return "Line ${leftover.line}: Unclosed '${leftover.ch}'"
     }
@@ -557,14 +740,33 @@ object PythonEditorUtils {
 }
 
 private val PY_EDITOR_KEYWORDS = setOf(
-    "if", "elif", "else", "for", "in", "while", "def", "return",
-    "break", "continue", "pass", "and", "or", "not", "True", "False", "None"
+    "if", "elif", "else", "for", "in", "is", "while", "def", "lambda", "return",
+    "break", "continue", "pass", "del", "try", "except", "finally", "raise",
+    "assert", "global", "nonlocal", "as", "and", "or", "not", "True", "False", "None"
 )
 
 private val PY_EDITOR_BUILTINS = setOf(
     "len", "sum", "str", "int", "float", "bool", "min", "max", "abs", "round",
-    "range", "sorted", "list", "dict", "set", "tuple", "enumerate", "zip",
-    "any", "all", "re_find", "re_sub", "re_match", "hhmm_to_min", "min_to_hhmm", "time_diff"
+    "range", "sorted", "reversed", "list", "dict", "set", "frozenset", "tuple",
+    "enumerate", "zip", "map", "filter", "any", "all", "repr", "ascii", "ord", "chr",
+    "bin", "oct", "hex", "callable", "id", "pow", "divmod", "format", "isinstance",
+    "type", "print",
+    "re_find", "re_sub", "re_match", "hhmm_to_min", "min_to_hhmm", "time_diff",
+    "hhmm", "minutes", "fmt_dur", "dot_fmt", "safe_int", "safe_float",
+    "join_non_empty", "unique", "contains", "to_dict"
+)
+
+private val PY_EDITOR_METHODS = listOf(
+    "strip", "lstrip", "rstrip", "upper", "lower", "casefold", "title", "capitalize", "swapcase",
+    "replace", "split", "rsplit", "splitlines", "partition", "rpartition", "join",
+    "find", "rfind", "index", "rindex", "startswith", "endswith", "removeprefix", "removesuffix",
+    "count", "zfill", "ljust", "rjust", "center", "expandtabs", "format",
+    "isdigit", "isdecimal", "isalpha", "isalnum", "isspace", "islower", "isupper", "isnumeric", "istitle",
+    "append", "extend", "insert", "copy", "pop", "remove", "reverse", "sort", "clear",
+    "get", "setdefault", "update", "keys", "values", "items", "popitem", "fromkeys",
+    "add", "discard", "union", "intersection", "intersection_update", "difference",
+    "difference_update", "symmetric_difference", "symmetric_difference_update",
+    "issubset", "issuperset", "isdisjoint"
 )
 
 private val PY_EDITOR_SOURCES = setOf(
@@ -600,30 +802,125 @@ internal class PythonSyntaxVisualTransformation(isDark: Boolean) : VisualTransfo
                         while (i < n && src[i] != '\n') i++
                         addStyle(SpanStyle(color = palette.comment), start, i)
                     }
-                    ((c == 'f' || c == 'F' || c == 'r' || c == 'R') &&
-                        i + 1 < n && (src[i + 1] == '"' || src[i + 1] == '\'')) -> {
+                    run {
+                        val isIdentStartBoundary = (i == 0 || (!src[i - 1].isLetterOrDigit() && src[i - 1] != '_'))
+                        val prefixMatch = if (isIdentStartBoundary) {
+                            when {
+                                i + 2 < n && (src[i + 2] == '"' || src[i + 2] == '\'') &&
+                                    "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}" in setOf("rf", "fr", "rb", "br") ->
+                                    Triple(2, "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}".contains('f'), "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}".contains('r'))
+                                c.lowercaseChar() in setOf('f', 'r', 'u', 'b') &&
+                                    i + 1 < n && (src[i + 1] == '"' || src[i + 1] == '\'') ->
+                                    Triple(1, c.lowercaseChar() == 'f', c.lowercaseChar() == 'r')
+                                c == '"' || c == '\'' -> Triple(0, false, false)
+                                else -> null
+                            }
+                        } else if (c == '"' || c == '\'') {
+                            Triple(0, false, false)
+                        } else null
+
+                        if (prefixMatch != null) {
+                            val (pLen, isF, isRaw) = prefixMatch
+                            val start = i
+                            val qIdx = i + pLen
+                            val q = src[qIdx]
+                            val isTriple = qIdx + 2 < n && src[qIdx + 1] == q && src[qIdx + 2] == q
+                            i = qIdx + if (isTriple) 3 else 1
+                            var segStart = start
+                            data class VisFState(var inFormatSpec: Boolean = false, var bracketDepth: Int = 0, var dictDepth: Int = 0)
+                            val fStack = ArrayDeque<VisFState>()
+                            var innerQ: Char? = null
+                            var innerComment = false
+                            while (i < n) {
+                                val ch = src[i]
+                                if (!isTriple && ch == '\n') break
+                                if (isF && fStack.isNotEmpty()) {
+                                    val top = fStack.last()
+                                    if (top.inFormatSpec) {
+                                        if (!isTriple && ch == q) break
+                                        when (ch) {
+                                            '{' -> fStack.addLast(VisFState())
+                                            '}' -> {
+                                                fStack.removeLast()
+                                                if (fStack.isEmpty()) {
+                                                    addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                                                    i++
+                                                    segStart = i
+                                                    continue
+                                                }
+                                            }
+                                        }
+                                        i++; continue
+                                    }
+                                    if (ch == '\n') { innerComment = false; i++; continue }
+                                    if (innerComment) { i++; continue }
+                                    if (innerQ != null) {
+                                        if (ch == '\\' && i + 1 < n) { i += 2; continue }
+                                        if (ch == innerQ) innerQ = null
+                                        i++; continue
+                                    }
+                                    when (ch) {
+                                        '#' -> innerComment = true
+                                        '\'', '"' -> innerQ = ch
+                                        '(', '[' -> top.bracketDepth++
+                                        ')', ']' -> if (top.bracketDepth > 0) top.bracketDepth--
+                                        '{' -> top.dictDepth++
+                                        '}' -> {
+                                            if (top.dictDepth > 0) {
+                                                top.dictDepth--
+                                            } else {
+                                                fStack.removeLast()
+                                                if (fStack.isEmpty()) {
+                                                    addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                                                    i++
+                                                    segStart = i
+                                                    continue
+                                                }
+                                            }
+                                        }
+                                        ':' -> if (top.bracketDepth == 0 && top.dictDepth == 0 && !(i + 1 < n && src[i + 1] == '=')) {
+                                            top.inFormatSpec = true
+                                        }
+                                    }
+                                    i++; continue
+                                }
+                                if (isF && ch == '{') {
+                                    if (i + 1 < n && src[i + 1] == '{') { i += 2; continue }
+                                    if (i > segStart) addStyle(SpanStyle(color = palette.string), segStart, i)
+                                    addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                                    fStack.addLast(VisFState())
+                                    i++
+                                    continue
+                                }
+                                if (!isRaw && ch == '\\' && i + 1 < n) { i += 2; continue }
+                                if (isRaw && ch == '\\' && i + 1 < n && (src[i + 1] == q || src[i + 1] == '\\')) { i += 2; continue }
+                                if (isTriple && i + 2 < n && ch == q && src[i + 1] == q && src[i + 2] == q) {
+                                    i += 3; break
+                                }
+                                if (!isTriple && ch == q) {
+                                    i++; break
+                                }
+                                i++
+                            }
+                            if (i > segStart && fStack.isEmpty()) {
+                                addStyle(SpanStyle(color = palette.string), segStart, i)
+                            }
+                            true
+                        } else false
+                    } -> { /* string highlighted */ }
+                    c.isDigit() || (c == '.' && i + 1 < n && src[i + 1].isDigit()) -> {
                         val start = i
-                        val q = src[i + 1]
-                        i += 2
-                        while (i < n && src[i] != q && src[i] != '\n') {
-                            if (src[i] == '\\' && i + 1 < n && (c == 'f' || c == 'F')) i += 2 else i++
+                        if (c == '0' && i + 1 < n && src[i + 1].lowercaseChar() in setOf('x', 'o', 'b')) {
+                            i += 2
+                            while (i < n && (src[i].isLetterOrDigit() || src[i] == '_')) i++
+                        } else {
+                            while (i < n && (src[i].isDigit() || src[i] == '.' || src[i] == '_')) i++
+                            if (i < n && (src[i] == 'e' || src[i] == 'E')) {
+                                i++
+                                if (i < n && (src[i] == '+' || src[i] == '-')) i++
+                                while (i < n && (src[i].isDigit() || src[i] == '_')) i++
+                            }
                         }
-                        if (i < n && src[i] == q) i++
-                        addStyle(SpanStyle(color = palette.string), start, i)
-                    }
-                    c == '"' || c == '\'' -> {
-                        val start = i
-                        val q = c
-                        i++
-                        while (i < n && src[i] != q && src[i] != '\n') {
-                            if (src[i] == '\\' && i + 1 < n) i += 2 else i++
-                        }
-                        if (i < n && src[i] == q) i++
-                        addStyle(SpanStyle(color = palette.string), start, i)
-                    }
-                    c.isDigit() -> {
-                        val start = i
-                        while (i < n && (src[i].isDigit() || src[i] == '.')) i++
                         addStyle(SpanStyle(color = palette.number), start, i)
                     }
                     c.isLetter() || c == '_' -> {
