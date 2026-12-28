@@ -1,6 +1,7 @@
 package com.example.core.engine
 
 import com.example.core.model.Report33Row
+import com.example.core.model.TextTemplateBlock
 import com.example.core.model.TextTemplateConfig
 import com.example.core.model.TextTemplateSection
 
@@ -168,12 +169,10 @@ internal fun buildReport33RowMap(row: Report33Row): LinkedHashMap<String, String
 }
 
 internal fun buildRegisterBlockRowMaps(
-    block: com.example.core.model.RegisterBlock,
-    includeLegacyCbNo: Boolean
+    block: com.example.core.model.RegisterBlock
 ): List<Pair<String?, LinkedHashMap<String, String>>> = block.rows.map { row ->
     val m = LinkedHashMap<String, String>()
     m["regCbNo"] = block.cbNo
-    if (includeLegacyCbNo) m["cbNo"] = block.cbNo
     m["feederName"] = block.feederName
     m["heading"] = block.heading
     m["note"] = block.note
@@ -201,12 +200,10 @@ internal fun buildRegisterBlockRowMaps(
 
 internal fun buildEventRowMap(
     ev: com.example.core.model.ParsedValidEvent,
-    includeLegacyCbNo: Boolean,
     context: TokenEvalContext? = null
 ): LinkedHashMap<String, String> {
     val m = LinkedHashMap<String, String>()
     m["evCbNo"] = ev.cbNo
-    if (includeLegacyCbNo) m["cbNo"] = ev.cbNo
     m["se"] = ev.seHHMM
     m["flag"] = ev.flag
     m["tak"] = ev.takHHMM
@@ -220,12 +217,10 @@ internal fun buildEventRowMap(
 
 internal fun buildFeederRowMap(
     fd: com.example.core.model.FeederRow,
-    includeLegacyCbNo: Boolean,
     context: TokenEvalContext? = null
 ): LinkedHashMap<String, String> {
     val m = LinkedHashMap<String, String>()
     m["fdCbNo"] = fd.cbNo
-    if (includeLegacyCbNo) m["cbNo"] = fd.cbNo
     m["kv"] = fd.kv
     m["name"] = fd.name
     m["hideIn33kV"] = fd.hideIn33kV
@@ -345,34 +340,232 @@ fun generateSimpleTextReport(
     return parts.joinToString("\n").trim()
 }
 
+private fun enrichRowsWithSecondarySources(
+    rowMaps: List<Pair<String?, LinkedHashMap<String, String>>>,
+    secondarySources: List<String>,
+    date: String,
+    context: TokenEvalContext,
+    customTokens: List<com.example.core.model.CustomTokenConfig>
+) {
+    if (secondarySources.isEmpty() || rowMaps.isEmpty()) return
+    val regByCb = if (secondarySources.any { it.equals("register", true) }) {
+        context.registerBlocks.flatMap { buildRegisterBlockRowMaps(it) }
+    } else emptyList()
+    val evByCb = if (secondarySources.any { it.equals("events", true) }) {
+        context.parsedValidEvents.map { it.cbNo to buildEventRowMap(it, context = context) }
+    } else emptyList()
+    val fdList = if (secondarySources.any { it.equals("feeders", true) }) {
+        context.feeders.filter { it.cbNo.isNotBlank() }
+    } else emptyList()
+    val tabCache = LinkedHashMap<String, List<Pair<String?, LinkedHashMap<String, String>>>>()
+    for (sec in secondarySources) {
+        if (sec.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)) {
+            val tabId = sec.substring(CustomTabEngine.SOURCE_PREFIX.length)
+            tabCache[sec.lowercase()] = buildCustomTabRowMaps(tabId, context, customTokens)
+        }
+    }
+    val manualTokenMap = if (secondarySources.any { it.equals("inputs", true) }) {
+        customTokens.filter { it.manualSpec != null }.associate { tok ->
+            tok.key to tok.value.trim().ifBlank { tok.manualSpec?.defaultValue.orEmpty().trim() }
+        }
+    } else emptyMap()
+    val customEvalMap = if (secondarySources.any { it.equals("tokens", true) }) {
+        TokenEngine.evaluateAllTokens(customTokens.filter { it.manualSpec == null }, context)
+    } else emptyMap()
+
+    for ((idx, pair) in rowMaps.withIndex()) {
+        val (cbNo, target) = pair
+        for (sec in secondarySources) {
+            val secLow = sec.lowercase()
+            when {
+                secLow == "report33" -> {
+                    val match = if (!cbNo.isNullOrBlank()) {
+                        context.report33Rows.firstOrNull { compareCb(it.cbNo, cbNo) == 0 }
+                    } else context.report33Rows.getOrNull(idx)
+                    if (match != null) mergeSecondaryFields(target, buildReport33RowMap(match))
+                }
+                secLow == "register" -> {
+                    val matches = if (!cbNo.isNullOrBlank()) {
+                        regByCb.filter { (regCb, _) -> regCb != null && compareCb(regCb, cbNo) == 0 }.map { it.second }
+                    } else regByCb.getOrNull(idx)?.second?.let { listOf(it) } ?: emptyList()
+                    if (matches.isNotEmpty()) mergeSecondaryFields(target, collapseMultiRowMaps(matches))
+                }
+                secLow == "events" -> {
+                    val matches = if (!cbNo.isNullOrBlank()) {
+                        evByCb.filter { (evCb, _) -> compareCb(evCb, cbNo) == 0 }.map { it.second }
+                    } else evByCb.getOrNull(idx)?.second?.let { listOf(it) } ?: emptyList()
+                    if (matches.isNotEmpty()) mergeSecondaryFields(target, collapseMultiRowMaps(matches))
+                }
+                secLow == "feeders" -> {
+                    val match = if (!cbNo.isNullOrBlank()) {
+                        fdList.firstOrNull { compareCb(it.cbNo, cbNo) == 0 }
+                    } else fdList.getOrNull(idx)
+                    if (match != null) mergeSecondaryFields(target, buildFeederRowMap(match, context = context))
+                }
+                secLow == "meta" -> mergeSecondaryFields(target, buildMetaMap(date, context, rowMaps.size))
+                secLow == "inputs" -> mergeSecondaryFields(target, manualTokenMap)
+                secLow == "tokens" -> {
+                    for ((k, res) in customEvalMap) {
+                        if (!target.containsKey(res.token.key)) {
+                            target[res.token.key] = res.resolvedValue
+                        }
+                        if (!target.containsKey(k)) {
+                            target[k] = res.resolvedValue
+                        }
+                    }
+                }
+                secLow.startsWith(CustomTabEngine.SOURCE_PREFIX.lowercase()) -> {
+                    val rows = tabCache[secLow].orEmpty()
+                    val match = if (!cbNo.isNullOrBlank()) {
+                        rows.firstOrNull { it.first != null && compareCb(it.first!!, cbNo) == 0 }?.second
+                            ?: rows.getOrNull(idx)?.second
+                    } else {
+                        rows.getOrNull(idx)?.second
+                    }
+                    if (match != null) mergeSecondaryFields(target, match)
+                }
+            }
+        }
+    }
+}
+
+private fun renderTextTemplateBlocks(
+    blocks: List<TextTemplateBlock>,
+    date: String,
+    context: TokenEvalContext?,
+    customTokens: List<com.example.core.model.CustomTokenConfig>,
+    fallbackReport33Rows: List<Report33Row> = emptyList()
+): String {
+    val effectiveDate = date.ifBlank { context?.date.orEmpty() }
+    val fallbackTotal = context?.report33Rows?.size ?: fallbackReport33Rows.size
+    val rootFields = if (context != null) {
+        buildMetaMap(effectiveDate, context, fallbackTotal)
+    } else {
+        mapOf(
+            "date" to effectiveDate,
+            "totalRows" to fallbackTotal.toString()
+        )
+    }
+
+    fun renderFixedText(raw: String): String {
+        if (raw.isBlank()) return ""
+        val withTokens = if (context != null && customTokens.isNotEmpty()) {
+            TokenEngine.interpolateWithTokens(
+                template = raw,
+                tokens = customTokens,
+                context = context,
+                rowCbNo = null,
+                builtInKeysLower = TEXT_ROOT_META_KEYS,
+                rowFields = emptyMap()
+            )
+        } else raw
+        return interpolateTemplate(withTokens, rootFields).trim()
+    }
+
+    val parts = ArrayList<String>(blocks.size)
+    for (block in blocks) {
+        if (block.isSimple()) {
+            renderFixedText(block.text).takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        } else {
+            if (block.itemTemplate.isBlank()) continue
+            val effSources = block.effectiveSources()
+            val primaryRaw = effSources.first()
+            val secondarySources = effSources.drop(1).map { it.trim() }
+            val rowMaps: List<Pair<String?, LinkedHashMap<String, String>>> = if (context != null) {
+                loadPrimaryRowMaps(primaryRaw, effectiveDate, context, customTokens)
+            } else {
+                val pLow = primaryRaw.trim().lowercase()
+                if (pLow.isEmpty() || pLow == "report33") {
+                    fallbackReport33Rows.map { row -> row.cbNo to buildReport33RowMap(row) }
+                } else emptyList()
+            }
+            if (context != null && secondarySources.isNotEmpty() && rowMaps.isNotEmpty()) {
+                enrichRowsWithSecondarySources(rowMaps, secondarySources, effectiveDate, context, customTokens)
+            }
+            if (rowMaps.isEmpty()) continue
+            val builtInLower = TEXT_BUILT_IN_KEYS +
+                rowMaps.flatMap { it.second.keys.map { k -> k.lowercase() } }
+
+            val renderedItems = ArrayList<String>(rowMaps.size)
+            for ((index, pair) in rowMaps.withIndex()) {
+                val (cbNo, rowFields) = pair
+                val fields = LinkedHashMap<String, String>(rowFields.size + rootFields.size + 1)
+                fields["rowIndex"] = (index + 1).toString()
+                fields.putAll(rootFields)
+                fields.putAll(rowFields)
+                if (secondarySources.isNotEmpty()) {
+                    val presentLow = fields.keys.map { it.lowercase() }.toSet()
+                    for (k in builtInLower) {
+                        if (k !in presentLow) fields[k] = ""
+                    }
+                }
+                if (block.filterField.isNotBlank() && block.filterOp.isNotBlank()) {
+                    if (!matchesSkipRowCondition(fields, block.filterField, block.filterOp, block.filterValue)) {
+                        continue
+                    }
+                }
+                if (matchesSkipRowCondition(fields, block.skipField, block.skipOp, block.skipValue)) {
+                    continue
+                }
+                val itemTpl = if (context != null && customTokens.isNotEmpty()) {
+                    TokenEngine.interpolateWithTokens(
+                        template = block.itemTemplate,
+                        tokens = customTokens,
+                        context = context,
+                        rowCbNo = cbNo,
+                        builtInKeysLower = builtInLower,
+                        rowFields = fields
+                    )
+                } else {
+                    block.itemTemplate
+                }
+                val rendered = interpolateTemplate(itemTpl, fields)
+                if (rendered.trim().isNotEmpty()) renderedItems.add(rendered)
+            }
+            if (renderedItems.isEmpty()) continue
+            val sep = if (block.itemSeparator.isEmpty()) "\n" else block.itemSeparator.replace("\\n", "\n")
+            val body = renderedItems.joinToString(sep)
+            val title = renderFixedText(block.title)
+            parts.add(if (title.isNotEmpty()) "$title\n$body" else body)
+        }
+    }
+    return parts.joinToString("\n").trim()
+}
+
 fun generateTextReportForSource(
     template: TextTemplateConfig,
     date: String,
     context: TokenEvalContext,
     customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList()
 ): String {
+    if (template.blocks.isNotEmpty()) {
+        return renderTextTemplateBlocks(
+            blocks = template.blocks,
+            date = date,
+            context = context,
+            customTokens = customTokens,
+            fallbackReport33Rows = context.report33Rows
+        )
+    }
     if (template.isSimpleMode()) {
         return generateSimpleTextReport(template, date, context, customTokens, context.report33Rows.size)
     }
     val effectiveSources = template.effectiveSources()
     val primaryRaw = effectiveSources.first().trim().lowercase()
     val secondarySources = effectiveSources.drop(1).map { it.trim() }
-    val hasReport33 = effectiveSources.any { it.equals("report33", ignoreCase = true) }
-    val includeLegacyCbNo = !hasReport33 && effectiveSources.size == 1
-
     val rowMaps: List<Pair<String?, LinkedHashMap<String, String>>> = when {
         primaryRaw.isEmpty() || primaryRaw == "report33" ->
             context.report33Rows.map { row -> row.cbNo to buildReport33RowMap(row) }
         primaryRaw == "register" -> buildList {
             for (block in context.registerBlocks) {
-                addAll(buildRegisterBlockRowMaps(block, includeLegacyCbNo))
+                addAll(buildRegisterBlockRowMaps(block))
             }
         }
         primaryRaw == "events" -> context.parsedValidEvents.map { ev ->
-            ev.cbNo to buildEventRowMap(ev, includeLegacyCbNo, context)
+            ev.cbNo to buildEventRowMap(ev, context = context)
         }
         primaryRaw == "feeders" -> context.feeders.filter { it.cbNo.isNotBlank() }.map { fd ->
-            fd.cbNo to buildFeederRowMap(fd, includeLegacyCbNo, context)
+            fd.cbNo to buildFeederRowMap(fd, context = context)
         }
         primaryRaw == "meta" -> listOf(null to buildMetaMap(date, context, context.report33Rows.size))
         primaryRaw == "inputs" -> customTokens.filter { it.manualSpec != null }.map { tok ->
@@ -406,87 +599,7 @@ fun generateTextReportForSource(
     }
 
     // Enrich each row with secondary selected sources (joined by CB number or row index)
-    if (secondarySources.isNotEmpty() && rowMaps.isNotEmpty()) {
-        val regByCb = if (secondarySources.any { it.equals("register", true) }) {
-            context.registerBlocks.flatMap { buildRegisterBlockRowMaps(it, false) }
-        } else emptyList()
-        val evByCb = if (secondarySources.any { it.equals("events", true) }) {
-            context.parsedValidEvents.map { it.cbNo to buildEventRowMap(it, false, context) }
-        } else emptyList()
-        val fdList = if (secondarySources.any { it.equals("feeders", true) }) {
-            context.feeders.filter { it.cbNo.isNotBlank() }
-        } else emptyList()
-        val tabCache = LinkedHashMap<String, List<Pair<String?, LinkedHashMap<String, String>>>>()
-        for (sec in secondarySources) {
-            if (sec.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true)) {
-                val tabId = sec.substring(CustomTabEngine.SOURCE_PREFIX.length)
-                tabCache[sec.lowercase()] = buildCustomTabRowMaps(tabId, context, customTokens)
-            }
-        }
-        val manualTokenMap = if (secondarySources.any { it.equals("inputs", true) }) {
-            customTokens.filter { it.manualSpec != null }.associate { tok ->
-                tok.key to tok.value.trim().ifBlank { tok.manualSpec?.defaultValue.orEmpty().trim() }
-            }
-        } else emptyMap()
-        val customEvalMap = if (secondarySources.any { it.equals("tokens", true) }) {
-            TokenEngine.evaluateAllTokens(customTokens.filter { it.manualSpec == null }, context)
-        } else emptyMap()
-
-        for ((idx, pair) in rowMaps.withIndex()) {
-            val (cbNo, target) = pair
-            for (sec in secondarySources) {
-                val secLow = sec.lowercase()
-                when {
-                    secLow == "report33" -> {
-                        val match = if (!cbNo.isNullOrBlank()) {
-                            context.report33Rows.firstOrNull { compareCb(it.cbNo, cbNo) == 0 }
-                        } else context.report33Rows.getOrNull(idx)
-                        if (match != null) mergeSecondaryFields(target, buildReport33RowMap(match))
-                    }
-                    secLow == "register" -> {
-                        val matches = if (!cbNo.isNullOrBlank()) {
-                            regByCb.filter { (regCb, _) -> regCb != null && compareCb(regCb, cbNo) == 0 }.map { it.second }
-                        } else regByCb.getOrNull(idx)?.second?.let { listOf(it) } ?: emptyList()
-                        if (matches.isNotEmpty()) mergeSecondaryFields(target, collapseMultiRowMaps(matches))
-                    }
-                    secLow == "events" -> {
-                        val matches = if (!cbNo.isNullOrBlank()) {
-                            evByCb.filter { (evCb, _) -> compareCb(evCb, cbNo) == 0 }.map { it.second }
-                        } else evByCb.getOrNull(idx)?.second?.let { listOf(it) } ?: emptyList()
-                        if (matches.isNotEmpty()) mergeSecondaryFields(target, collapseMultiRowMaps(matches))
-                    }
-                    secLow == "feeders" -> {
-                        val match = if (!cbNo.isNullOrBlank()) {
-                            fdList.firstOrNull { compareCb(it.cbNo, cbNo) == 0 }
-                        } else fdList.getOrNull(idx)
-                        if (match != null) mergeSecondaryFields(target, buildFeederRowMap(match, false, context))
-                    }
-                    secLow == "meta" -> mergeSecondaryFields(target, buildMetaMap(date, context, rowMaps.size))
-                    secLow == "inputs" -> mergeSecondaryFields(target, manualTokenMap)
-                    secLow == "tokens" -> {
-                        for ((k, res) in customEvalMap) {
-                            if (!target.containsKey(res.token.key)) {
-                                target[res.token.key] = res.resolvedValue
-                            }
-                            if (!target.containsKey(k)) {
-                                target[k] = res.resolvedValue
-                            }
-                        }
-                    }
-                    secLow.startsWith(CustomTabEngine.SOURCE_PREFIX.lowercase()) -> {
-                        val rows = tabCache[secLow].orEmpty()
-                        val match = if (!cbNo.isNullOrBlank()) {
-                            rows.firstOrNull { it.first != null && compareCb(it.first!!, cbNo) == 0 }?.second
-                                ?: rows.getOrNull(idx)?.second
-                        } else {
-                            rows.getOrNull(idx)?.second
-                        }
-                        if (match != null) mergeSecondaryFields(target, match)
-                    }
-                }
-            }
-        }
-    }
+    enrichRowsWithSecondarySources(rowMaps, secondarySources, date, context, customTokens)
 
     val builtInLower = TEXT_BUILT_IN_KEYS +
         rowMaps.flatMap { it.second.keys.map { k -> k.lowercase() } }
@@ -565,14 +678,14 @@ private fun loadPrimaryRowMaps(
             context.report33Rows.map { row -> row.cbNo to buildReport33RowMap(row) }
         low == "register" -> buildList {
             for (block in context.registerBlocks) {
-                addAll(buildRegisterBlockRowMaps(block, includeLegacyCbNo = true))
+                addAll(buildRegisterBlockRowMaps(block))
             }
         }
         low == "events" -> context.parsedValidEvents.map { ev ->
-            ev.cbNo to buildEventRowMap(ev, includeLegacyCbNo = true, context = context)
+            ev.cbNo to buildEventRowMap(ev, context = context)
         }
         low == "feeders" -> context.feeders.filter { it.cbNo.isNotBlank() }.map { fd ->
-            fd.cbNo to buildFeederRowMap(fd, includeLegacyCbNo = true, context = context)
+            fd.cbNo to buildFeederRowMap(fd, context = context)
         }
         low == "meta" -> listOf(null to buildMetaMap(date, context, context.report33Rows.size))
         low == "inputs" -> customTokens.filter { it.manualSpec != null }.map { tok ->
@@ -672,6 +785,15 @@ fun generateTextReport(
     customTokens: List<com.example.core.model.CustomTokenConfig> = emptyList(),
     tokenContext: TokenEvalContext? = null
 ): String {
+    if (template.blocks.isNotEmpty()) {
+        return renderTextTemplateBlocks(
+            blocks = template.blocks,
+            date = date,
+            context = tokenContext,
+            customTokens = customTokens,
+            fallbackReport33Rows = report33Rows
+        )
+    }
     if (template.isSimpleMode()) {
         return generateSimpleTextReport(template, date, tokenContext, customTokens, report33Rows.size)
     }

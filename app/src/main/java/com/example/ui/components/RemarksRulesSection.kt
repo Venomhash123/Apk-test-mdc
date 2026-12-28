@@ -383,8 +383,12 @@ fun RemarksCustomRulesSection(
         templates.customPlaceholders.forEachIndexed { idx, ph ->
             val reservedSrc = com.example.core.engine.TokenEngine.findReservedBuiltInSource(ph.key)
             val collidesCustom = ph.key.isNotBlank() && customTokens.any { it.key.trim().equals(ph.key.trim(), ignoreCase = true) }
+            val isDupPlaceholder = ph.key.isNotBlank() && templates.customPlaceholders.withIndex().any { (otherIdx, other) ->
+                otherIdx != idx && other.key.trim().equals(ph.key.trim(), ignoreCase = true)
+            }
             val keyConflict = when {
                 reservedSrc != null -> "Reserved in $reservedSrc"
+                isDupPlaceholder -> "Duplicate in Custom Placeholders"
                 collidesCustom -> "Used in Custom Tokens"
                 else -> null
             }

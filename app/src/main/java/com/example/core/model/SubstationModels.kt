@@ -152,6 +152,42 @@ data class TextTemplateSection(
     val skipValue: String = ""
 )
 
+enum class TextBlockType(val raw: String) {
+    SIMPLE("simple"),
+    ITEM("item");
+
+    companion object {
+        fun fromRaw(raw: String?): TextBlockType =
+            if (raw.equals(ITEM.raw, ignoreCase = true)) ITEM else SIMPLE
+    }
+}
+
+data class TextTemplateBlock(
+    val id: String,
+    val type: String = TextBlockType.SIMPLE.raw,
+    val title: String = "",
+    val text: String = "",
+    val source: String = "report33",
+    val sources: List<String> = emptyList(),
+    val itemTemplate: String = "",
+    val itemSeparator: String = "\\n",
+    val filterField: String = "",
+    val filterOp: String = "",
+    val filterValue: String = "",
+    val skipField: String = "",
+    val skipOp: String = "",
+    val skipValue: String = ""
+) {
+    fun blockType(): TextBlockType = TextBlockType.fromRaw(type)
+    fun isSimple(): Boolean = blockType() == TextBlockType.SIMPLE
+    fun isItem(): Boolean = blockType() == TextBlockType.ITEM
+
+    fun effectiveSources(): List<String> {
+        val cleaned = sources.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        return if (cleaned.isNotEmpty()) cleaned else listOf(source.trim().ifEmpty { "report33" })
+    }
+}
+
 data class TextTemplateConfig(
     val id: String,
     val name: String,
@@ -167,13 +203,94 @@ data class TextTemplateConfig(
     val sources: List<String> = emptyList(),
     val extraSections: List<TextTemplateSection> = emptyList(),
     val mode: String = MODE_ITEM,
-    val simpleTextTemplate: String = ""
+    val simpleTextTemplate: String = "",
+    val blocks: List<TextTemplateBlock> = emptyList()
 ) {
     fun isSimpleMode(): Boolean = mode.equals(MODE_SIMPLE, ignoreCase = true)
 
     fun effectiveSources(): List<String> {
         val cleaned = sources.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
         return if (cleaned.isNotEmpty()) cleaned else listOf(source.trim().ifEmpty { "report33" })
+    }
+
+    fun toEditableBlocks(): List<TextTemplateBlock> {
+        if (blocks.isNotEmpty()) return blocks
+        val out = ArrayList<TextTemplateBlock>()
+        if (headerTemplate.isNotBlank()) {
+            out.add(
+                TextTemplateBlock(
+                    id = "${id}_blk_hdr",
+                    type = TextBlockType.SIMPLE.raw,
+                    text = headerTemplate
+                )
+            )
+        }
+        if (isSimpleMode()) {
+            if (simpleTextTemplate.isNotBlank()) {
+                out.add(
+                    TextTemplateBlock(
+                        id = "${id}_blk_simple",
+                        type = TextBlockType.SIMPLE.raw,
+                        text = simpleTextTemplate
+                    )
+                )
+            }
+        } else {
+            if (itemTemplate.isNotBlank()) {
+                val effSrcs = effectiveSources()
+                out.add(
+                    TextTemplateBlock(
+                        id = "${id}_blk_item",
+                        type = TextBlockType.ITEM.raw,
+                        source = effSrcs.first(),
+                        sources = effSrcs,
+                        itemTemplate = itemTemplate,
+                        itemSeparator = itemSeparator,
+                        skipField = skipField,
+                        skipOp = skipOp,
+                        skipValue = skipValue
+                    )
+                )
+            }
+            extraSections.forEachIndexed { sIdx, sec ->
+                out.add(
+                    TextTemplateBlock(
+                        id = sec.id.ifBlank { "${id}_blk_sec_$sIdx" },
+                        type = TextBlockType.ITEM.raw,
+                        title = sec.title,
+                        source = sec.source.ifBlank { "report33" },
+                        sources = listOf(sec.source.ifBlank { "report33" }),
+                        itemTemplate = sec.itemTemplate,
+                        itemSeparator = sec.itemSeparator,
+                        filterField = sec.filterField,
+                        filterOp = sec.filterOp,
+                        filterValue = sec.filterValue,
+                        skipField = sec.skipField,
+                        skipOp = sec.skipOp,
+                        skipValue = sec.skipValue
+                    )
+                )
+            }
+        }
+        if (footerTemplate.isNotBlank()) {
+            out.add(
+                TextTemplateBlock(
+                    id = "${id}_blk_ftr",
+                    type = TextBlockType.SIMPLE.raw,
+                    text = footerTemplate
+                )
+            )
+        }
+        if (out.isEmpty()) {
+            out.add(
+                TextTemplateBlock(
+                    id = "${id}_blk_0",
+                    type = TextBlockType.SIMPLE.raw,
+                    text = ""
+                )
+            )
+        }
+        return out
     }
 
     companion object {

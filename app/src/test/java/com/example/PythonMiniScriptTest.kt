@@ -101,11 +101,11 @@ class PythonMiniScriptTest {
             key = "ehv_trips",
             scriptSpec = ScriptTokenSpec(
                 code = """
-                    kv_map = {f["cbNo"]: f["kv"] for f in feeders}
+                    kv_map = {f["fdCbNo"]: f["kv"] for f in feeders}
                     out = []
                     for r in register:
-                        if r["tripSe"] != "" and kv_map.get(r["cbNo"], "") == "132":
-                            out.append(f"CB-{r['cbNo']} {r['feederName']} {r['tripSe']}-{r['tripTak']} ({r['tripDur']})")
+                        if r["tripSe"] != "" and kv_map.get(r["regCbNo"], "") == "132":
+                            out.append(f"CB-{r['regCbNo']} {r['feederName']} {r['tripSe']}-{r['tripTak']} ({r['tripDur']})")
                     return "\n".join(out)
                 """.trimIndent(),
                 selectedSources = listOf("register", "feeders")
@@ -135,7 +135,7 @@ class PythonMiniScriptTest {
         val tpl = TextTemplateConfig(
             id = "t1", name = "T", source = "events",
             headerTemplate = "{ehv_trips}",
-            itemTemplate = "CB-{cbNo} {short_dur(se, tak)}",
+            itemTemplate = "CB-{evCbNo} {short_dur(se, tak)}",
             skipCondition = "", itemSeparator = "\\n", footerTemplate = ""
         )
         val report = generateTextReport(tpl, "26/12/2026", ctx.report33Rows, tokens, ctx)
@@ -255,5 +255,114 @@ class PythonMiniScriptTest {
         )
         val (renamed, _) = ReferenceSyncEngine.propagateTokenRename(cfg, emptyMap(), "old_fn", "new_fn")
         assertEquals("{new_fn(tripSe, tripTak)}", renamed.textTemplate.itemTemplate)
+    }
+
+    @Test
+    fun emptySourcePreviewIsHonestAndFdRemarkWorks() {
+        val defaults = DefaultConfig.create()
+        val emptyModeECtx = TokenEvalContext(
+            date = "27/12/2026",
+            mode = "E",
+            feeders = defaults.feeders,
+            validatedEvents = emptyList(),
+            registerBlocks = emptyList(),
+            report33Rows = emptyList(),
+            errorCount = 0,
+            remarksTemplates = defaults.remarksTemplates,
+            dropdowns = defaults.dropdowns
+        )
+        val regPreviewE = PythonMiniScriptEngine.buildDataSourcePreview("register", emptyModeECtx, emptyList())
+        assertEquals("0", regPreviewE.countLabel)
+        assertTrue("Expected empty marker: ${regPreviewE.structureLabel}", regPreviewE.structureLabel.contains("empty"))
+        assertTrue("Preview must start with []:\n${regPreviewE.sampleText}", regPreviewE.sampleText.startsWith("[]"))
+        assertTrue("Expected Mode E hint:\n${regPreviewE.sampleText}", regPreviewE.sampleText.contains("Mode E"))
+        assertTrue("Should include unique key regCbNo", regPreviewE.keys.contains("regCbNo"))
+        assertFalse("register must not include report33 key cbNo", regPreviewE.keys.contains("cbNo"))
+        assertEquals("list[dict]", regPreviewE.previewStructureLabel)
+        assertTrue("Preview tab must show list[dict] schema even when actual is empty", regPreviewE.previewText.contains("list[dict]") && regPreviewE.previewText.contains("\"regCbNo\""))
+        assertFalse("register previewText must not contain cbNo", regPreviewE.previewText.contains("\"cbNo\""))
+
+        val feedersPreview = PythonMiniScriptEngine.buildDataSourcePreview("feeders", emptyModeECtx, emptyList())
+        assertTrue("Should include unique key fdCbNo", feedersPreview.keys.contains("fdCbNo"))
+        assertFalse("feeders must not include report33 key cbNo", feedersPreview.keys.contains("cbNo"))
+        assertTrue("feeders previewText must contain fdCbNo", feedersPreview.previewText.contains("\"fdCbNo\""))
+
+        val eventsPreview = PythonMiniScriptEngine.buildDataSourcePreview("events", emptyModeECtx, emptyList())
+        assertTrue("Should include unique key evCbNo", eventsPreview.keys.contains("evCbNo"))
+        assertFalse("events must not include report33 key cbNo", eventsPreview.keys.contains("cbNo"))
+        assertTrue("events previewText must contain evCbNo", eventsPreview.previewText.contains("\"evCbNo\""))
+
+        val report33Preview = PythonMiniScriptEngine.buildDataSourcePreview("report33", emptyModeECtx, emptyList())
+        assertTrue("report33 previewText must contain cbNo", report33Preview.previewText.contains("\"cbNo\""))
+
+        val remarksPreview = PythonMiniScriptEngine.buildDataSourcePreview("remarks", null, emptyList())
+        assertEquals("0", remarksPreview.countLabel)
+        assertTrue(remarksPreview.sampleText.startsWith("{}"))
+        assertTrue("remarks previewText must show dict keys", remarksPreview.previewText.contains("\"kv132Remarks\""))
+
+        // User's original loop over empty register returns ""
+        val loopOnly = ScriptTokenSpec(
+            code = """
+for usefull_supply in register:
+    usefullsup = usefull_supply["usefulSupply"]
+    fd_name = usefull_supply["feederName"]
+    CBNO = usefull_supply["regCbNo"]
+    if CBNO == "" or fd_name == "" or usefullsup == "":
+        return f"CB NO {feeders[5]['fdCbNo']} {feeders[5]['name']} : 2400hrs"
+            """.trimIndent(),
+            selectedSources = listOf("register", "feeders")
+        )
+        val loopRes = PythonMiniScriptEngine.evaluate(loopOnly, emptyModeECtx)
+        assertTrue(loopRes.ok)
+        assertEquals("", loopRes.output)
+
+        // With explicit len(register) == 0 check, fallback returns cleanly
+        val safeCheck = ScriptTokenSpec(
+            code = """
+if len(register) == 0:
+    return f"CB NO {feeders[5]['fdCbNo']} {feeders[5]['name']} : 2400hrs | rem={feeders[5]['fdRemark']}"
+return "non-empty"
+            """.trimIndent(),
+            selectedSources = listOf("register", "feeders")
+        )
+        val safeRes = PythonMiniScriptEngine.evaluate(safeCheck, emptyModeECtx)
+        assertTrue(safeRes.ok)
+        assertEquals("CB NO 1 Civil Line : 2400hrs | rem=", safeRes.output)
+
+        // With an actual event for CB-1, feeders[5]['fdRemark'] carries the real remark
+        val evOut = com.example.core.engine.evaluateWorkbook(
+            "R",
+            listOf(com.example.core.model.EventRow("e1", "1", "1000", "oc", "1030", "TR", "D")),
+            defaults.feeders,
+            defaults
+        )
+        val withEvCtx = emptyModeECtx.copy(
+            mode = "R",
+            validatedEvents = evOut.validatedEvents,
+            registerBlocks = evOut.registerBlocks,
+            report33Rows = evOut.report33Rows
+        )
+        val remRes = PythonMiniScriptEngine.evaluate(
+            ScriptTokenSpec(code = "return feeders[5]['fdRemark']", selectedSources = listOf("feeders")),
+            withEvCtx
+        )
+        assertTrue(remRes.ok)
+        assertTrue("Expected real remark for CB-1, got '${remRes.output}'", remRes.output.contains("1000"))
+
+        // Verify validateTokenExtras catches conflicts with Remarks customPlaceholders
+        val ctxWithPh = emptyModeECtx.copy(
+            remarksTemplates = defaults.remarksTemplates.copy(
+                customPlaceholders = listOf(com.example.core.model.RemarkCustomPlaceholder("shift_lead", "Raj"))
+            )
+        )
+        val errs = com.example.core.engine.HealthInspector.validateTokenExtras(
+            candidateKey = "shift_lead",
+            existingTokens = emptyList(),
+            editingTokenId = null,
+            staticText = "",
+            fallbackText = "",
+            tokenContext = ctxWithPh
+        )
+        assertTrue("Expected duplicate conflict against Remarks placeholder, got $errs", errs.any { it.contains("shift_lead") })
     }
 }

@@ -438,48 +438,23 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             state.config.effectiveTextTemplates().firstOrNull { it.id == templateId }
                 ?: state.config.activeTextTemplate()
         }
-        if (tpl.isSimpleMode()) {
-            val ctx = buildTokenContext(state)
-            val detailed = HealthInspector.validateTextTemplateDetailed(
-                template = tpl,
-                customTokens = state.config.customTokens,
-                tokenContext = ctx,
-                customTabs = state.config.customTabs,
-                eventsExtraColumns = state.config.eventsExtraColumns,
-                feedersExtraColumns = state.config.feedersExtraColumns,
-                report33ExtraColumns = state.config.report33ExtraColumns
-            )
-            return detailed.map { iss ->
-                TokenIssue(
-                    key = tpl.id,
-                    message = iss.message,
-                    isBlocking = false
-                )
-            }
-        }
-        val builtIns = HealthInspector.validPlaceholdersForSources(
-            sources = tpl.effectiveSources(),
+        val ctx = buildTokenContext(state)
+        val detailed = HealthInspector.validateTextTemplateDetailed(
+            template = tpl,
+            customTokens = state.config.customTokens,
+            tokenContext = ctx,
             customTabs = state.config.customTabs,
             eventsExtraColumns = state.config.eventsExtraColumns,
             feedersExtraColumns = state.config.feedersExtraColumns,
             report33ExtraColumns = state.config.report33ExtraColumns
         )
-        val secTexts = tpl.extraSections.flatMap { listOf(it.title, it.itemTemplate) }
-        val allBuiltIns = tpl.extraSections.fold(builtIns) { acc, sec ->
-            acc + HealthInspector.validPlaceholdersForSources(
-                sources = listOf(sec.source),
-                customTabs = state.config.customTabs,
-                eventsExtraColumns = state.config.eventsExtraColumns,
-                feedersExtraColumns = state.config.feedersExtraColumns,
-                report33ExtraColumns = state.config.report33ExtraColumns
+        return detailed.map { iss ->
+            TokenIssue(
+                key = tpl.id,
+                message = iss.message,
+                isBlocking = !iss.isWarning
             )
         }
-        return TokenEngine.validateBeforeExport(
-            textsToScan = listOf(tpl.headerTemplate, tpl.itemTemplate, tpl.footerTemplate) + secTexts,
-            tokens = state.config.customTokens,
-            context = buildTokenContext(state),
-            builtInKeysLower = allBuiltIns
-        )
     }
 
     fun checkExportIssues(extraTexts: List<String> = emptyList()): List<TokenIssue> {
@@ -1161,12 +1136,16 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             val inSec = tpl.extraSections.any {
                 hasRef(it.title) || hasRef(it.itemTemplate) || hasRef(it.filterValue) || hasRef(it.skipValue)
             }
+            val inBlocks = tpl.blocks.any {
+                hasRef(it.title) || hasRef(it.text) || hasRef(it.itemTemplate) || hasRef(it.filterValue) || hasRef(it.skipValue)
+            }
             if (hasRef(tpl.headerTemplate) ||
                 hasRef(tpl.itemTemplate) ||
                 hasRef(tpl.simpleTextTemplate) ||
                 hasRef(tpl.footerTemplate) ||
                 hasRef(tpl.skipValue) ||
-                inSec
+                inSec ||
+                inBlocks
             ) {
                 places.add("Text Report: ${tpl.name.ifBlank { tpl.id }}")
             }

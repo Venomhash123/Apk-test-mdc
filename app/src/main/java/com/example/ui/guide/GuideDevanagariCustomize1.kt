@@ -102,67 +102,55 @@ internal fun DevanagariTextTplManual() = DevanagariManualView(
     DevTabManual(
         tabTitle = "टेक्स्ट रिपोर्ट टेम्पलेट (Text Tpl) — संपूर्ण गाइड",
         location = "Customize → Text Tpl",
-        howItWorks = "WhatsApp या SMS पर भेजने लायक पूरी टेक्स्ट रिपोर्ट यहाँ डिज़ाइन होती है। अब हर टेम्पलेट में 2 मोड मिलते हैं — Item Template (Auto-Loop) और Simple Text (Fixed)। एक साथ कई टेम्पलेट बनाकर New/Copy/Delete कर सकते हैं और Live Preview में तुरंत रिजल्ट देख सकते हैं।",
-        connections = "Item Template मोड में चुने गए Sources की हर पंक्ति पर लूप चलता है (इटरेशन + फिक्स्ड दोनों टोकन चलते हैं)। Simple Text मोड बिना लूप के केवल 1 बार बनता है — इसमें केवल Fixed/Meta/SINGLE/ALL/Python Script टोकन चलेंगे; इटरेट होने वाला टोकन या टेबल कॉलम डालने पर Health टैब में पीली WARNING आती है।",
+        howItWorks = "अब Text Tpl में दो अलग टैब/मोड (Item और Simple) हटा दिए गए हैं। अब केवल एक ही यूनिफ़ाइड Text Tpl एडिटर है, जिसमें आप ज़रूरत के अनुसार कितने भी Simple Box और Item Box जोड़, हटा और ऊपर-नीचे (↑/↓) कर सकते हैं। कम से कम 1 बॉक्स हमेशा रहता है और नया टेम्पलेट डिफ़ॉल्ट रूप से 1 Simple Box के साथ बनता है।",
+        connections = "हर बॉक्स ऊपर से नीचे (Top → Bottom) उसी क्रम में आउटपुट बनाता है। हर Item Box अपने चुने गए Primary + Linked Sources (CB से जुड़े) की unique keys (cbNo, regCbNo, evCbNo, fdCbNo) पर चलता है। Simple Box और Item Box की Heading पूरी तरह non-iterating (fixed) होती हैं—इनमें iterable टोकन या टेबल कॉलम डालने पर Health और Export में तुरंत लाल ERROR आता है।",
         topics = listOf(
             DevTopicBlock(
-                title = "0. नया! दो टेम्पलेट मोड (Item Template बनाम Simple Text)",
-                badge = "ज़रूर पढ़ें · Auto-Loop vs Fixed",
+                title = "0. यूनिफ़ाइड बॉक्स सिस्टम (Add / Remove / Reorder)",
+                badge = "1 ही एडिटर · कम से कम 1 बॉक्स",
                 options = listOf(
-                    DevOptionDetail("Item Template (Auto-Loop)", "चुने गए Primary Data Source (33 kV, Register, Events, Feeders आदि) की हर पंक्ति पर अपने आप लूप चलाता है। इसमें इटरेट होने वाले कॉलम ({feederDisplay}, {tripSe}, {row_token}) और फिक्स्ड टोकन ({date}, {allRemarks}, {SINGLE}, {ALL}, Script) दोनों आराम से चलते हैं।", "सभी 33 kV फीडरों या सभी ट्रिपिंग की लिस्ट बनानी हो तो Item Template चुनें।"),
-                    DevOptionDetail("Simple Text (Fixed · No Auto-Loop)", "इसमें कोई लूप/इटरेशन नहीं होता — रिपोर्ट सिर्फ़ 1 बार सीधी बनती है। Header, Simple Text और Footer में केवल फिक्स्ड मान चलते हैं ({date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks}, Manual Input, SINGLE feeder, ALL/COUNT/TOTAL या बिना-लूप वाला Python Script टोकन)।", "छोटा समरी मैसेज, 1 फीडर का फिक्स्ड अलर्ट या 100% कस्टम फॉर्मेट WhatsApp रिपोर्ट बनाने के लिए।"),
-                    DevOptionDetail("इटरेशन वार्निंग (Health Check)", "Simple Text में (या किसी भी टेम्पलेट के Header/Footer में) अगर कोई इटरेट होने वाला टेबल कॉलम (जैसे {feederDisplay}, {cbNo}, {tripSe}) या ROW स्कोप/रो-रिलेटिव टोकन (या फंक्शन कॉल में इटरेटिंग पैरामीटर {fmt(tripSe)}) डालेंगे, तो ऐप खुद अंदाज़ा नहीं लगाती कि किस पंक्ति की वैल्यू रखनी है — तुरंत Health टैब व Live Preview में पीली WARNING दिखाती है!", "वार्निंग ठीक करने के 2 तरीके: (1) Item Template मोड चुनें, या (2) SINGLE / ALL / COUNT / TOTAL / Python Script टोकन से फिक्स्ड वैल्यू निकालकर डालें।")
+                    DevOptionDetail("एक ही Text Tpl — दो बॉक्स प्रकार", "अब पूरा टेम्पलेट चुनने के लिए मोड बदलने की ज़रूरत नहीं। एक ही रिपोर्ट में आप केवल Simple Box, केवल Item Box, या दोनों का मिक्स (जैसे Simple → Item → Simple → Item → Simple) बना सकते हैं।", "Header के लिए Simple Box #1 + 33kV के लिए Item Box #2 + नोट के लिए Simple Box #3 + Transformers के लिए Item Box #4 + Footer के लिए Simple Box #5।"),
+                    DevOptionDetail("एक से ज़्यादा बॉक्स जोड़ें (+ Simple Box / + Item Box)", "नीचे दिए गए दो बटनों से जितने चाहें उतने Simple Box और Item Box जोड़ सकते हैं।", "33 kV फीडर, 132 kV लाइन और Transformers के लिए 3 अलग-अलग Item Box एक ही रिपोर्ट में!"),
+                    DevOptionDetail("↑ / ↓ क्रम बदलें और Delete नियम", "हर बॉक्स पर ऊपर/नीचे (↑/↓) और Delete बटन हैं। सुरक्षा के लिए कम से कम 1 बॉक्स हमेशा बना रहता है—जब केवल 1 बॉक्स बचे तो Delete बटन बंद हो जाता है।", "गलती से भी पूरा टेम्पलेट खाली नहीं होगा।"),
+                    DevOptionDetail("डिफ़ॉल्ट नया टेम्पलेट & New / Copy / Delete", "'New' दबाने पर नया टेम्पलेट 1 डिफ़ॉल्ट Simple Box ('*Date: {date}*') के साथ बनता है। 'Copy' से पुराने सभी बॉक्स समेत तुरंत नया टेम्पलेट बन जाता है।", "Live Text Report Preview में हर बदलाव का आउटपुट तुरंत ऊपर दिखता है।")
                 ),
                 combos = listOf(
                     DevComboExample(
-                        title = "सही उपयोग: कौन-सा मोड कब चुनें?",
-                        combination = "हर फीडर/ट्रिप की लाइनें → Item Template | सिर्फ़ 1 समरी मैसेज (फिक्स्ड टोकन + Remarks + Script) → Simple Text",
-                        output = "बिना गलत रो-डेटा के सटीक रिपोर्ट और Health में 0 वार्निंग!"
+                        title = "पूरी सुबह की WhatsApp रिपोर्ट 1 ही टेम्पलेट में",
+                        combination = "Simple Box (Date/Title) + Item Box (33 kV Feeders) + Item Box (132 kV Lines CB 72,74) + Simple Box (Losses/Remarks/Footer)",
+                        output = "ऊपर से नीचे बिल्कुल आपके तय क्रम में एक क्लिक में तैयार WhatsApp रिपोर्ट!"
                     )
                 )
             ),
             DevTopicBlock(
-                title = "1. Multi-Template, Sources और 3 हिस्से (Header / Item / Footer)",
-                badge = "डेटा कहाँ से उठाएं",
+                title = "1. Simple Box की विशेषताएँ (Fixed · बिना लूप)",
+                badge = "1 बार प्रिंट होता है",
                 options = listOf(
-                    DevOptionDetail("New / Copy / Delete", "सुबह की रिपोर्ट, 132 kV समरी, और छोटी अलर्ट के अलग-अलग टेम्पलेट सेव रखें।", "'Copy' से पुराने जैसा नया टेम्पलेट 1 सेकंड में बन जाता है।"),
-                    DevOptionDetail("Primary row chunein (Item मोड · लूप किसके अनुसार चलेगा)", "अब Primary बदलने के लिए अलग साफ़ चिप लाइन है! जिस चिप पर टैप करेंगे, तुरंत वही Primary बन जाएगा और Item Template उसी की हर पंक्ति पर चलेगा। पहले से Linked सोर्स Primary बनाने पर पुराना Primary अपने आप Linked में चला जाता है (कुछ लॉस्ट नहीं होता)।", "Feeders पर टैप → Item Template Feeders की हर पंक्ति पर चलेगा; 33 kV Report पर टैप → 33 kV Report की हर पंक्ति पर!"),
-                    DevOptionDetail("Linked sources (Item मोड · CB नंबर से जुड़ने वाले एक्स्ट्रा सोर्स)", "Primary के अलावा जिन टैब का डेटा चाहिए उन्हें दूसरी चिप लाइन में चुनें। हर Row अपने CB नंबर से जुड़ती है। {feederDisplay} के लिए 33 kV Report (Primary या Linked) चुना होना ज़रूरी है।", "Primary = Feeders + Linked = 33 kV Report → {kv}, {fdRemark} और {feederDisplay} एक साथ उपलब्ध!"),
-                    DevOptionDetail("Header Template (ऊपर का हिस्सा)", "रिपोर्ट में सिर्फ 1 बार सबसे ऊपर छपता है। इसमें {date}, {totalRows}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} और आपके सभी Fixed Custom Tokens चलते हैं (रो-कॉलम डालने पर WARNING मिलेगी)।", "'*Supply Report*\n*Date: {date}*'।"),
-                    DevOptionDetail("Item Template (लूप हिस्सा)", "चुने गए Primary सोर्स की हर पंक्ति के लिए दोहराया जाता है। खाली छोड़ दें तो केवल Header + Extra Sections + Footer छपता है।", "'CB-{cbNo} {feederName} {usefulSupply}\\n{fdRemark}'।"),
-                    DevOptionDetail("Simple Text Template (केवल Simple मोड में)", "Simple Text मोड चुनने पर Item / Separator / Skip / Sources / Extra Sections की जगह यह एक साफ़ बॉक्स दिखता है जहाँ Fixed Meta चिप्स भी एक टैप में जुड़ जाते हैं।", "'*Date: {date}*\nकुल रो: {totalRows}\n{kv132Remarks}'।"),
-                    DevOptionDetail("Item Separator & Footer Template", "हर आइटम के बीच गैप (जैसे \\n या \\n\\n) और रिपोर्ट के अंत में 1 बार छपने वाला हिस्सा।", "Footer में T/F लोड, Roasting और Bus Losses के फिक्स्ड टोकन रखें।")
+                    DevOptionDetail("कोई लूप (Iteration) नहीं", "Simple Box पूरी रिपोर्ट में केवल 1 बार सीधा छपता है—इसे बार-बार दोहराया नहीं जाता।", "Header, Footer, रिपोर्ट का टाइटल, समरी मैसेज, फिक्स्ड अलर्ट या नोट्स बनाने के लिए सबसे सही।"),
+                    DevOptionDetail("किन-किन टोकन का समर्थन है?", "Fixed Meta ({date}, {totalRows}, {mode}, {validCount}, {errorCount}, {historyCount}), Universal Remarks ({allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks}), Manual Input, SINGLE, ALL, COUNT, TOTAL और बिना-लूप वाला Python Script टोकन।", "'*Supply Report*\nDate: {date}\n{kv132Remarks}\n{my_fixed_token}'।"),
+                    DevOptionDetail("वन-टैप Fixed Chips + Insert Token", "बॉक्स के नीचे तुरंत टैप करके Meta और Universal Remarks टोकन जोड़ने की सुविधा मिलती है, और 'Insert Token' से सेव्ड कस्टम टोकन जोड़ सकते हैं।", "टाइपिंग की गलती शून्य।"),
+                    DevOptionDetail("Strict Iteration-Only ERROR सुरक्षा", "यदि आप Simple Box में कोई iterable टेबल कॉलम ({feederDisplay}, {cbNo}, {regCbNo}, {evCbNo}, {fdCbNo}, {tripSe}), ROW-scope टोकन, या {fmt(tripSe)} डालते हैं तो Health टैब और Export में तुरंत लाल ERROR आएगा और Export रुक जाएगा!", "फिक्स्ड वैल्यू चाहिए तो SINGLE / ALL / COUNT / TOTAL / Python Script टोकन का उपयोग करें।"),
+                    DevOptionDetail("असीमित संख्या & खाली बॉक्स ऑटो-स्किप", "आप एक से ज़्यादा Simple Box जोड़कर रिपोर्ट को अलग-अलग हिस्सों (जैसे Top Header, Mid Note, Bottom Footer) में बाँट सकते हैं। खाली Simple Box आउटपुट में कोई फालतू लाइन नहीं छोड़ता।", "जरूरत न हो तो भी Clean आउटपुट।")
                 )
             ),
             DevTopicBlock(
-                title = "2. Extra Item Sections (एक ही रिपोर्ट में कई अलग-अलग सेक्शन!)",
-                badge = "नया! मल्टी-सेक्शन रिपोर्ट",
+                title = "2. Item Box की विशेषताएँ (Auto-Loop · पंक्ति-दर-पंक्ति)",
+                badge = "हर Row पर दोहराया जाता है",
                 options = listOf(
-                    DevOptionDetail("Add Extra Item Section", "अब 1 ही Text Tpl के अंदर 2, 3 या उससे ज़्यादा अलग Item Template सेक्शन जोड़ सकते हैं—हर सेक्शन का अपना Heading, Source, Item Template, Separator और Include Filter होता है!", "Section 1: 33 kV Feeders (kv = 33) | Section 2: Transformers (name contains MVA) | Section 3: 132 kV Lines (cbNo in list 72,74)!"),
-                    DevOptionDetail("Include Filter + Skip Row (22 प्रैक्टिकल फ़िल्टर!)", "अब हर सेक्शन में Include Filter और Skip Row दोनों हैं: =, !=, >, >=, <, <=, between, not between, contains, not contains, starts with, ends with, in list, not in list, regex, empty, not empty, 0 / NIL, not 0 / NIL, is number, not number।", "Field='usefulSupply', Op='between', Value='1800..2359' | Field='cbNo', Op='in list', Value='72,74' | Op='0 / NIL' से खाली/NIL/Free हटाएँ!")
-                ),
-                combos = listOf(
-                    DevComboExample(
-                        title = "पूरी सुबह की WhatsApp रिपोर्ट 1 ही टेम्पलेट से",
-                        combination = "Header (Date) + Main Item (33 kV Feeders) + Extra Section 1 (Transformers) + Extra Section 2 (132 kV Lines CB 72,74) + Footer (Losses/Roasting)",
-                        output = "बिना कॉपी-पेस्ट के पूरा WhatsApp मैसेज अलग-अलग फॉर्मेट में 1 क्लिक में तैयार!"
-                    )
+                    DevOptionDetail("Auto-Loop (Primary Row Source)", "हर Item Box का अपना अलग Primary Data Source होता है (33 kV Report, Register, Events, Feeders, Inputs, Tokens, Meta या कोई Custom Tab)। बॉक्स का टेम्पलेट उस Source की हर Row पर अपने आप दोहराया जाता है।", "हर 33 kV फीडर या हर ट्रिपिंग इवेंट की लाइन अपने आप बन जाती है।"),
+                    DevOptionDetail("Linked Sources (CB नंबर से Join)", "Primary के अलावा जितने चाहें Linked Sources चुन सकते हैं—हर Row अपने CB नंबर से जुड़ती है। {feederDisplay} के लिए 33 kV Report (Primary या Linked) चुनें।", "Primary = Feeders + Linked = 33 kV Report → {kv}, {fdRemark} और {feederDisplay} एक साथ उपलब्ध!"),
+                    DevOptionDetail("Strict Unique Keys नियम", "single-source और multi-source दोनों में हर Source की अपनी unique key ही चलेगी — 33 kV: {cbNo}, Register: {regCbNo}, Events: {evCbNo}, Feeders: {fdCbNo}।", "एक ही टोकन/की का दो जगह टकराव कभी नहीं होता।"),
+                    DevOptionDetail("Optional Heading / Title (Fixed)", "हर Item Box में वैकल्पिक Heading होती है जो लूप के ठीक ऊपर 1 बार छपती है। अगर फ़िल्टर के बाद कोई भी Row न बचे तो Heading भी अपने आप छुप जाती है। (ध्यान: Heading non-iterating है—इसमें केवल Fixed टोकन चलेंगे, iterable टोकन पर लाल ERROR आएगा।)", "Heading: '*132 kV Lines:*' → Row होने पर ही ऊपर छपेगी।"),
+                    DevOptionDetail("Include Filter + Skip Row (22 ऑपरेटर)", "कोलैप्सिबल 'Include / Skip Filters' में दोनों शर्तें मिलती हैं: =, !=, >, >=, <, <=, between, not between, contains, not contains, starts with, ends with, in list, not in list, regex, empty, not empty, 0 / NIL, not 0 / NIL, is number, not number।", "Include: kv = 33 | Skip: actualSupply '0 / NIL' | Field='fdCbNo', Op='in list', Value='72,74'।"),
+                    DevOptionDetail("Item Separator और सभी टोकन की आज़ादी", "हर Item Box का अपना अलग Item Separator (जैसे \\n, \\n\\n, या ', ') होता है। Item Template के अंदर Iterating कॉलम ({feederDisplay}, {tripSe}, ROW टोकन) और Fixed टोकन ({date}, {allRemarks}, SINGLE, Script) दोनों चलते हैं।", "एक बॉक्स को कॉमा-सेपरेटेड और दूसरे को नई लाइन में रख सकते हैं।")
                 )
             ),
             DevTopicBlock(
-                title = "3. Skip Row (IF), REPLACE() और वन-टैप चिप्स",
-                badge = "एडवांस कंट्रोल",
+                title = "3. एडवांस टिप: {=REPLACE()} और Export Guard",
+                badge = "स्मार्ट फॉर्मेटिंग",
                 options = listOf(
-                    DevOptionDetail("Skip Row शर्त (22 फ़िल्टर)", "जिस पंक्ति पर शर्त सही हो, वह मुख्य Item से बाहर हो जाती है (ऊपर दिए गए सभी 22 ऑपरेटर उपलब्ध हैं)।", "Skip: actualSupply '0 / NIL' → बिना सप्लाई वाले Free फीडर अपने आप हटें!"),
-                    DevOptionDetail("{=REPLACE(text, old, new)}", "किसी टोकन के अंदर का शब्द/चिह्न बदलकर छापने के लिए।", "{=REPLACE(remarks, 'trip', 'TR')} → 'trip' की जगह 'TR' दिखेगा।"),
-                    DevOptionDetail("Header/Footer के नीचे वन-टैप चिप्स", "{date}, {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks} एक टैप में जुड़ जाते हैं।", "टाइपिंग की गलती शून्य।")
-                ),
-                combos = listOf(
-                    DevComboExample(
-                        title = "100% कस्टम WhatsApp रिपोर्ट (T/F + Roasting + Losses सहित)",
-                        combination = "Header में हर CB/TF/Loss के अपने Single व Manual Input टोकन + Remark टोकन (Fallback = 'Poori line hata do') + Item line खाली",
-                        output = "बिल्कुल आपके तय किए क्रम, स्पेस और बोल्ड अक्षरों (*...*) में सटीक WhatsApp रिपोर्ट!"
-                    )
+                    DevOptionDetail("{=REPLACE(text, old, new)}", "किसी टोकन या कॉलम के अंदर का शब्द/चिह्न बदलकर छापने के लिए Simple Box या Item Box दोनों में काम करता है।", "{=REPLACE(remarks, 'trip', 'TR')} → 'trip' की जगह 'TR' दिखेगा।"),
+                    DevOptionDetail("Export Safety + Token Sync", "किसी टोकन का नाम बदलने पर सभी Simple Box और Item Box (Text, Heading, Item Template, Filter/Skip Value) में नाम अपने आप अपडेट होता है, और Export से पहले Health चेक हर बॉक्स की जाँच करता है।", "Backup / Restore में भी सभी बॉक्स पूरी तरह सुरक्षित रहते हैं।")
                 )
             )
         )
@@ -175,14 +163,14 @@ internal fun DevanagariHealthManual() = DevanagariManualView(
         tabTitle = "हेल्थ चेक (Health) — संपूर्ण गाइड",
         location = "Customize → Health",
         howItWorks = "यह पूरे ऐप का स्मार्ट डॉक्टर है। जब भी कोई टोकन टूटता है, डुप्लीकेट नाम बनता है, सर्कुलर लूप (A→B→A) फँसता है, रिमार्क/टेक्स्ट टेम्पलेट में गलत प्लेसहोल्डर होता है, या सभी कॉलम छुप जाते हैं—तो यह कारण और समाधान के साथ सीधे उसी टैब का फिक्स बटन देता है।",
-        connections = "Tokens, Remarks, Universal Prefix, Text Tpl, Reg Cols, 33kV Cols, Extra Cols, Highlights, Dropdowns, Rules और My Tabs सभी की क्रॉस-चेक जाँच एक जगह।",
+        connections = "Tokens, Remarks, Universal Prefix, Text Tpl (Simple Box + Item Box), Reg Cols, 33kV Cols, Extra Cols, Highlights, Dropdowns, Rules और My Tabs सभी की क्रॉस-चेक जाँच एक जगह।",
         topics = listOf(
             DevTopicBlock(
                 title = "1. एरर बनाम वार्निंग (Severity) और क्या-क्या चेक होता है",
                 badge = "तुरंत ठीक करने का बटन",
                 options = listOf(
-                    DevOptionDetail("ERROR (लाल)", "बड़ी गड़बड़ी जिससे रिपोर्ट में गलत मान या खाली आउटपुट आएगा।", "टूटा हुआ {token}, डुप्लीकेट टोकन नाम, गलत Universal Prefix प्लेसहोल्डर, या चक्र (CYCLE)।"),
-                    DevOptionDetail("WARNING (पीला)", "जानकारी/सावधानी जो पूरी रिपोर्ट नहीं रोकती लेकिन ध्यान देने लायक है।", "सभी कॉलम छुप गए हैं, Simple Text या Header/Footer में कोई इटरेटिंग टेबल कॉलम/ROW टोकन डाल दिया है, किसी रूल का नाम/टेम्पलेट खाली है, या Required इनपुट अभी खाली है।"),
+                    DevOptionDetail("ERROR (लाल)", "बड़ी गड़बड़ी जिससे रिपोर्ट में गलत मान या खाली आउटपुट आएगा और Export रुकेगा।", "टूटा हुआ {token}, डुप्लीकेट टोकन नाम, चक्र (CYCLE), गलत Universal Prefix प्लेसहोल्डर, या Simple Box / Item Box Heading / PDF Summary Title / Tab Export Header में iterable टोकन या टेबल कॉलम डालना।"),
+                    DevOptionDetail("WARNING (पीला)", "जानकारी/सावधानी जो पूरी रिपोर्ट नहीं रोकती लेकिन ध्यान देने लायक है।", "सभी कॉलम छुप गए हैं, किसी रूल का नाम/टेम्पलेट खाली है, या Required इनपुट अभी खाली है।"),
                     DevOptionDetail("Fix बटन", "किसी भी समस्या पर टैप करते ही ऐप सीधे उसी टैब में ले जाती है जहाँ से वह ठीक होगी।", "Remarks एरर पर टैप → सीधे Remarks टैब खुलेगा।")
                 ),
                 tip = "बड़ी रिपोर्ट/Excel एक्सपोर्ट करने से पहले Health टैब पर एक बार नज़र डालें—0 Error का मतलब पूरी ऐप एक-दूसरे से सही जुड़ी है।"

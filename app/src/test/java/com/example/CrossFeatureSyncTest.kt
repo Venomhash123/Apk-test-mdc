@@ -134,7 +134,7 @@ class CrossFeatureSyncTest {
                     id = "s1",
                     title = "*132kV*",
                     source = "feeders",
-                    itemTemplate = "CB-{cbNo} {name}",
+                    itemTemplate = "CB-{fdCbNo} {name}",
                     filterField = "kv",
                     filterOp = "eq",
                     filterValue = "132"
@@ -180,7 +180,7 @@ class CrossFeatureSyncTest {
                     headerTemplate = "", itemTemplate = "", skipCondition = "",
                     itemSeparator = "\\n", footerTemplate = "",
                     extraSections = listOf(
-                        TextTemplateSection("sec1", "{old_tok}", "feeders", "CB-{cbNo} {old_tok}", filterField = "kv", filterOp = "eq", filterValue = "33")
+                        TextTemplateSection("sec1", "{old_tok}", "feeders", "CB-{fdCbNo} {old_tok}", filterField = "kv", filterOp = "eq", filterValue = "33")
                     )
                 )
             ),
@@ -217,7 +217,7 @@ class CrossFeatureSyncTest {
         val (synced, _) = ReferenceSyncEngine.propagateTokenRename(cfg, emptyMap(), "old_tok", "new_tok")
         assertEquals("{new_tok} - {remark}", synced.remarksTemplates.kv132LineTemplate)
         assertEquals("{new_tok}", synced.textTemplates.first().extraSections.first().title)
-        assertEquals("CB-{cbNo} {new_tok}", synced.textTemplates.first().extraSections.first().itemTemplate)
+        assertEquals("CB-{fdCbNo} {new_tok}", synced.textTemplates.first().extraSections.first().itemTemplate)
         assertEquals("Sum {new_tok}", synced.registerLayout.pdfSummaryTitle)
         assertEquals("• {new_tok}", synced.registerLayout.pdfSummaryTemplate)
         assertEquals("{new_tok}", synced.customTabs.first().exportHeader)

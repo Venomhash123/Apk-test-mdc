@@ -5,6 +5,7 @@ import com.example.core.model.CustomTabRow
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.EventRow
 import com.example.core.model.ExtraColumnConfig
+import com.example.core.model.TextTemplateConfig
 import com.example.core.model.ToolkitConfig
 
 /**
@@ -55,40 +56,33 @@ object ReferenceSyncEngine {
             return config to customTabData
         }
 
-        val updatedActiveTpl = config.textTemplate.copy(
-            headerTemplate = renameTokenKeyInText(config.textTemplate.headerTemplate, oldClean, newClean),
-            itemTemplate = renameTokenKeyInText(config.textTemplate.itemTemplate, oldClean, newClean),
-            simpleTextTemplate = renameTokenKeyInText(config.textTemplate.simpleTextTemplate, oldClean, newClean),
-            footerTemplate = renameTokenKeyInText(config.textTemplate.footerTemplate, oldClean, newClean),
-            skipCondition = renameTokenKeyInText(config.textTemplate.skipCondition, oldClean, newClean),
-            skipValue = renameTokenKeyInText(config.textTemplate.skipValue, oldClean, newClean),
-            extraSections = config.textTemplate.extraSections.map { sec ->
+        fun renameInTextTemplate(tpl: TextTemplateConfig): TextTemplateConfig = tpl.copy(
+            headerTemplate = renameTokenKeyInText(tpl.headerTemplate, oldClean, newClean),
+            itemTemplate = renameTokenKeyInText(tpl.itemTemplate, oldClean, newClean),
+            simpleTextTemplate = renameTokenKeyInText(tpl.simpleTextTemplate, oldClean, newClean),
+            footerTemplate = renameTokenKeyInText(tpl.footerTemplate, oldClean, newClean),
+            skipCondition = renameTokenKeyInText(tpl.skipCondition, oldClean, newClean),
+            skipValue = renameTokenKeyInText(tpl.skipValue, oldClean, newClean),
+            extraSections = tpl.extraSections.map { sec ->
                 sec.copy(
                     title = renameTokenKeyInText(sec.title, oldClean, newClean),
                     itemTemplate = renameTokenKeyInText(sec.itemTemplate, oldClean, newClean),
                     filterValue = renameTokenKeyInText(sec.filterValue, oldClean, newClean),
                     skipValue = renameTokenKeyInText(sec.skipValue, oldClean, newClean)
                 )
+            },
+            blocks = tpl.blocks.map { blk ->
+                blk.copy(
+                    title = renameTokenKeyInText(blk.title, oldClean, newClean),
+                    text = renameTokenKeyInText(blk.text, oldClean, newClean),
+                    itemTemplate = renameTokenKeyInText(blk.itemTemplate, oldClean, newClean),
+                    filterValue = renameTokenKeyInText(blk.filterValue, oldClean, newClean),
+                    skipValue = renameTokenKeyInText(blk.skipValue, oldClean, newClean)
+                )
             }
         )
-        val updatedTextTemplates = config.textTemplates.map { tpl ->
-            tpl.copy(
-                headerTemplate = renameTokenKeyInText(tpl.headerTemplate, oldClean, newClean),
-                itemTemplate = renameTokenKeyInText(tpl.itemTemplate, oldClean, newClean),
-                simpleTextTemplate = renameTokenKeyInText(tpl.simpleTextTemplate, oldClean, newClean),
-                footerTemplate = renameTokenKeyInText(tpl.footerTemplate, oldClean, newClean),
-                skipCondition = renameTokenKeyInText(tpl.skipCondition, oldClean, newClean),
-                skipValue = renameTokenKeyInText(tpl.skipValue, oldClean, newClean),
-                extraSections = tpl.extraSections.map { sec ->
-                    sec.copy(
-                        title = renameTokenKeyInText(sec.title, oldClean, newClean),
-                        itemTemplate = renameTokenKeyInText(sec.itemTemplate, oldClean, newClean),
-                        filterValue = renameTokenKeyInText(sec.filterValue, oldClean, newClean),
-                        skipValue = renameTokenKeyInText(sec.skipValue, oldClean, newClean)
-                    )
-                }
-            )
-        }
+        val updatedActiveTpl = renameInTextTemplate(config.textTemplate)
+        val updatedTextTemplates = config.textTemplates.map { renameInTextTemplate(it) }
         val rt = config.remarksTemplates
         val updatedRemarks = rt.copy(
             tr = renameTokenKeyInText(rt.tr, oldClean, newClean),

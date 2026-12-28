@@ -151,32 +151,42 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                 tip = "जब भी 'A me hai, B me NAHI' जैसा नियम चुनें तो Source B का 'Col B / Token' बॉक्स खाली न छोड़ें — नीचे चिप्स से एक कॉलम ज़रूर चुनें!"
             ),
             DevTopicBlock(
-                title = "5. Python-Style Script Token (Simple + Function Token) — डेटा चिप्स व Keys",
-                badge = "+ New Token → 5वाँ ऑप्शन (Chip नाम = Python नाम)",
+                title = "5. Python-Style Script Token (Simple + Function Token) — दो टैब, Unique Keys व Editor",
+                badge = "+ New Token → 5वाँ ऑप्शन (0 प्री-सेव्ड Default Tokens)",
                 options = listOf(
+                    DevOptionDetail(
+                        "Actual Value (Green) बनाम Preview Value टैब (नया!)",
+                        "हर चुने गए Data Source में अब 2 टैब हैं: (1) Actual Value (हरा टैब) — आज का असली लाइव डेटा व सही संख्या (len=N); आपकी स्क्रिप्ट की लाइव आउटपुट इसी से बनती है! (2) Preview Value — साफ स्ट्रक्चर/टाइप टेम्पलेट (list[dict], dict[tabId -> list[dict]] आदि) जिसमें सभी exact unique keys और उदाहरण वैल्यू दिखती हैं — इसे कोड लिखने का base बनाएँ।",
+                        "Mode E में register का Actual Value '[] # len = 0' दिखाता है (Reason + Mode R हिंट के साथ), जबकि Preview Value में पूरा list[dict] स्ट्रक्चर दिखता है!"
+                    ),
+                    DevOptionDetail(
+                        "Full-Screen Python Editor और स्मार्ट टूल्स (नया!)",
+                        "कोड बॉक्स से फुल-स्क्रीन एडिटर खोलकर आराम से एडिट करें: 'Tools' बटन से टूलबार hide/unhide करें, 'Data (N)' पॉपअप से चुने गए सोर्स के Actual/Preview टैब व key चिप्स देखें। इसमें auto-indent (':' के बाद 4 स्पेस), indent guide lines, Undo/Redo, A-/A+ फ़ॉन्ट साइज़, autocomplete चिप्स, bracket/quote error hint, horizontal scroll और कीबोर्ड के ऊपर auto-scroll शामिल है।",
+                        "लंबी लाइन को बाएँ-दाएँ स्क्रॉल करके पढ़ें और टाइपिंग कर्सर हमेशा कीबोर्ड के ऊपर रहता है।"
+                    ),
                     DevOptionDetail(
                         "Simple Token बनाम Function Token (Parameters)",
                         "Parameters खाली छोड़ें तो Simple Token बनता है (कहीं भी '{token}' लिखें)। अगर Parameters में 'x' या 'se, tak' लिख दें तो Function Token बनता है जिसे Text Tpl, Extra Sections, PDF Summary या My Tabs में '{token(feederName)}' या '{token(tripSe, tripTak)}' की तरह कॉल कर सकते हैं।",
                         "Simple: {trip_summary} | Function: {short_dur(tripSe, tripTak)}।"
                     ),
                     DevOptionDetail(
-                        "register — प्रकार: list[dict] (हर Register रो एक dict है)",
-                        "Exact Keys: cbNo, feederName, heading, note, tripSe, tripTak, tripDur, bdSe, bdTak, bdDur, bdFlag, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, totalWithRo, totalWithoutRo, usefulSupply, + custom columns। (हर फीडर की अलग list नहीं होती — एक बड़ी list के अंदर हर row एक dict होती है!)",
-                        "out = [f\"CB-{r['cbNo']} {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\" for r in register if r['tripSe'] != ''] ; return '\\n'.join(out)"
+                        "register — प्रकार: list[dict] (Unique Key: regCbNo)",
+                        "Exact Keys: regCbNo, feederName, heading, note, tripSe, tripTak, tripDur, bdSe, bdTak, bdDur, bdFlag, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, totalWithRo, totalWithoutRo, usefulSupply, + custom columns। (Mode E में register खाली list [] होता है; live rows के लिए Mode R चुनें!)",
+                        "out = [f\"CB-{r['regCbNo']} {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\" for r in register if r['tripSe'] != ''] ; return '\\n'.join(out)"
                     ),
                     DevOptionDetail(
-                        "report33 — प्रकार: list[dict] (हर 33 kV फीडर रो एक dict है)",
-                        "Exact Keys: cbNo, substation, feederDisplay, scheduledSupply, actualSupply, compensated, reason, remarks, + custom columns।",
+                        "report33 — प्रकार: list[dict] (Unique Key: cbNo)",
+                        "Exact Keys: cbNo, substation, feederDisplay, scheduledSupply, actualSupply, compensated, reason, remarks, + custom columns। ('cbNo' केवल 33 kV Report का unique key है।)",
                         "return '\\n'.join([f\"{r['feederDisplay']}: {r['actualSupply']}\" for r in report33])"
                     ),
                     DevOptionDetail(
-                        "events — प्रकार: list[dict] (हर valid इवेंट एक dict है)",
-                        "Exact Keys: cbNo, se, flag, tak, type, side, jackBusCb, dur, evRemark।",
+                        "events — प्रकार: list[dict] (Unique Key: evCbNo)",
+                        "Exact Keys: evCbNo, se, flag, tak, type, side, jackBusCb, dur, evRemark।",
                         "return str(len([e for e in events if e['type'] == 'TR']))"
                     ),
                     DevOptionDetail(
-                        "feeders — प्रकार: list[dict] (हर मास्टर फीडर एक dict है)",
-                        "Exact Keys: cbNo, kv, name, hideIn33kV, isJackBus, fdRemark, + custom columns।",
+                        "feeders — प्रकार: list[dict] (Unique Key: fdCbNo)",
+                        "Exact Keys: fdCbNo, kv, name, hideIn33kV, isJackBus, fdRemark, + custom columns।",
                         "return ', '.join([f['name'] for f in feeders if f['kv'] == '132'])"
                     ),
                     DevOptionDetail(
@@ -186,7 +196,7 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     ),
                     DevOptionDetail(
                         "tokens — प्रकार: dict[tokenKey -> string]",
-                        "सभी Manual, Rule, Default और दूसरे Simple Script टोकनों की लाइव वैल्यू।",
+                        "सभी Manual, Rule, और दूसरे Simple Script टोकनों की लाइव वैल्यू। (नोट: ऐप में अब कोई पहले से सेव किया हुआ default custom token नहीं आता — सभी टोकन यूज़र खुद बनाते हैं और हर नाम पूरी ऐप में unique होता है।)",
                         "return tokens.get('peak_load', '0')"
                     ),
                     DevOptionDetail(
@@ -203,8 +213,13 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                 combos = listOf(
                     DevComboExample(
                         title = "Multi-Source उदाहरण: register + feeders मिलाकर सिर्फ 132 kV ट्रिप",
-                        combination = "kv_map = {f['cbNo']: f['kv'] for f in feeders}\nout = [f\"CB-{r['cbNo']} {r['feederName']} ({r['tripDur']})\" for r in register if r['tripSe'] != '' and kv_map.get(r['cbNo'], '') == '132']\nreturn '\\n'.join(out)",
-                        output = "अलग-अलग दोनों शीटें cbNo से जुड़कर सिर्फ 132 kV ट्रिप सूची देंगी!"
+                        combination = "kv_map = {f['fdCbNo']: f['kv'] for f in feeders}\nout = [f\"CB-{r['regCbNo']} {r['feederName']} ({r['tripDur']})\" for r in register if r['tripSe'] != '' and kv_map.get(r['regCbNo'], '') == '132']\nreturn '\\n'.join(out)",
+                        output = "feeders की fdCbNo और register की regCbNo से जुड़कर सिर्फ 132 kV ट्रिप सूची देंगी!"
+                    ),
+                    DevComboExample(
+                        title = "Empty List सेफ़्टी चेक (Mode E में काम आएगा)",
+                        combination = "if len(register) == 0:\n    return f\"CB NO {feeders[5]['fdCbNo']} {feeders[5]['name']} : 2400hrs\"",
+                        output = "जब register खाली (len=0) हो तब for-loop 0 बार चलता है — इसलिए len()==0 चेक से सुरक्षित डिफ़ॉल्ट आउटपुट मिलता है।"
                     ),
                     DevComboExample(
                         title = "Function Token उदाहरण: short_dur(se, tak)",
@@ -212,14 +227,14 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                         output = "किसी भी टेम्पलेट में '{short_dur(tripSe, tripTak)}' लिखें → '0105-0135 (0030)'।"
                     )
                 ),
-                tip = "Data Sources चिप्स पर टैप करते ही नीचे हर चुने गए सोर्स की पूरी बिना कटी list/dict shape (हर row और हर key) खुल जाती है!"
+                tip = "कोड लिखते समय 'Preview Value' टैब से exact unique keys देखें और लाइव आउटपुट हमेशा हरे 'Actual Value' टैब व 'Aaj ka Live Output' बॉक्स में जाँचें!"
             ),
             DevTopicBlock(
                 title = "6. Python-Style Engine: Scope, Operators, Helpers और maxSteps",
                 badge = "Pure Kotlin Sandbox (~0.1 MB)",
                 options = listOf(
                     DevOptionDetail("Data Types और Operators", "string, int, float, bool (True/False), None, list, dict। Math: + - * / // % ** | Compare: == != < <= > >= | Logic: and, or, not | Membership: in, not in | Assign: =, +=, -=, *=, /=।", "total += int(r['usefulSupply'] or '0')।"),
-                    DevOptionDetail("Control Flow और Shortcuts", "if / elif / else, for x in items:, for k, v in d.items():, while cond:, break, continue, pass, def helper(a): return a, inline 'a if cond else b', list comprehension '[... for r in register if ...]', dict comprehension '{k: v for ...}', f-strings 'f\"CB-{r[\"cbNo\"]}\"'।", "for i in range(3): out.append(i)।"),
+                    DevOptionDetail("Control Flow और Shortcuts", "if / elif / else, for x in items:, for k, v in d.items():, while cond:, break, continue, pass, def helper(a): return a, inline 'a if cond else b', list comprehension '[... for r in register if ...]', dict comprehension '{k: v for ...}', f-strings 'f\"CB-{r[\"regCbNo\"]}\"'।", "for i in range(3): out.append(i)।"),
                     DevOptionDetail("String / List / Dict Methods", "String: strip, lstrip, rstrip, upper, lower, title, replace, split, join, find, startswith, endswith, count, isdigit। List: append, extend, pop, remove, reverse, sort, count, clear, slicing [0:2], [-1]। Dict: get, keys, values, items, pop, clear।", "r['feederName'].replace('40 mva t/f', 'T/F').upper()।"),
                     DevOptionDetail("Built-ins, Regex और Time Helpers", "Built-ins: len, str, int, float, bool, abs, round, sum, min, max, list, dict, set, sorted, range, enumerate, zip, any, all। Regex: re_find(pat, text), re_sub(pat, repl, text), re_match(pat, text)। Time: hhmm_to_min('0130'), min_to_hhmm(90), time_diff('0105', '0135')।", "time_diff('1230', '1300') → '0030'।"),
                     DevOptionDetail("while Loop के लिए maxSteps Safety लिमिट", "हर Script Token में 'Max steps' बॉक्स (डिफ़ॉल्ट 50000, सीमा 100–200000) होता है। यदि किसी while या बड़े loop की वजह से यह लिमिट पार हो जाए तो स्क्रिप्ट तुरंत सुरक्षित रूप से रुक जाती है और फोन हैंग नहीं होता।", "गलत while True: → 'Max steps limit (50000) cross ho gaya' दिखेगा।")
@@ -232,10 +247,10 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     DevOptionDetail("No import / External Libraries / Internet / Files", "pandas, numpy, requests, इंटरनेट कॉल, या फोन की किसी फ़ाइल को पढ़ने/लिखने की अनुमति नहीं है। ऐप 100% ऑफलाइन और Play Store सुरक्षित रहता है।", "कोई अनजान कोड सिस्टम को नुकसान नहीं पहुँचा सकता।"),
                     DevOptionDetail("Read-Only शीट डेटा", "register, report33, events, feeders, tabs, tokens की कॉपी स्क्रिप्ट को दी जाती है। स्क्रिप्ट आपकी असली एंट्री को मिटा या ओवरराइट नहीं कर सकती — केवल पढ़कर नया टोकन आउटपुट लौटाती है।", "भूल से clear() करने पर भी असली लॉगबुक सुरक्षित रहेगी।"),
                     DevOptionDetail("No class / yield / decorators", "सिर्फ सरल procedural कोड और 'def' फ़ंक्शन समर्थित हैं ताकि इंजन हल्का और तेज़ रहे।", "लंबे OOP कोड की जगह छोटे clear फ़ंक्शन लिखें।"),
-                    DevOptionDetail("Recursion, Circular Token व Syntax Guard", "Recursion लिमिट = 64; Circular Token (A→B→A) Health Check और TokenEngine दोनों में तुरंत पकड़ा जाता है। range() में अधिकतम 10000 आइटम की सीमा है।", "Health Check में गलतियाँ पहले ही लाल अलर्ट में दिखेंगी।"),
+                    DevOptionDetail("Recursion, Circular Token, Iteration-Only व Unique Key Guard", "Recursion लिमिट = 64; Circular Token (A→B→A), duplicate key/placeholder (Default, Custom, Manual, Script, Remarks Placeholders) और non-iterating जगहों पर iterable token का उपयोग — ये सभी Save, Health Check और Export में लाल ERROR के रूप में तुरंत पकड़े जाते हैं। range() में अधिकतम 10000 आइटम की सीमा है।", "Health Check और inline errors गलतियाँ पहले ही दिखा देते हैं।"),
                     DevOptionDetail("History Rows लिमिट", "अभी लाइव स्क्रिप्ट केवल आज की शीट पढ़ती है। पुरानी सेव की गई तारीख़ों का पूरा डेटा (History rows) अभी meta में नहीं आता — केवल 'meta[\"historyCount\"]' मिलता है।", "पुरानी तारीख़ की रिपोर्ट के लिए पहले History टैब से उस दिन को लोड करें।")
                 ),
-                tip = "Save करने से पहले हमेशा ऊपर 'Aaj ka Live Output' और used steps संख्या ज़रूर देख लें।"
+                tip = "Save करने से पहले हमेशा ऊपर 'Aaj ka Live Output', हरे 'Actual Value' टैब की len संख्या और used steps ज़रूर देख लें।"
             )
         )
     )
@@ -256,7 +271,7 @@ internal fun DevanagariLayoutMyTabsBackupManual() = DevanagariManualView(
                     DevOptionDetail("Headers (Rename / Show-Hide / Reorder)", "33 kV और Register के कॉलम का नाम, दिखाना/छुपाना और आगे-पीछे क्रम बदलें। Reg Cols व 33kV Cols से सिंक रहता है।", "जिन कॉलम की ज़रूरत नहीं उन्हें छुपा दें।"),
                     DevOptionDetail("Layout (Width / Row Height / Font / Wrap Text)", "टेबल को आरामदायक और पढ़ने लायक बनाएँ। Wrap Text ON करने पर लंबा रिमार्क 2-3 लाइन में साफ दिखता है।", "Remarks में Wrap Text ON + Font 9.5sp।"),
                     DevOptionDetail("PDF Orientation, Heading, Notes & Totals Row", "Portrait/Landscape और हेडिंग/नोट/टोटल पंक्ति ON/OFF करें।", "Register के लिए Landscape बेस्ट है।"),
-                    DevOptionDetail("PDF Summary Item Block (नया! Register और 33 kV PDF)", "Register या 33 kV चुनने पर नीचे Summary Heading, Source (Events / Feeders / 33 kV / Register) और Item Template भरें। PDF के अंत में साफ SUMMARY NOTES पेज अपने आप जुड़ जाता है!", "Source=Events, Item='• CB-{cbNo} {se}-{tak} {type} {evRemark}' → सारी ट्रिप बुलेट लिस्ट PDF के अंत में!")
+                    DevOptionDetail("PDF Summary Item Block (नया! Register और 33 kV PDF)", "Register या 33 kV चुनने पर नीचे Summary Heading (केवल fixed टोकन!), Source (Events / Feeders / 33 kV / Register) और Item Template भरें। PDF के अंत में साफ SUMMARY NOTES पेज अपने आप जुड़ जाता है!", "Source=Events, Item='• CB-{evCbNo} {se}-{tak} {type} {evRemark}' → सारी ट्रिप बुलेट लिस्ट PDF के अंत में!")
                 )
             ),
             DevTopicBlock(
@@ -264,7 +279,7 @@ internal fun DevanagariLayoutMyTabsBackupManual() = DevanagariManualView(
                 badge = "डायनामिक शीट बिल्डर + WhatsApp Text Export",
                 options = listOf(
                     DevOptionDetail("नया टैब + Icon + Columns", "अपनी लॉगबुक के लिए अलग शीट बनाएँ (जैसे 'Shift Duty', 'Battery Log', 'Transformer Load')।", "कॉलम जोड़ें: Shift, Operator, Voltage, Remark।"),
-                    DevOptionDetail("WhatsApp Text Export (Item Template) + 'Text' बटन!", "Custom Tab सेटिंग्स में Export Header, Item Template और Separator सेट करें। अब उस टैब में ऊपर 'Text' बटन दबाते ही सारी पंक्तियाँ WhatsApp-ready लिस्ट बनकर दिखेंगी और 1 टैप में कॉपी हो जाएँगी!", "Header='*Shift Log*', Item='{rowIndex}. {operator} - {voltage}' → 1 टैप में कॉपी!") ,
+                    DevOptionDetail("WhatsApp Text Export (Item Template) + 'Text' बटन!", "Custom Tab सेटिंग्स में Export Header (केवल fixed टोकन!), Item Template और Separator सेट करें। अब उस टैब में ऊपर 'Text' बटन दबाते ही सारी पंक्तियाँ WhatsApp-ready लिस्ट बनकर दिखेंगी और 1 टैप में कॉपी हो जाएँगी!", "Header='*Shift Log*', Item='{rowIndex}. {operator} - {voltage}' → 1 टैप में कॉपी!") ,
                     DevOptionDetail("Fill Column / Open Tab / Text Tpl व Token लिंक", "Custom Tab के हर कॉलम को सीधे Text Tpl सोर्स और Tokens में उपयोग कर सकते हैं।", "Shift टैब से {operator_name} सीधे WhatsApp Header में!")
                 )
             ),

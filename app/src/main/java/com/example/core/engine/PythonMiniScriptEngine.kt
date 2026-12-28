@@ -39,7 +39,9 @@ object PythonMiniScriptEngine {
         val countLabel: String,
         val keys: List<String>,
         val sampleText: String,
-        val loopSnippet: String
+        val loopSnippet: String,
+        val previewText: String = "",
+        val previewStructureLabel: String = structureLabel
     )
 
     fun clampMaxSteps(raw: Int): Int = raw.coerceIn(MIN_MAX_STEPS, MAX_MAX_STEPS)
@@ -120,7 +122,7 @@ object PythonMiniScriptEngine {
         val valObj = env[key]
         val defaultKeysMap = mapOf(
             "register" to listOf(
-                "cbNo", "feederName", "heading", "note",
+                "regCbNo", "feederName", "heading", "note",
                 "tripSe", "tripTak", "tripDur",
                 "bdSe", "bdTak", "bdDur", "bdFlag",
                 "sdSe", "sdTak", "sdDur", "sdReason",
@@ -132,10 +134,10 @@ object PythonMiniScriptEngine {
                 "actualSupply", "compensated", "reason", "remarks"
             ),
             "events" to listOf(
-                "cbNo", "se", "flag", "tak", "type", "side", "jackBusCb", "dur", "evRemark"
+                "evCbNo", "se", "flag", "tak", "type", "side", "jackBusCb", "dur", "evRemark"
             ),
             "feeders" to listOf(
-                "cbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark"
+                "fdCbNo", "kv", "name", "hideIn33kV", "isJackBus", "fdRemark"
             ),
             "remarks" to listOf("allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks"),
             "meta" to listOf("date", "mode", "totalRows", "validCount", "errorCount", "historyCount")
@@ -146,24 +148,27 @@ object PythonMiniScriptEngine {
                 val fallbackKeys = defaultKeysMap[key].orEmpty()
                 val keys = collectDictKeys(rows, fallbackKeys)
                 val fullText = if (rows.isEmpty()) {
-                    buildEmptyListSkeleton(keys)
+                    buildEmptyListPreview(key, keys, context)
                 } else {
                     formatCompletePyVal(PyVal.ListVal(rows.toMutableList()), indent = 0)
                 }
-                val struct = "list[dict]"
+                val struct = if (rows.isEmpty()) "list[dict] · empty" else "list[dict]"
                 val snippet = when (key) {
-                    "register" -> "out = []\nfor r in register:\n    if r[\"tripSe\"] != \"\":\n        out.append(f\"CB-{r['cbNo']} {r['feederName']}: {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\")\nreturn \"\\n\".join(out)"
+                    "register" -> "out = []\nfor r in register:\n    if r[\"tripSe\"] != \"\":\n        out.append(f\"CB-{r['regCbNo']} {r['feederName']}: {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\")\nreturn \"\\n\".join(out)"
                     "report33" -> "out = []\nfor r in report33:\n    out.append(f\"{r['feederDisplay']}: {r['actualSupply']}\")\nreturn \"\\n\".join(out)"
-                    "events" -> "out = []\nfor e in events:\n    if e[\"type\"] == \"TR\":\n        out.append(f\"CB-{e['cbNo']} {e['se']}-{e['tak']} ({e['dur']})\")\nreturn \"\\n\".join(out)"
-                    else -> "out = [f\"CB-{f['cbNo']} {f['name']}\" for f in feeders if f[\"kv\"] == \"132\"]\nreturn \", \".join(out)"
+                    "events" -> "out = []\nfor e in events:\n    if e[\"type\"] == \"TR\":\n        out.append(f\"CB-{e['evCbNo']} {e['se']}-{e['tak']} ({e['dur']})\")\nreturn \"\\n\".join(out)"
+                    else -> "out = [f\"CB-{f['fdCbNo']} {f['name']}\" for f in feeders if f[\"kv\"] == \"132\"]\nreturn \", \".join(out)"
                 }
+                val previewText = buildSchemaListPreview(key, keys)
                 DataSourcePreview(
                     sourceName = key,
                     structureLabel = struct,
                     countLabel = "${rows.size}",
                     keys = keys,
                     sampleText = fullText,
-                    loopSnippet = snippet
+                    loopSnippet = snippet,
+                    previewText = previewText,
+                    previewStructureLabel = "list[dict]"
                 )
             }
             "tabs" -> {
@@ -183,8 +188,8 @@ object PythonMiniScriptEngine {
                                 ?.columns
                                 ?.map { it.id }
                                 .orEmpty()
-                            if (colKeys.isEmpty()) sb.append("[]")
-                            else sb.append(buildEmptyListSkeleton(colKeys, baseIndent = 2))
+                            if (colKeys.isEmpty()) sb.append("[]   # len = 0")
+                            else sb.append(buildEmptyListPreview("tabs", colKeys, context, baseIndent = 2))
                         } else {
                             sb.append(formatCompletePyVal(PyVal.ListVal(rows.toMutableList()), indent = 2))
                         }
@@ -195,60 +200,80 @@ object PythonMiniScriptEngine {
                     sb.toString()
                 }
                 val firstId = tabKeys.firstOrNull() ?: "my_tab_id"
+                val tabsPreview = buildSchemaTabsPreview(tabKeys, context)
                 DataSourcePreview(
                     sourceName = "tabs",
-                    structureLabel = "dict[tabId -> list[dict]]",
+                    structureLabel = if (tabKeys.isEmpty()) "dict[tabId -> list[dict]] · empty" else "dict[tabId -> list[dict]]",
                     countLabel = "${tabKeys.size}",
                     keys = tabKeys,
                     sampleText = fullText,
-                    loopSnippet = "rows = tabs.get(\"$firstId\", [])\nreturn \"\\n\".join([str(r) for r in rows])"
+                    loopSnippet = "rows = tabs.get(\"$firstId\", [])\nreturn \"\\n\".join([str(r) for r in rows])",
+                    previewText = tabsPreview,
+                    previewStructureLabel = "dict[tabId -> list[dict]]"
                 )
             }
             "tokens" -> {
                 val map = (valObj as? PyVal.DictVal)?.map.orEmpty()
                 val tKeys = map.keys.toList()
                 val fullText = if (map.isEmpty()) {
-                    "{\n  # \"token_name\": \"value\"\n}"
+                    "{}   # len = 0 (abhi koi custom token nahi hai)"
                 } else {
                     formatCompletePyVal(PyVal.DictVal(LinkedHashMap(map)), indent = 0)
                 }
+                val tokensPreview = buildSchemaDictPreview(
+                    sourceName = "tokens",
+                    typeLabel = "dict[tokenKey -> str]",
+                    keys = if (tKeys.isEmpty()) listOf("my_token", "peak_load") else tKeys
+                )
                 DataSourcePreview(
                     sourceName = "tokens",
-                    structureLabel = "dict[tokenKey -> str]",
+                    structureLabel = if (map.isEmpty()) "dict[tokenKey -> str] · empty" else "dict[tokenKey -> str]",
                     countLabel = "${tKeys.size}",
                     keys = tKeys,
                     sampleText = fullText,
-                    loopSnippet = "return tokens.get(\"${tKeys.firstOrNull() ?: "my_token"}\", \"\")"
+                    loopSnippet = "return tokens.get(\"${tKeys.firstOrNull() ?: "my_token"}\", \"\")",
+                    previewText = tokensPreview,
+                    previewStructureLabel = "dict[tokenKey -> str]"
                 )
             }
             "remarks" -> {
                 val map = (valObj as? PyVal.DictVal)?.map.orEmpty()
                 val fallback = defaultKeysMap["remarks"].orEmpty()
-                val effective = if (map.isEmpty()) LinkedHashMap<String, PyVal>().apply {
-                    fallback.forEach { put(it, PyVal.StrVal("")) }
-                } else LinkedHashMap(map)
+                val fullText = if (map.isEmpty()) {
+                    buildEmptyDictPreview(fallback)
+                } else {
+                    formatCompletePyVal(PyVal.DictVal(LinkedHashMap(map)), indent = 0)
+                }
+                val effectiveKeys = if (map.isEmpty()) fallback else map.keys.toList()
                 DataSourcePreview(
                     sourceName = "remarks",
-                    structureLabel = "dict[key -> str]",
-                    countLabel = "${effective.size}",
-                    keys = effective.keys.toList(),
-                    sampleText = formatCompletePyVal(PyVal.DictVal(effective), indent = 0),
-                    loopSnippet = "return remarks.get(\"kv132Remarks\", \"\")"
+                    structureLabel = if (map.isEmpty()) "dict[key -> str] · empty" else "dict[key -> str]",
+                    countLabel = "${map.size}",
+                    keys = effectiveKeys,
+                    sampleText = fullText,
+                    loopSnippet = "return remarks.get(\"kv132Remarks\", \"\")",
+                    previewText = buildSchemaDictPreview("remarks", "dict[key -> str]", effectiveKeys),
+                    previewStructureLabel = "dict[key -> str]"
                 )
             }
             else -> {
                 val map = (valObj as? PyVal.DictVal)?.map.orEmpty()
                 val fallback = defaultKeysMap["meta"].orEmpty()
-                val effective = if (map.isEmpty()) LinkedHashMap<String, PyVal>().apply {
-                    fallback.forEach { put(it, PyVal.StrVal("")) }
-                } else LinkedHashMap(map)
+                val fullText = if (map.isEmpty()) {
+                    buildEmptyDictPreview(fallback)
+                } else {
+                    formatCompletePyVal(PyVal.DictVal(LinkedHashMap(map)), indent = 0)
+                }
+                val effectiveKeys = if (map.isEmpty()) fallback else map.keys.toList()
                 DataSourcePreview(
                     sourceName = "meta",
-                    structureLabel = "dict[key -> str]",
-                    countLabel = "${effective.size}",
-                    keys = effective.keys.toList(),
-                    sampleText = formatCompletePyVal(PyVal.DictVal(effective), indent = 0),
-                    loopSnippet = "return f\"Date: {meta['date']} | Events: {meta['validCount']}\""
+                    structureLabel = if (map.isEmpty()) "dict[key -> str] · empty" else "dict[key -> str]",
+                    countLabel = "${map.size}",
+                    keys = effectiveKeys,
+                    sampleText = fullText,
+                    loopSnippet = "return f\"Date: {meta['date']} | Events: {meta['validCount']}\"",
+                    previewText = buildSchemaDictPreview("meta", "dict[key -> str]", effectiveKeys),
+                    previewStructureLabel = "dict[key -> str]"
                 )
             }
         }
@@ -262,17 +287,120 @@ object PythonMiniScriptEngine {
         return if (keys.isEmpty()) fallback else keys.toList()
     }
 
-    private fun buildEmptyListSkeleton(keys: List<String>, baseIndent: Int = 0): String {
+    private fun buildEmptyListPreview(
+        sourceName: String,
+        keys: List<String>,
+        context: TokenEvalContext?,
+        baseIndent: Int = 0
+    ): String {
         val p0 = " ".repeat(baseIndent)
-        val p1 = " ".repeat(baseIndent + 2)
-        val p2 = " ".repeat(baseIndent + 4)
-        val sb = StringBuilder("[\n$p1{\n")
-        keys.forEachIndexed { idx, k ->
-            sb.append("$p2").append(quotePyStr(k)).append(": \"\"")
-            if (idx < keys.lastIndex) sb.append(",")
-            sb.append("\n")
+        val reason = when {
+            context != null && context.mode != "R" && (sourceName == "register" || sourceName == "report33") ->
+                "Mode E active hai — live $sourceName rows ke liye top bar se Mode R chunein."
+            sourceName == "feeders" ->
+                "Abhi koi feeder CB no. nahi mila."
+            else ->
+                "Abhi koi valid row nahi hai (Events tab me data daalte hi list bhar jayegi)."
         }
-        sb.append("$p1}\n$p0]")
+        val sb = StringBuilder("[]   # len = 0 (khali list — for loop 0 baar chalega)\n")
+        sb.append("$p0# Reason: $reason")
+        if (keys.isNotEmpty()) {
+            sb.append("\n$p0# Keys schema (jab row hogi to har dict me ye keys milengi):\n")
+            sb.append("$p0# {\n")
+            keys.forEachIndexed { idx, k ->
+                val comma = if (idx < keys.lastIndex) "," else ""
+                sb.append("$p0#   ").append(quotePyStr(k)).append(": \"\"$comma\n")
+            }
+            sb.append("$p0# }")
+        }
+        return sb.toString()
+    }
+
+    private fun buildEmptyDictPreview(keys: List<String>): String {
+        val sb = StringBuilder("{}   # len = 0 (abhi data nahi hai)\n")
+        if (keys.isNotEmpty()) {
+            sb.append("# Keys schema:\n")
+            keys.forEachIndexed { idx, k ->
+                val comma = if (idx < keys.lastIndex) "," else ""
+                sb.append("#   ").append(quotePyStr(k)).append(": \"\"$comma\n")
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    private fun sampleExampleValue(key: String): String = when (key) {
+        "regCbNo", "cbNo", "evCbNo", "fdCbNo" -> "1"
+        "feederName", "name", "feederDisplay" -> "Civil Line"
+        "substation" -> "132/33 kV S/S"
+        "heading" -> "33 kV Feeders"
+        "kv" -> "33"
+        "hideIn33kV" -> "N"
+        "isJackBus" -> ""
+        "se", "tripSe", "bdSe", "sdSe", "roSe" -> "0105"
+        "tak", "tripTak", "bdTak", "sdTak", "roTak" -> "0135"
+        "dur", "tripDur", "bdDur", "sdDur", "roDur" -> "0030"
+        "type", "roType" -> "TR"
+        "side" -> "D"
+        "flag", "bdFlag" -> "oc"
+        "scheduledSupply" -> "24"
+        "actualSupply" -> "23.30"
+        "totalWithRo", "totalWithoutRo" -> "0030"
+        "usefulSupply" -> "2330"
+        "date" -> "27/12/2026"
+        "mode" -> "R"
+        "totalRows", "validCount", "historyCount" -> "5"
+        "errorCount" -> "0"
+        "evRemark", "fdRemark", "remarks", "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks" ->
+            "0105 to 0135 trip oc"
+        else -> "sample_value"
+    }
+
+    private fun buildSchemaListPreview(sourceName: String, keys: List<String>): String {
+        val sb = StringBuilder("# Preview structure: $sourceName = list[dict]\n")
+        sb.append("# Code likhne ka base (live output Actual Value se milegi)\n")
+        sb.append("[\n  {\n")
+        keys.forEachIndexed { idx, k ->
+            val comma = if (idx < keys.lastIndex) "," else ""
+            sb.append("    ").append(quotePyStr(k)).append(": ").append(quotePyStr(sampleExampleValue(k))).append(comma).append("\n")
+        }
+        sb.append("  }\n  # ... har row isi dict format me hogi\n]")
+        return sb.toString()
+    }
+
+    private fun buildSchemaDictPreview(sourceName: String, typeLabel: String, keys: List<String>): String {
+        val sb = StringBuilder("# Preview structure: $sourceName = $typeLabel\n")
+        sb.append("# Code likhne ka base (live output Actual Value se milegi)\n{\n")
+        keys.forEachIndexed { idx, k ->
+            val comma = if (idx < keys.lastIndex) "," else ""
+            sb.append("  ").append(quotePyStr(k)).append(": ").append(quotePyStr(sampleExampleValue(k))).append(comma).append("\n")
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    private fun buildSchemaTabsPreview(tabKeys: List<String>, context: TokenEvalContext?): String {
+        val sb = StringBuilder("# Preview structure: tabs = dict[tabId -> list[dict]]\n")
+        sb.append("# Code likhne ka base (live output Actual Value se milegi)\n{\n")
+        if (tabKeys.isEmpty()) {
+            sb.append("  \"tab_id\": [\n    {\n      \"col_id\": \"sample_value\"\n    }\n  ]\n")
+        } else {
+            tabKeys.forEachIndexed { tIdx, tk ->
+                val colKeys = context?.customTabs
+                    ?.firstOrNull { it.id == tk }
+                    ?.columns
+                    ?.map { it.id }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf("col_id")
+                sb.append("  ").append(quotePyStr(tk)).append(": [\n    {\n")
+                colKeys.forEachIndexed { cIdx, ck ->
+                    val comma = if (cIdx < colKeys.lastIndex) "," else ""
+                    sb.append("      ").append(quotePyStr(ck)).append(": ").append(quotePyStr("sample_value")).append(comma).append("\n")
+                }
+                val tComma = if (tIdx < tabKeys.lastIndex) "," else ""
+                sb.append("    }\n  ]").append(tComma).append("\n")
+            }
+        }
+        sb.append("}")
         return sb.toString()
     }
 
@@ -347,7 +475,7 @@ object PythonMiniScriptEngine {
         if ("register" in neededSources) {
             val regList = mutableListOf<PyVal>()
             for (block in context.registerBlocks) {
-                for ((_, map) in buildRegisterBlockRowMaps(block, includeLegacyCbNo = true)) {
+                for ((_, map) in buildRegisterBlockRowMaps(block)) {
                     regList.add(strMapToPyDict(map))
                 }
             }
@@ -367,7 +495,7 @@ object PythonMiniScriptEngine {
 
         if ("events" in neededSources) {
             val evList = context.parsedValidEvents.mapTo(mutableListOf<PyVal>()) {
-                strMapToPyDict(buildEventRowMap(it, includeLegacyCbNo = true, context = context))
+                strMapToPyDict(buildEventRowMap(it, context = context))
             }
             env["events"] = PyVal.ListVal(evList)
         } else {
@@ -376,7 +504,7 @@ object PythonMiniScriptEngine {
 
         if ("feeders" in neededSources) {
             val fdList = context.feeders.filter { it.cbNo.isNotBlank() }.mapTo(mutableListOf<PyVal>()) {
-                strMapToPyDict(buildFeederRowMap(it, includeLegacyCbNo = true, context = context))
+                strMapToPyDict(buildFeederRowMap(it, context = context))
             }
             env["feeders"] = PyVal.ListVal(fdList)
         } else {

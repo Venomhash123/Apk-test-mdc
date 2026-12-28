@@ -17,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -45,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.engine.PythonMiniScriptEngine
 import com.example.ui.theme.JetBrainsMonoFont
+import com.example.ui.theme.LocalToolkitColors
 
 /**
  * Dedicated popup window to inspect all selected data sources (type, count,
@@ -166,15 +169,24 @@ fun PythonDataSourcesDialog(
                                             color = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        val isEmptySrc = sp.countLabel == "0"
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                            color = if (isEmptySrc) {
+                                                MaterialTheme.colorScheme.errorContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            }
                                         ) {
                                             Text(
-                                                text = "${sp.structureLabel} · ${sp.countLabel}",
+                                                text = "${sp.structureLabel} · len=${sp.countLabel}",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                color = if (isEmptySrc) {
+                                                    MaterialTheme.colorScheme.onErrorContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                },
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
@@ -214,25 +226,12 @@ fun PythonDataSourcesDialog(
                                         }
                                     }
 
-                                    // Complete list/dict shape preview (scrollable both ways)
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = sp.sampleText,
-                                            fontFamily = JetBrainsMonoFont,
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 15.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .heightIn(max = 220.dp)
-                                                .verticalScroll(rememberScrollState())
-                                                .horizontalScroll(rememberScrollState())
-                                                .padding(8.dp)
-                                        )
-                                    }
+                                    // Two-tab viewer: Actual Value (green, live) vs Preview Value (structure template)
+                                    DataSourceValueTabs(
+                                        sourcePreview = sp,
+                                        tagPrefix = "popup",
+                                        maxHeightDp = 220
+                                    )
 
                                     // Quick action buttons: insert source variable & insert sample loop
                                     Row(
@@ -304,3 +303,144 @@ fun PythonDataSourcesDialog(
         }
     }
 }
+
+/**
+ * Shared two-tab data source viewer used in both the inline Python token builder
+ * and the full-screen Data Sources popup:
+ * - Tab 0: Actual Value (green) — real live data fed to the script at runtime.
+ * - Tab 1: Preview Value — clean structure/type template (list[dict], etc.) to base code on.
+ */
+@Composable
+internal fun DataSourceValueTabs(
+    sourcePreview: PythonMiniScriptEngine.DataSourcePreview,
+    tagPrefix: String,
+    maxHeightDp: Int = 240
+) {
+    val extra = LocalToolkitColors.current
+    var selectedTab by remember(sourcePreview.sourceName) { mutableStateOf(0) }
+    val isActual = selectedTab == 0
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Actual Value Tab (GREEN)
+            Surface(
+                onClick = { selectedTab = 0 },
+                shape = RoundedCornerShape(8.dp),
+                color = if (isActual) extra.validBadgeBg else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = if (isActual) 1.5.dp else 1.dp,
+                    color = if (isActual) extra.excelBtnBorder else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("py_tab_actual_${tagPrefix}_${sourcePreview.sourceName}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Actual value tab",
+                        tint = if (isActual) extra.validBadgeText else extra.excelBtnText.copy(alpha = 0.7f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Actual Value",
+                        fontSize = 11.sp,
+                        fontWeight = if (isActual) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isActual) extra.validBadgeText else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Preview Value Tab (Structure / Schema)
+            Surface(
+                onClick = { selectedTab = 1 },
+                shape = RoundedCornerShape(8.dp),
+                color = if (!isActual) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    width = if (!isActual) 1.5.dp else 1.dp,
+                    color = if (!isActual) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("py_tab_preview_${tagPrefix}_${sourcePreview.sourceName}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = "Preview value tab",
+                        tint = if (!isActual) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Preview Value",
+                        fontSize = 11.sp,
+                        fontWeight = if (!isActual) FontWeight.Bold else FontWeight.Medium,
+                        color = if (!isActual) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Caption explaining what the active tab represents
+        Text(
+            text = if (isActual) {
+                "Live data (len=${sourcePreview.countLabel}) — script ki live output isi se milegi."
+            } else {
+                "Structure: ${sourcePreview.previewStructureLabel} — code likhne ka base (live output Actual Value se milegi)."
+            },
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (isActual) extra.validBadgeText else MaterialTheme.colorScheme.primary
+        )
+
+        // Scrollable code/value display box
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (isActual) {
+                extra.validBadgeBg.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isActual) extra.excelBtnBorder else MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = if (isActual) {
+                    sourcePreview.sampleText
+                } else {
+                    sourcePreview.previewText.ifBlank { sourcePreview.sampleText }
+                },
+                fontFamily = JetBrainsMonoFont,
+                fontSize = 10.5.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .heightIn(max = maxHeightDp.dp)
+                    .verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState())
+                    .padding(8.dp)
+            )
+        }
+    }
+}
+

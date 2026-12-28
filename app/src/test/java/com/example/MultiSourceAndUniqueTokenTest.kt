@@ -268,16 +268,20 @@ class MultiSourceAndUniqueTokenTest {
         val ctx = sampleContext()
         val singleEvents = TextTemplateConfig(
             id = "leg_ev",
-            name = "Legacy Events",
+            name = "Strict Events",
             source = "events",
             headerTemplate = "",
-            itemTemplate = "{cbNo}:{se}-{tak}({dur})",
+            itemTemplate = "{evCbNo}:{se}-{tak}({dur})",
             skipCondition = "",
             itemSeparator = "\\n",
             footerTemplate = ""
         )
         val rendered = generateTextReportForSource(singleEvents, "23/12/2026", ctx)
         assertEquals("1:0500-0600(0100)", rendered)
+
+        val legacyEvents = singleEvents.copy(itemTemplate = "{cbNo}:{se}-{tak}({dur})")
+        val legacyRendered = generateTextReportForSource(legacyEvents, "23/12/2026", ctx)
+        org.junit.Assert.assertFalse("events must not emit legacy report33 key cbNo", legacyRendered.startsWith("1:"))
 
         val ev = ctx.parsedValidEvents.first()
         val fd = sampleFeeders().first()

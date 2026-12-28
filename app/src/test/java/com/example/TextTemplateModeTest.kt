@@ -12,12 +12,16 @@ import com.example.core.engine.generateTextReport
 import com.example.core.model.BackupPayload
 import com.example.core.model.ConditionalTokenBranch
 import com.example.core.model.ConditionalTokenSpec
+import com.example.core.model.CustomTabConfig
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.EventRow
 import com.example.core.model.FeederRow
 import com.example.core.model.ManualTokenSpec
 import com.example.core.model.ScriptTokenSpec
+import com.example.core.model.TextBlockType
+import com.example.core.model.TextTemplateBlock
 import com.example.core.model.TextTemplateConfig
+import com.example.core.model.TextTemplateSection
 import com.example.core.model.TokenCombine
 import com.example.core.model.TokenConditionClause
 import com.example.core.model.TokenScope
@@ -172,22 +176,38 @@ class TextTemplateModeTest {
         )
 
         val detailed = HealthInspector.validateTextTemplateDetailed(simpleTpl, tokens, ctx)
-        assertTrue("Expected warning for feederDisplay: $detailed", detailed.any { it.isWarning && it.message.contains("feederDisplay") })
-        assertTrue("Expected warning for row_supply: $detailed", detailed.any { it.isWarning && it.message.contains("row_supply") })
-        assertTrue("Expected warning for row_flag: $detailed", detailed.any { it.isWarning && it.message.contains("row_flag") })
-        assertTrue("Expected warning for fmt_t(tripSe): $detailed", detailed.any { it.isWarning && it.message.contains("tripSe") })
+        assertTrue("Expected ERROR for feederDisplay: $detailed", detailed.any { !it.isWarning && it.message.contains("feederDisplay") })
+        assertTrue("Expected ERROR for row_supply: $detailed", detailed.any { !it.isWarning && it.message.contains("row_supply") })
+        assertTrue("Expected ERROR for row_flag: $detailed", detailed.any { !it.isWarning && it.message.contains("row_flag") })
+        assertTrue("Expected ERROR for fmt_t(tripSe): $detailed", detailed.any { !it.isWarning && it.message.contains("tripSe") })
 
-        // Surface in HealthInspector.inspectAll as WARNING severity
+        // Surface in HealthInspector.inspectAll as ERROR severity (plus non-iterating PDF Summary Title & Tab Export Header)
         val cfg = DefaultConfig.create().copy(
             customTokens = tokens,
             textTemplate = simpleTpl,
-            textTemplates = listOf(simpleTpl)
+            textTemplates = listOf(simpleTpl),
+            registerLayout = DefaultConfig.defaultRegisterLayout().copy(pdfSummaryTitle = "Summary {evCbNo}"),
+            customTabs = listOf(CustomTabConfig(id = "shift", name = "Shift", exportHeader = "Header {row_supply}"))
         )
         val allIssues = HealthInspector.inspectAll(cfg, emptyList(), ctx)
         assertTrue(
-            "Expected WARNING in HealthInspector: $allIssues",
-            allIssues.any { it.severity == HealthSeverity.WARNING && it.category == "Text Templates" }
+            "Expected ERROR in HealthInspector for Text Templates: $allIssues",
+            allIssues.any { it.severity == HealthSeverity.ERROR && it.category == "Text Templates" && it.title.contains("iteration-only") }
         )
+        assertTrue(
+            "Expected ERROR for PDF Summary Title: $allIssues",
+            allIssues.any { it.severity == HealthSeverity.ERROR && it.title.contains("PDF Summary Title") }
+        )
+        assertTrue(
+            "Expected ERROR for Custom Tab Export Header: $allIssues",
+            allIssues.any { it.severity == HealthSeverity.ERROR && it.title.contains("Export Header") }
+        )
+
+        // Strict unique key check: register/events/feeders do NOT accept report33's cbNo anymore
+        assertFalse(HealthInspector.validPlaceholdersForSource("register").contains("cbno"))
+        assertFalse(HealthInspector.validPlaceholdersForSource("events").contains("cbno"))
+        assertFalse(HealthInspector.validPlaceholdersForSource("feeders").contains("cbno"))
+        assertTrue(HealthInspector.validPlaceholdersForSource("report33").contains("cbno"))
 
         // Meanwhile, Item Template mode allows BOTH iterating and fixed tokens cleanly!
         val itemTpl = simpleTpl.copy(
@@ -203,6 +223,15 @@ class TextTemplateModeTest {
         // Simple mode must NOT silently substitute row fields like feederDisplay
         val rendered = generateTextReport(simpleTpl, "26/12/2026", ctx.report33Rows, tokens, ctx)
         assertFalse("Should not silently pick PTPJV in Simple mode: $rendered", rendered.contains("PTPJV"))
+
+        // Extra section Title must NOT allow iterable tokens
+        val badSecTitleTpl = itemTpl.copy(
+            extraSections = listOf(
+                TextTemplateSection("s1", "Line {fdCbNo}", "feeders", "{fdCbNo}: {name}")
+            )
+        )
+        val secIssues = HealthInspector.validateTextTemplateDetailed(badSecTitleTpl, tokens, ctx)
+        assertTrue("Expected ERROR for iterable token in Section Title: $secIssues", secIssues.any { !it.isWarning && it.message.contains("Section 1 Title") })
     }
 
     @Test
@@ -266,5 +295,156 @@ class TextTemplateModeTest {
         val (renamed, _) = ReferenceSyncEngine.propagateTokenRename(cfg, emptyMap(), "old_limit", "new_limit")
         assertEquals("{new_limit}", renamed.textTemplate.skipValue)
         assertEquals("{new_limit}", renamed.textTemplates.first().skipValue)
+    }
+
+    @Test
+    fun unifiedBlockBasedTextTemplateWorksEndToEnd() {
+        val ctx = sampleContext()
+        val fixedTok = CustomTokenConfig(
+            id = "t_hdr",
+            key = "shift_tag",
+            value = "Morning",
+            manualSpec = ManualTokenSpec(defaultValue = "Morning")
+        )
+        val rowTok = CustomTokenConfig(
+            id = "t_row_u",
+            key = "row_val",
+            spec = TokenSpec(
+                source = TokenSources.REPORT33,
+                column = "actualSupply",
+                scope = TokenScope.ROW
+            )
+        )
+        val tokens = listOf(fixedTok, rowTok)
+
+        // Multiple Simple Boxes + multiple Item Boxes in custom interleaved order
+        val blockTpl = TextTemplateConfig(
+            id = "tpl_blocks",
+            name = "Unified Report",
+            source = "report33",
+            headerTemplate = "",
+            itemTemplate = "",
+            skipCondition = "",
+            itemSeparator = "\n",
+            footerTemplate = "",
+            blocks = listOf(
+                TextTemplateBlock(
+                    id = "b1",
+                    type = TextBlockType.SIMPLE.raw,
+                    text = "Shift: {shift_tag} | Date: {date}"
+                ),
+                TextTemplateBlock(
+                    id = "b2",
+                    type = TextBlockType.ITEM.raw,
+                    title = "*33 kV:*",
+                    source = "feeders",
+                    sources = listOf("feeders", "report33"),
+                    itemTemplate = "CB-{fdCbNo} {name}: {actualSupply}",
+                    itemSeparator = "\n",
+                    filterField = "kv",
+                    filterOp = "=",
+                    filterValue = "33"
+                ),
+                TextTemplateBlock(
+                    id = "b3",
+                    type = TextBlockType.SIMPLE.raw,
+                    text = "--- Mid Note ---"
+                ),
+                TextTemplateBlock(
+                    id = "b4",
+                    type = TextBlockType.ITEM.raw,
+                    title = "*132 kV:*",
+                    source = "feeders",
+                    sources = listOf("feeders"),
+                    itemTemplate = "CB-{fdCbNo} {name}",
+                    itemSeparator = ", ",
+                    filterField = "kv",
+                    filterOp = "=",
+                    filterValue = "132"
+                ),
+                TextTemplateBlock(
+                    id = "b5",
+                    type = TextBlockType.SIMPLE.raw,
+                    text = "Total rows: {totalRows}"
+                )
+            )
+        )
+
+        val out = generateTextReport(blockTpl, "26/12/2026", ctx.report33Rows, tokens, ctx)
+        val idxShift = out.indexOf("Shift: Morning | Date: 26/12/2026")
+        val idx33 = out.indexOf("*33 kV:*")
+        val idxTown = out.indexOf("CB-1 TOWN-1:")
+        val idxMid = out.indexOf("--- Mid Note ---")
+        val idx132 = out.indexOf("*132 kV:*")
+        val idxPtp = out.indexOf("CB-72 PTPJV")
+        val idxFooter = out.indexOf("Total rows:")
+        assertTrue("Expected exact block ordering, got:\n$out", idxShift >= 0 && idxShift < idx33 && idx33 < idxTown && idxTown < idxMid && idxMid < idx132 && idx132 < idxPtp && idxPtp < idxFooter)
+
+        // Valid block template has 0 Health issues
+        val okIssues = HealthInspector.validateTextTemplateDetailed(blockTpl, tokens, ctx)
+        assertTrue("Expected 0 issues for valid unified block template, got: $okIssues", okIssues.isEmpty())
+
+        // Strict iteration-only ERROR on Simple Box AND Item Box Title
+        val badBlockTpl = blockTpl.copy(
+            blocks = listOf(
+                TextTemplateBlock(id = "bs", type = TextBlockType.SIMPLE.raw, text = "{feederDisplay} {row_val}"),
+                TextTemplateBlock(id = "bi", type = TextBlockType.ITEM.raw, title = "Line {evCbNo}", source = "events", sources = listOf("events"), itemTemplate = "{evCbNo}: {se}")
+            )
+        )
+        val badIssues = HealthInspector.validateTextTemplateDetailed(badBlockTpl, tokens, ctx)
+        assertTrue("Expected ERROR for feederDisplay in Simple Box 1: $badIssues", badIssues.any { !it.isWarning && it.message.contains("Simple Box 1") && it.message.contains("feederDisplay") })
+        assertTrue("Expected ERROR for row_val in Simple Box 1: $badIssues", badIssues.any { !it.isWarning && it.message.contains("Simple Box 1") && it.message.contains("row_val") })
+        assertTrue("Expected ERROR for evCbNo in Item Box 2 Title: $badIssues", badIssues.any { !it.isWarning && it.message.contains("Item Box 2 Title") && it.message.contains("evCbNo") })
+
+        // BackupCodec round-trip + ReferenceSyncEngine rename propagation
+        val defaults = DefaultConfig.create()
+        val cfg = defaults.copy(textTemplate = blockTpl, textTemplates = listOf(blockTpl))
+        val (renamed, _) = ReferenceSyncEngine.propagateTokenRename(cfg, emptyMap(), "shift_tag", "duty_tag")
+        assertTrue(renamed.textTemplate.blocks.first().text.contains("{duty_tag}"))
+        assertTrue(renamed.textTemplates.first().blocks.first().text.contains("{duty_tag}"))
+
+        val json = BackupCodec.exportBackup(
+            BackupPayload(
+                exportedAt = "2026-12-26T00:00:00Z",
+                date = "26/12/2026",
+                mode = "R",
+                isDarkTheme = false,
+                events = emptyList(),
+                feeders = emptyList(),
+                history = emptyList(),
+                config = renamed,
+                askSaveHistory = true
+            ),
+            "2026-12-26T00:00:00Z"
+        )
+        val restored = BackupCodec.importBackup(json).getOrThrow().payload.config.textTemplates.first()
+        assertEquals(5, restored.blocks.size)
+        assertEquals(TextBlockType.SIMPLE.raw, restored.blocks[0].type)
+        assertEquals("Shift: {duty_tag} | Date: {date}", restored.blocks[0].text)
+        assertEquals(TextBlockType.ITEM.raw, restored.blocks[1].type)
+        assertEquals(listOf("feeders", "report33"), restored.blocks[1].effectiveSources())
+        assertEquals("33", restored.blocks[1].filterValue)
+
+        // Blank template defaults to 1 Simple Box
+        val blankTpl = TextTemplateConfig(
+            id = "tpl_blank", name = "Blank", source = "report33",
+            headerTemplate = "", itemTemplate = "", skipCondition = "",
+            itemSeparator = "\\n", footerTemplate = ""
+        )
+        val editableBlank = blankTpl.toEditableBlocks()
+        assertEquals(1, editableBlank.size)
+        assertTrue(editableBlank.first().isSimple())
+
+        // Legacy template converts cleanly to Simple + Item + Simple blocks
+        val legacyTpl = TextTemplateConfig(
+            id = "tpl_leg", name = "Legacy", source = "feeders",
+            headerTemplate = "HDR", itemTemplate = "{fdCbNo}", skipCondition = "",
+            itemSeparator = "\\n", footerTemplate = "FTR"
+        )
+        val converted = legacyTpl.toEditableBlocks()
+        assertEquals(3, converted.size)
+        assertTrue(converted[0].isSimple() && converted[0].text == "HDR")
+        assertTrue(converted[1].isItem() && converted[1].itemTemplate == "{fdCbNo}" && converted[1].effectiveSources() == listOf("feeders"))
+        assertTrue(converted[2].isSimple() && converted[2].text == "FTR")
     }
 }

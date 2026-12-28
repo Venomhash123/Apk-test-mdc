@@ -66,7 +66,7 @@ fun ScriptTokenBuilderDialog(
 ) {
     val extra = LocalToolkitColors.current
     val initSpec = existingToken?.scriptSpec ?: ScriptTokenSpec(
-        code = "out = []\nfor r in register:\n    if r[\"tripSe\"] != \"\":\n        out.append(f\"CB-{r['cbNo']} {r['feederName']}: {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\")\nreturn \"\\n\".join(out)",
+        code = "out = []\nfor r in register:\n    if r[\"tripSe\"] != \"\":\n        out.append(f\"CB-{r['regCbNo']} {r['feederName']}: {r['tripSe']}-{r['tripTak']} ({r['tripDur']})\")\nreturn \"\\n\".join(out)",
         selectedSources = listOf("register"),
         maxSteps = PythonMiniScriptEngine.DEFAULT_MAX_STEPS
     )
@@ -361,31 +361,46 @@ fun ScriptTokenBuilderDialog(
                             modifier = Modifier.padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "${sp.sourceName} =",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = JetBrainsMonoFont,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                modifier = Modifier.fillMaxWidth()
+                            val isEmptySrc = sp.countLabel == "0"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = sp.sampleText,
+                                    text = "${sp.sourceName} =",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
                                     fontFamily = JetBrainsMonoFont,
-                                    fontSize = 10.sp,
-                                    lineHeight = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .heightIn(max = 260.dp)
-                                        .verticalScroll(rememberScrollState())
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(8.dp)
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isEmptySrc) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    }
+                                ) {
+                                    Text(
+                                        text = "${sp.structureLabel} · len=${sp.countLabel}",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isEmptySrc) {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+                            DataSourceValueTabs(
+                                sourcePreview = sp,
+                                tagPrefix = "inline",
+                                maxHeightDp = 260
+                            )
                         }
                     }
                 }

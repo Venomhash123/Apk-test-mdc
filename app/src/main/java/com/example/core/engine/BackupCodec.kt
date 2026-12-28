@@ -564,7 +564,30 @@ object BackupCodec {
                 )
             } ?: emptyList(),
             mode = obj.entries["mode"]?.asStr()?.takeIf { it.isNotBlank() } ?: TextTemplateConfig.MODE_ITEM,
-            simpleTextTemplate = obj.entries["simpleTextTemplate"]?.asStr().orEmpty()
+            simpleTextTemplate = obj.entries["simpleTextTemplate"]?.asStr().orEmpty(),
+            blocks = obj.entries["blocks"]?.asArr()?.items?.mapIndexedNotNull { bIdx, bItem ->
+                val bo = bItem.asObj() ?: return@mapIndexedNotNull null
+                val bSrc = bo.entries["source"]?.asStr()?.ifBlank { "report33" } ?: "report33"
+                val bSources = parseStringList(bo.entries["sources"]?.asArr()).distinctBy { it.lowercase() }
+                val effBSources = if (bSources.isNotEmpty()) bSources else listOf(bSrc)
+                com.example.core.model.TextTemplateBlock(
+                    id = bo.entries["id"]?.asStr()?.ifBlank { "blk-$bIdx" } ?: "blk-$bIdx",
+                    type = bo.entries["type"]?.asStr()?.ifBlank { com.example.core.model.TextBlockType.SIMPLE.raw }
+                        ?: com.example.core.model.TextBlockType.SIMPLE.raw,
+                    title = bo.entries["title"]?.asStr().orEmpty(),
+                    text = bo.entries["text"]?.asStr().orEmpty(),
+                    source = effBSources.first(),
+                    sources = effBSources,
+                    itemTemplate = bo.entries["itemTemplate"]?.asStr().orEmpty(),
+                    itemSeparator = bo.entries["itemSeparator"]?.asStr() ?: "\\n",
+                    filterField = bo.entries["filterField"]?.asStr().orEmpty(),
+                    filterOp = bo.entries["filterOp"]?.asStr().orEmpty(),
+                    filterValue = bo.entries["filterValue"]?.asStr().orEmpty(),
+                    skipField = bo.entries["skipField"]?.asStr().orEmpty(),
+                    skipOp = bo.entries["skipOp"]?.asStr().orEmpty(),
+                    skipValue = bo.entries["skipValue"]?.asStr().orEmpty()
+                )
+            } ?: emptyList()
         )
     }
 
@@ -598,7 +621,26 @@ object BackupCodec {
                 ))
             })),
             "mode" to JsonVal.Str(t.mode),
-            "simpleTextTemplate" to JsonVal.Str(t.simpleTextTemplate)
+            "simpleTextTemplate" to JsonVal.Str(t.simpleTextTemplate),
+            "blocks" to JsonVal.Arr(ArrayList(t.blocks.map { blk ->
+                val eff = blk.effectiveSources()
+                JsonVal.Obj(linkedMapOf(
+                    "id" to JsonVal.Str(blk.id),
+                    "type" to JsonVal.Str(blk.type),
+                    "title" to JsonVal.Str(blk.title),
+                    "text" to JsonVal.Str(blk.text),
+                    "source" to JsonVal.Str(eff.first()),
+                    "sources" to JsonVal.Arr(ArrayList(eff.map { JsonVal.Str(it) })),
+                    "itemTemplate" to JsonVal.Str(blk.itemTemplate),
+                    "itemSeparator" to JsonVal.Str(blk.itemSeparator),
+                    "filterField" to JsonVal.Str(blk.filterField),
+                    "filterOp" to JsonVal.Str(blk.filterOp),
+                    "filterValue" to JsonVal.Str(blk.filterValue),
+                    "skipField" to JsonVal.Str(blk.skipField),
+                    "skipOp" to JsonVal.Str(blk.skipOp),
+                    "skipValue" to JsonVal.Str(blk.skipValue)
+                ))
+            }))
         ))
 
     private fun parseStringList(arr: JsonVal.Arr?): List<String> =

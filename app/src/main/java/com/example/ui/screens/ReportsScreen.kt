@@ -1893,9 +1893,8 @@ internal fun TextReportDialog(
                                 horizontalPadding = 8.dp
                             ) {
                                 val baseName = tpl.name.ifBlank { tpl.id }
-                                val chipLabel = if (tpl.isSimpleMode()) "$baseName [Simple]" else baseName
                                 Text(
-                                    text = chipLabel,
+                                    text = baseName,
                                     fontSize = 10.sp,
                                     fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface

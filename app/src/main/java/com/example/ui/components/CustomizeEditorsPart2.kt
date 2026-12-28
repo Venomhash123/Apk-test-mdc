@@ -74,6 +74,7 @@ import com.example.core.model.FeederRow
 import com.example.core.model.RegisterHeaderConfig
 import com.example.core.model.RemarksTemplateConfig
 import com.example.core.model.Report33HeaderConfig
+import com.example.core.model.TextTemplateBlock
 import com.example.core.model.TextTemplateConfig
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
@@ -87,8 +88,6 @@ private val TEXT_SOURCES = listOf(
     "tokens" to "Tokens",
     "meta" to "Meta"
 )
-
-private val SKIP_OPS = com.example.core.engine.ROW_FILTER_OPS
 
 private enum class RemarkFieldTarget(val label: String) {
     TR("TR"),
@@ -490,11 +489,15 @@ fun TextTemplateEditor(
     }
 
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val headerBring = remember { BringIntoViewRequester() }
-    val itemBring = remember { BringIntoViewRequester() }
-    val simpleBring = remember { BringIntoViewRequester() }
-    val footerBring = remember { BringIntoViewRequester() }
+    val editableBlocks = remember(active) { active.toEditableBlocks() }
+    val evalTemplate = remember(active, editableBlocks) {
+        if (active.blocks.isNotEmpty()) active else active.copy(blocks = editableBlocks)
+    }
+
+    fun commitBlocks(nextBlocks: List<TextTemplateBlock>) {
+        if (nextBlocks.isEmpty()) return
+        commitActive(active.copy(blocks = nextBlocks))
+    }
 
     LazyColumn(
         state = listState,
@@ -514,7 +517,7 @@ fun TextTemplateEditor(
                             FilterChip(
                                 selected = tpl.id == active.id,
                                 onClick = { onUpdateTemplates(list, tpl.id) },
-                                label = { Text(if (tpl.isSimpleMode()) "$chipLbl [Simple]" else chipLbl, fontSize = 11.sp) }
+                                label = { Text(chipLbl, fontSize = 11.sp) }
                             )
                         }
                     }
@@ -527,11 +530,18 @@ fun TextTemplateEditor(
                                     name = "Template ${list.size + 1}",
                                     source = "report33",
                                     sources = listOf("report33"),
-                                    headerTemplate = "*Date: {date}*",
-                                    itemTemplate = "{feederDisplay}: {actualSupply}",
+                                    headerTemplate = "",
+                                    itemTemplate = "",
                                     skipCondition = "",
                                     itemSeparator = "\\n",
-                                    footerTemplate = ""
+                                    footerTemplate = "",
+                                    blocks = listOf(
+                                        com.example.core.model.TextTemplateBlock(
+                                            id = "blk_${System.currentTimeMillis()}_0",
+                                            type = com.example.core.model.TextBlockType.SIMPLE.raw,
+                                            text = "*Date: {date}*"
+                                        )
+                                    )
                                 )
                                 onUpdateTemplates(list + created, id)
                             },
@@ -543,7 +553,7 @@ fun TextTemplateEditor(
                         OutlinedButton(
                             onClick = {
                                 val id = "tpl-${System.currentTimeMillis()}"
-                                val copy = active.copy(id = id, name = "${active.name} Copy")
+                                val copy = active.copy(id = id, name = "${active.name} Copy", blocks = editableBlocks)
                                 onUpdateTemplates(list + copy, id)
                             },
                             modifier = Modifier.testTag("cust_txt_copy")
@@ -584,12 +594,12 @@ fun TextTemplateEditor(
                 }
                 var showPreviewLoading by remember { mutableStateOf(false) }
 
-                LaunchedEffect(active, date, tokenContext, customTokens, customTabs, eventsExtraColumns, feedersExtraColumns, report33ExtraColumns, hasScriptTokens) {
+                LaunchedEffect(evalTemplate, date, tokenContext, customTokens, customTabs, eventsExtraColumns, feedersExtraColumns, report33ExtraColumns, hasScriptTokens) {
                     if (!hasScriptTokens) {
                         showPreviewLoading = false
                         txtFeedback = try {
                             HealthInspector.previewTextTemplate(
-                                template = active,
+                                template = evalTemplate,
                                 date = date,
                                 context = tokenContext,
                                 customTokens = customTokens,
@@ -616,7 +626,7 @@ fun TextTemplateEditor(
                     try {
                         txtFeedback = withContext(Dispatchers.Default) {
                             HealthInspector.previewTextTemplate(
-                                template = active,
+                                template = evalTemplate,
                                 date = date,
                                 context = tokenContext,
                                 customTokens = customTokens,
@@ -650,196 +660,9 @@ fun TextTemplateEditor(
 
                 LivePreviewFeedbackCard(
                     feedback = txtFeedback,
-                    title = if (active.isSimpleMode()) "Live Simple Text Preview" else "Live Text Report Preview"
+                    title = "Live Text Report Preview"
                 )
             }
-        }
-
-        item {
-            val isSimple = active.isSimpleMode()
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, extra.gridBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Template Mode",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = !isSimple,
-                            onClick = { commitActive(active.copy(mode = TextTemplateConfig.MODE_ITEM)) },
-                            label = { Text("Item Template (Auto-Loop)", fontSize = 11.sp) },
-                            modifier = Modifier.testTag("cust_txt_mode_item")
-                        )
-                        FilterChip(
-                            selected = isSimple,
-                            onClick = { commitActive(active.copy(mode = TextTemplateConfig.MODE_SIMPLE)) },
-                            label = { Text("Simple Text (Fixed)", fontSize = 11.sp) },
-                            modifier = Modifier.testTag("cust_txt_mode_simple")
-                        )
-                    }
-                    Text(
-                        text = if (isSimple) {
-                            "No iteration: Ye text sirf 1 baar banega. Yahan fixed/SINGLE/ALL/Python script ya meta tokens chalte hain. Agar koi iterating table column ya ROW token daalenge to Health warning aa jayegi."
-                        } else {
-                            "Auto-iteration: Selected primary data source ki har row par Item Template repeat hoga — yahan iterating aur fixed dono type ke tokens chalte hain."
-                        },
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        if (!active.isSimpleMode()) {
-        item {
-            val allSourceOptions = remember(customTabs) {
-                TEXT_SOURCES + customTabs.map { tab ->
-                    "${com.example.core.engine.CustomTabEngine.SOURCE_PREFIX}${tab.id}" to tab.name.ifBlank { tab.id }
-                }
-            }
-            val selectedSources = active.effectiveSources()
-            val primaryKey = selectedSources.first()
-            val linkedKeys = selectedSources.drop(1)
-            val labelByKey = remember(allSourceOptions) {
-                allSourceOptions.associate { (k, v) -> k.lowercase() to v }
-            }
-            val primaryLabel = labelByKey[primaryKey.lowercase()] ?: primaryKey
-            val linkedLabels = linkedKeys.map { labelByKey[it.lowercase()] ?: it }
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, extra.gridBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = if (linkedLabels.isEmpty()) {
-                            "Primary row: $primaryLabel"
-                        } else {
-                            "Primary row: $primaryLabel · Linked: ${linkedLabels.joinToString(", ")}"
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Primary row chunein (Item Template iske har row par chalega):",
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("cust_txt_primary_row"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        allSourceOptions.forEach { (key, lbl) ->
-                            val isPrimary = primaryKey.equals(key, ignoreCase = true)
-                            FilterChip(
-                                selected = isPrimary,
-                                onClick = {
-                                    if (!isPrimary) {
-                                        val alreadyLinked = linkedKeys.any { it.equals(key, ignoreCase = true) }
-                                        val next = if (alreadyLinked) {
-                                            listOf(key) + selectedSources.filterNot { it.equals(key, ignoreCase = true) }
-                                        } else {
-                                            listOf(key) + linkedKeys
-                                        }
-                                        commitActive(active.copy(source = next.first(), sources = next))
-                                    }
-                                },
-                                label = { Text(lbl, fontSize = 11.sp) },
-                                modifier = Modifier.testTag("cust_txt_primary_${key.lowercase()}")
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Linked sources (optional — CB number se saath jodein):",
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .testTag("cust_txt_linked_sources"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        allSourceOptions
-                            .filterNot { (key, _) -> primaryKey.equals(key, ignoreCase = true) }
-                            .forEach { (key, lbl) ->
-                                val isLinked = linkedKeys.any { it.equals(key, ignoreCase = true) }
-                                FilterChip(
-                                    selected = isLinked,
-                                    onClick = {
-                                        val updatedLinked = if (isLinked) {
-                                            linkedKeys.filterNot { it.equals(key, ignoreCase = true) }
-                                        } else {
-                                            linkedKeys + key
-                                        }
-                                        val next = listOf(primaryKey) + updatedLinked
-                                        commitActive(active.copy(source = next.first(), sources = next))
-                                    },
-                                    label = { Text(lbl, fontSize = 11.sp) },
-                                    modifier = Modifier.testTag("cust_txt_linked_${key.lowercase()}")
-                                )
-                            }
-                    }
-                }
-            }
-        }
-
-        item {
-            val selectedSources = active.effectiveSources()
-            val tokensList = remember(selectedSources, customTabs) {
-                sourcePlaceholdersList(selectedSources, customTabs)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = "Available tokens (tap karke Item line me dalein):",
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    tokensList.forEach { tk ->
-                        val ref = "{$tk}"
-                        FilterChip(
-                            selected = false,
-                            onClick = {
-                                val cur = active.itemTemplate
-                                commitActive(active.copy(itemTemplate = if (cur.isEmpty()) ref else "$cur $ref"))
-                            },
-                            label = {
-                                Text(
-                                    text = ref,
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-        }
         }
 
         item {
@@ -853,251 +676,71 @@ fun TextTemplateEditor(
                     .testTag("cust_txt_name")
             )
         }
+
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                OutlinedTextField(
-                    value = active.headerTemplate,
-                    onValueChange = { commitActive(active.copy(headerTemplate = it)) },
-                    label = { Text(stringResource(R.string.label_tpl_header)) },
-                    minLines = 3,
-                    maxLines = 8,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewRequester(headerBring)
-                        .onFocusEvent { fs ->
-                            if (fs.isFocused) scope.launch {
-                                delay(220)
-                                headerBring.bringIntoView()
-                            }
-                        }
-                        .testTag("cust_txt_header")
-                )
-                SummaryUniversalTokenChips(
-                    targetLabel = "Header",
-                    onInsert = { ref ->
-                        commitActive(active.copy(headerTemplate = active.headerTemplate + if (active.headerTemplate.isEmpty()) ref else "\n$ref"))
-                    }
-                )
-                if (tokenContext != null && customTokens.isNotEmpty()) {
-                    InsertTokenButton(
-                        tokens = customTokens,
-                        tokenContext = tokenContext,
-                        onInsert = { ref ->
-                            commitActive(active.copy(headerTemplate = active.headerTemplate + if (active.headerTemplate.isEmpty()) ref else "\n$ref"))
-                        }
-                    )
-                }
-            }
-        }
-        if (active.isSimpleMode()) {
-            item {
-                val metaKeys = listOf(
-                    "date", "totalRows", "mode", "validCount", "errorCount", "historyCount",
-                    "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks"
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Fixed meta tokens (tap karke Simple Text me dalein):",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        metaKeys.forEach { mk ->
-                            val ref = "{$mk}"
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    val cur = active.simpleTextTemplate
-                                    commitActive(active.copy(simpleTextTemplate = if (cur.isEmpty()) ref else "$cur $ref"))
-                                },
-                                label = {
-                                    Text(
-                                        text = ref,
-                                        fontFamily = JetBrainsMonoFont,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = active.simpleTextTemplate,
-                        onValueChange = { commitActive(active.copy(simpleTextTemplate = it)) },
-                        label = { Text("Simple Text Template (no auto-loop)") },
-                        placeholder = { Text("Example:\nDate: {date}\n{allRemarks}\n{my_fixed_token}") },
-                        minLines = 4,
-                        maxLines = 12,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bringIntoViewRequester(simpleBring)
-                            .onFocusEvent { fs ->
-                                if (fs.isFocused) scope.launch {
-                                    delay(220)
-                                    simpleBring.bringIntoView()
-                                }
-                            }
-                            .testTag("cust_txt_simple")
-                    )
-                    SummaryUniversalTokenChips(
-                        targetLabel = "Simple Text",
-                        onInsert = { ref ->
-                            commitActive(active.copy(simpleTextTemplate = active.simpleTextTemplate + if (active.simpleTextTemplate.isEmpty()) ref else "\n$ref"))
-                        }
-                    )
-                    if (tokenContext != null && customTokens.isNotEmpty()) {
-                        InsertTokenButton(
-                            tokens = customTokens,
-                            tokenContext = tokenContext,
-                            onInsert = { ref ->
-                                commitActive(active.copy(simpleTextTemplate = active.simpleTextTemplate + if (active.simpleTextTemplate.isEmpty()) ref else " $ref"))
-                            }
-                        )
-                    }
-                }
-            }
-        } else {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    OutlinedTextField(
-                        value = active.itemTemplate,
-                        onValueChange = { commitActive(active.copy(itemTemplate = it)) },
-                        label = { Text(stringResource(R.string.label_tpl_item)) },
-                        minLines = 2,
-                        maxLines = 8,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .bringIntoViewRequester(itemBring)
-                            .onFocusEvent { fs ->
-                                if (fs.isFocused) scope.launch {
-                                    delay(220)
-                                    itemBring.bringIntoView()
-                                }
-                            }
-                            .testTag("cust_txt_item")
-                    )
-                    if (tokenContext != null && customTokens.isNotEmpty()) {
-                        InsertTokenButton(
-                            tokens = customTokens,
-                            tokenContext = tokenContext,
-                            onInsert = { ref ->
-                                commitActive(active.copy(itemTemplate = active.itemTemplate + if (active.itemTemplate.isEmpty()) ref else " $ref"))
-                            }
-                        )
-                    }
-                }
-            }
-            item {
-                OutlinedTextField(
-                    value = active.itemSeparator,
-                    onValueChange = { commitActive(active.copy(itemSeparator = it)) },
-                    label = { Text(stringResource(R.string.label_tpl_item_sep)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("cust_txt_sep")
-                )
-            }
-            item {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, extra.gridBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Skip row if (visual)",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        OutlinedTextField(
-                            value = active.skipField,
-                            onValueChange = { commitActive(active.copy(skipField = it)) },
-                            label = { Text("Field (e.g. actualSupply, remarks)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("cust_txt_skip_field")
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            SKIP_OPS.forEach { (opKey, lbl) ->
-                                FilterChip(
-                                    selected = active.skipOp.equals(opKey, ignoreCase = true),
-                                    onClick = { commitActive(active.copy(skipOp = opKey)) },
-                                    label = { Text(lbl, fontSize = 10.5.sp) }
-                                )
-                            }
-                        }
-                        if (com.example.core.engine.rowFilterOpNeedsValue(active.skipOp)) {
-                            OutlinedTextField(
-                                value = active.skipValue,
-                                onValueChange = { commitActive(active.copy(skipValue = it)) },
-                                label = { Text("Value (between: 1800..2359 | list: 72,74)") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("cust_txt_skip_value")
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                TextTemplateExtraSectionsCard(
-                    sections = active.extraSections,
-                    baseSources = TEXT_SOURCES,
-                    customTabs = customTabs,
-                    placeholdersFor = ::sourcePlaceholdersList,
-                    onChange = { nextSections ->
-                        commitActive(active.copy(extraSections = nextSections))
-                    }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, extra.gridBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Ek hi Text Tpl me jitne chahein Simple Box (fixed, 1 baar) aur Item Box (auto-loop) upar-neeche jodkar apni poori report banayein. Output isi kram (top → bottom) me banega.",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(10.dp)
                 )
             }
         }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                OutlinedTextField(
-                    value = active.footerTemplate,
-                    onValueChange = { commitActive(active.copy(footerTemplate = it)) },
-                    label = { Text(stringResource(R.string.label_tpl_footer)) },
-                    minLines = 3,
-                    maxLines = 8,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewRequester(footerBring)
-                        .onFocusEvent { fs ->
-                            if (fs.isFocused) scope.launch {
-                                delay(220)
-                                footerBring.bringIntoView()
-                            }
-                        }
-                        .testTag("cust_txt_footer")
-                )
-                SummaryUniversalTokenChips(
-                    targetLabel = "Footer",
-                    onInsert = { ref ->
-                        commitActive(active.copy(footerTemplate = active.footerTemplate + if (active.footerTemplate.isEmpty()) ref else "\n$ref"))
+
+        itemsIndexed(
+            items = editableBlocks,
+            key = { idx, blk -> "${blk.id}_$idx" }
+        ) { idx, block ->
+            TextTemplateBlockCard(
+                index = idx,
+                totalCount = editableBlocks.size,
+                block = block,
+                baseSources = TEXT_SOURCES,
+                customTabs = customTabs,
+                customTokens = customTokens,
+                tokenContext = tokenContext,
+                placeholdersFor = ::sourcePlaceholdersList,
+                onUpdate = { updated ->
+                    val next = editableBlocks.toMutableList()
+                    next[idx] = updated
+                    commitBlocks(next)
+                },
+                onMoveUp = {
+                    if (idx > 0) {
+                        val next = editableBlocks.toMutableList()
+                        val item = next.removeAt(idx)
+                        next.add(idx - 1, item)
+                        commitBlocks(next)
                     }
-                )
-                if (tokenContext != null && customTokens.isNotEmpty()) {
-                    InsertTokenButton(
-                        tokens = customTokens,
-                        tokenContext = tokenContext,
-                        onInsert = { ref ->
-                            commitActive(active.copy(footerTemplate = active.footerTemplate + if (active.footerTemplate.isEmpty()) ref else "\n$ref"))
-                        }
-                    )
+                },
+                onMoveDown = {
+                    if (idx < editableBlocks.lastIndex) {
+                        val next = editableBlocks.toMutableList()
+                        val item = next.removeAt(idx)
+                        next.add(idx + 1, item)
+                        commitBlocks(next)
+                    }
+                },
+                onDelete = {
+                    if (editableBlocks.size > 1) {
+                        commitBlocks(editableBlocks.filterIndexed { i, _ -> i != idx })
+                    }
                 }
-            }
+            )
+        }
+
+        item {
+            TextTemplateAddBoxBar(
+                blocks = editableBlocks,
+                onAddSimple = { commitBlocks(editableBlocks + newSimpleBlock(editableBlocks.size)) },
+                onAddItem = { commitBlocks(editableBlocks + newItemBlock(editableBlocks.size)) }
+            )
         }
     }
 
@@ -1121,45 +764,6 @@ fun TextTemplateEditor(
             },
             onDismiss = { pendingDeleteTpl = null }
         )
-    }
-}
-
-private val UNIVERSAL_AND_META_HEADER_FOOTER_TOKENS = listOf(
-    "allRemarks", "kv132Remarks", "kv33Remarks", "otherKvRemarks",
-    "date", "totalRows", "mode", "validCount", "errorCount", "historyCount"
-)
-
-@Composable
-private fun SummaryUniversalTokenChips(
-    targetLabel: String,
-    onInsert: (String) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = "$targetLabel me jodein (Universal & Summary tokens):",
-            fontSize = 9.5.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            UNIVERSAL_AND_META_HEADER_FOOTER_TOKENS.forEach { tk ->
-                val ref = "{$tk}"
-                val isUniversal = tk.endsWith("Remarks")
-                FilterChip(
-                    selected = isUniversal,
-                    onClick = { onInsert(ref) },
-                    label = {
-                        Text(
-                            text = ref,
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 10.sp
-                        )
-                    }
-                )
-            }
-        }
     }
 }
 
