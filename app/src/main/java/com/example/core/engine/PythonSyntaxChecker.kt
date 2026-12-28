@@ -47,6 +47,7 @@ object PythonSyntaxChecker {
         "print", "format", "repr", "ord", "chr", "pow", "divmod", "frozenset",
         "True", "False", "None",
         // App helper builtins exposed in PythonMiniScriptEngine
+        "re_find", "re_sub", "re_match", "hhmm_to_min", "min_to_hhmm", "time_diff",
         "hhmm", "minutes", "fmt_dur", "dot_fmt", "safe_int", "safe_float",
         "join_non_empty", "unique", "contains", "to_dict"
     )
@@ -72,23 +73,28 @@ object PythonSyntaxChecker {
         val diags = ArrayList<Diagnostic>()
         val lines = code.replace("\r\n", "\n").replace("\r", "\n").replace('\u00A0', ' ').split("\n")
 
-        // 1. Lexical checks: quotes, triple quotes, brackets, f-strings, invalid numbers
-        checkQuotesBracketsAndLiterals(lines, diags)
-
-        // 2. Indentation, compound headers, colons, empty suites, control flow, def signatures
-        val assignedNames = HashSet<String>()
-        checkStructureAndRules(lines, diags, assignedNames)
-
-        // 3. Duplicate dict keys warning
-        checkDuplicateDictKeys(lines, diags)
-
-        // 4. Undefined identifier hints (warnings only — never false-blocks valid scripts)
-        if (selectedSources.isNotEmpty() || params.isNotEmpty()) {
-            checkUndefinedNames(lines, selectedSources, params, assignedNames, diags)
+        // 1. Parse with the real PyLexer + PyParser AST (exact same engine that executes scripts!)
+        var parsedAst: List<PyStmt>? = null
+        var parserError: String? = null
+        try {
+            val tokens = PyLexer(code).tokenize()
+            parsedAst = PyParser(tokens).parseProgram()
+        } catch (e: Exception) {
+            parserError = e.message ?: "Syntax error"
         }
 
-        // 5. Fallback to actual PyLexer + PyParser so runtime parser errors are always caught
-        val parserError = runParserCheck(code)
+        if (parsedAst != null) {
+            // TRUE AST-BASED CHECKS (zero regex false positives on strings, f-strings, comprehensions, scopes, etc.)
+            checkAstSemantics(parsedAst, lines, selectedSources, params, diags)
+            return diags.sortedWith(compareBy<Diagnostic>({ if (it.severity == Severity.ERROR) 0 else 1 }, { it.line }, { it.column }))
+        }
+
+        // 2. When parser fails, run full multi-diagnostic lexical + structural checks so ALL errors are reported together
+        checkQuotesBracketsAndLiterals(lines, diags)
+        val assignedNames = HashSet<String>()
+        checkStructureAndRules(lines, diags, assignedNames)
+        checkDuplicateDictKeys(lines, diags)
+
         if (parserError != null) {
             val (pLine, pMsg) = extractLineAndMessage(parserError)
             val alreadyNear = diags.any { it.severity == Severity.ERROR && (it.line == pLine || pLine == 0) }
@@ -188,14 +194,23 @@ object PythonSyntaxChecker {
                 // Comment starts
                 if (c == '#') break
 
-                // Check string prefix (f, r, b, u)
-                if ((c == 'f' || c == 'F' || c == 'r' || c == 'R' || c == 'b' || c == 'B') &&
-                    i + 1 < n && (line[i + 1] == '\'' || line[i + 1] == '"') &&
-                    (i == 0 || (!line[i - 1].isLetterOrDigit() && line[i - 1] != '_'))
-                ) {
-                    isFString = (c == 'f' || c == 'F')
-                    i++
-                    continue
+                // Check string prefix (f, r, b, u, rf, fr, rb, br)
+                if (i == 0 || (!line[i - 1].isLetterOrDigit() && line[i - 1] != '_')) {
+                    if (i + 2 < n && (line[i + 2] == '\'' || line[i + 2] == '"')) {
+                        val p2 = "${c.lowercaseChar()}${line[i + 1].lowercaseChar()}"
+                        if (p2 in setOf("rf", "fr", "rb", "br")) {
+                            isFString = p2.contains('f')
+                            i += 2
+                            continue
+                        }
+                    }
+                    if (c.lowercaseChar() in setOf('f', 'r', 'b', 'u') &&
+                        i + 1 < n && (line[i + 1] == '\'' || line[i + 1] == '"')
+                    ) {
+                        isFString = (c == 'f' || c == 'F')
+                        i++
+                        continue
+                    }
                 }
 
                 // Start of triple or single-line string
@@ -654,53 +669,208 @@ object PythonSyntaxChecker {
         }
     }
 
-    private fun checkUndefinedNames(
+    private fun checkAstSemantics(
+        stmts: List<PyStmt>,
         lines: List<String>,
         selectedSources: List<String>,
         params: List<String>,
-        assignedNames: Set<String>,
         diags: MutableList<Diagnostic>
     ) {
-        val known = HashSet<String>()
-        known.addAll(BUILTIN_NAMES)
-        known.addAll(PYTHON_KEYWORDS)
-        known.addAll(assignedNames)
-        params.forEach { if (it.isNotBlank()) known.add(it.trim()) }
+        val rootScope = HashSet<String>()
+        rootScope.addAll(BUILTIN_NAMES)
+        rootScope.addAll(PYTHON_KEYWORDS)
+        params.forEach { if (it.isNotBlank()) rootScope.add(it.trim()) }
+        // Expose all engine data sources + user-selected sources (and warn cleanly only if user writes a truly unknown name)
+        val hasSourceFilter = selectedSources.isNotEmpty() || params.isNotEmpty()
         selectedSources.forEach { s ->
             val clean = s.trim()
             if (clean.isNotEmpty()) {
-                known.add(clean)
-                known.add(clean.lowercase())
+                rootScope.add(clean)
+                rootScope.add(clean.lowercase())
             }
         }
-        // Always expose common loop comprehension targets inside expressions
-        val compVarRegex = Regex("\\bfor\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+in\\b")
-        lines.forEach { line ->
-            compVarRegex.findAll(line).forEach { known.add(it.groupValues[1]) }
+
+        // Pre-collect top-level function definitions so mutual/forward calls don't false-warn
+        stmts.forEach { st ->
+            if (st is PyStmt.DefStmt) rootScope.add(st.name)
         }
 
-        val identRegex = Regex("(?<!\\.)\\b([A-Za-z_][A-Za-z0-9_]*)\\b")
-        val reported = HashSet<String>()
-        for ((idx, raw) in lines.withIndex()) {
-            val noStrings = blankOutStrings(stripInlineComment(raw))
-            val trimmed = noStrings.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("import ") || trimmed.startsWith("from ")) continue
-            for (m in identRegex.findAll(noStrings)) {
-                val name = m.groupValues[1]
-                // Skip keyword-arg names (`foo(bar=1)`)
-                val after = noStrings.substring(m.range.last + 1).trimStart()
-                if (after.startsWith("=") && !after.startsWith("==")) continue
-                if (name !in known && reported.add(name)) {
-                    diags.add(
-                        Diagnostic(
-                            idx + 1, m.range.first + 1, Severity.WARNING,
-                            "Name '$name' selected sources ya params me nahi mila.",
+        val reportedUndefined = HashSet<String>()
+        val sourceNames = setOf("register", "report33", "events", "feeders", "tabs", "tokens", "remarks", "meta")
+
+        fun findColumnOnLine(lineNo: Int, token: String): Int {
+            val raw = lines.getOrNull(lineNo - 1) ?: return 1
+            val idx = Regex("(?<!\\.)\\b${Regex.escape(token)}\\b").find(stripInlineComment(raw))?.range?.first
+            return if (idx != null) idx + 1 else 1
+        }
+
+        fun walkExpr(expr: PyExpr, scope: Set<String>, lineNo: Int) {
+            when (expr) {
+                is PyExpr.Var -> {
+                    val name = expr.name
+                    if (hasSourceFilter && name !in scope && reportedUndefined.add(name)) {
+                        val col = findColumnOnLine(lineNo, name)
+                        val hint = if (name.lowercase() in sourceNames) {
+                            "Data Sources tab me '$name' select karein."
+                        } else {
                             "Data Sources tab me check karein ya variable define karein."
+                        }
+                        diags.add(
+                            Diagnostic(
+                                line = lineNo,
+                                column = col,
+                                severity = Severity.WARNING,
+                                message = "Name '$name' selected sources ya params me nahi mila.",
+                                hint = hint
+                            )
                         )
-                    )
+                    }
+                }
+                is PyExpr.FStrLit -> expr.parts.forEach { p ->
+                    if (p is FStrPart.Expr) walkExpr(p.expr, scope, lineNo)
+                }
+                is PyExpr.ListLit -> expr.items.forEach { walkExpr(it, scope, lineNo) }
+                is PyExpr.DictLit -> {
+                    val seenKeys = HashSet<String>()
+                    expr.entries.forEach { (k, v) ->
+                        val keyLit = when (k) {
+                            is PyExpr.StrLit -> "s:${k.value}"
+                            is PyExpr.NumLit -> "n:${k.value}"
+                            is PyExpr.BoolLit -> "b:${k.value}"
+                            else -> null
+                        }
+                        if (keyLit != null && !seenKeys.add(keyLit)) {
+                            diags.add(
+                                Diagnostic(
+                                    line = lineNo,
+                                    column = 1,
+                                    severity = Severity.WARNING,
+                                    message = "Dict me duplicate key mila (${keyLit.substringAfter(':')}).",
+                                    hint = "Baad wali value purani ko overwrite kar degi."
+                                )
+                            )
+                        }
+                        walkExpr(k, scope, lineNo)
+                        walkExpr(v, scope, lineNo)
+                    }
+                }
+                is PyExpr.ListComp -> {
+                    walkExpr(expr.iterable, scope, lineNo)
+                    val inner = scope.toMutableSet()
+                    inner.addAll(expr.targets)
+                    expr.filter?.let { walkExpr(it, inner, lineNo) }
+                    walkExpr(expr.expr, inner, lineNo)
+                }
+                is PyExpr.DictComp -> {
+                    walkExpr(expr.iterable, scope, lineNo)
+                    val inner = scope.toMutableSet()
+                    inner.addAll(expr.targets)
+                    expr.filter?.let { walkExpr(it, inner, lineNo) }
+                    walkExpr(expr.keyExpr, inner, lineNo)
+                    walkExpr(expr.valExpr, inner, lineNo)
+                }
+                is PyExpr.Unary -> walkExpr(expr.operand, scope, lineNo)
+                is PyExpr.Binary -> {
+                    walkExpr(expr.left, scope, lineNo)
+                    walkExpr(expr.right, scope, lineNo)
+                }
+                is PyExpr.Ternary -> {
+                    walkExpr(expr.cond, scope, lineNo)
+                    walkExpr(expr.thenExpr, scope, lineNo)
+                    walkExpr(expr.elseExpr, scope, lineNo)
+                }
+                is PyExpr.Call -> {
+                    walkExpr(expr.callee, scope, lineNo)
+                    expr.args.forEach { walkExpr(it, scope, lineNo) }
+                }
+                is PyExpr.Attr -> walkExpr(expr.obj, scope, lineNo)
+                is PyExpr.Index -> {
+                    walkExpr(expr.obj, scope, lineNo)
+                    walkExpr(expr.index, scope, lineNo)
+                }
+                is PyExpr.Slice -> {
+                    walkExpr(expr.obj, scope, lineNo)
+                    expr.start?.let { walkExpr(it, scope, lineNo) }
+                    expr.stop?.let { walkExpr(it, scope, lineNo) }
+                }
+                is PyExpr.NumLit, is PyExpr.StrLit, is PyExpr.BoolLit, PyExpr.NoneLit -> Unit
+            }
+        }
+
+        fun walkBlock(body: List<PyStmt>, scope: MutableSet<String>, inLoop: Boolean) {
+            for (st in body) {
+                when (st) {
+                    is PyStmt.ExprStmt -> walkExpr(st.expr, scope, st.line)
+                    is PyStmt.Assign -> {
+                        walkExpr(st.value, scope, st.line)
+                        when (val tgt = st.target) {
+                            is PyExpr.Var -> {
+                                if (st.op != "=") walkExpr(tgt, scope, st.line)
+                                scope.add(tgt.name)
+                            }
+                            else -> walkExpr(tgt, scope, st.line)
+                        }
+                    }
+                    is PyStmt.IfStmt -> {
+                        st.branches.forEach { (cond, branchBody) ->
+                            walkExpr(cond, scope, st.line)
+                            walkBlock(branchBody, scope, inLoop)
+                        }
+                        if (st.elseBody.isNotEmpty()) walkBlock(st.elseBody, scope, inLoop)
+                    }
+                    is PyStmt.ForStmt -> {
+                        walkExpr(st.iterable, scope, st.line)
+                        scope.addAll(st.targets)
+                        walkBlock(st.body, scope, inLoop = true)
+                    }
+                    is PyStmt.WhileStmt -> {
+                        walkExpr(st.cond, scope, st.line)
+                        walkBlock(st.body, scope, inLoop = true)
+                    }
+                    is PyStmt.DefStmt -> {
+                        scope.add(st.name)
+                        val seenParams = HashSet<String>()
+                        var seenDefault = false
+                        val fnScope = scope.toMutableSet()
+                        st.params.forEach { (pName, defaultExpr) ->
+                            if (!seenParams.add(pName)) {
+                                diags.add(
+                                    Diagnostic(
+                                        st.line, findColumnOnLine(st.line, pName), Severity.ERROR,
+                                        "Duplicate parameter '$pName' in def ${st.name}(...)."
+                                    )
+                                )
+                            }
+                            if (defaultExpr != null) {
+                                seenDefault = true
+                                walkExpr(defaultExpr, scope, st.line)
+                            } else if (seenDefault) {
+                                diags.add(
+                                    Diagnostic(
+                                        st.line, findColumnOnLine(st.line, pName), Severity.ERROR,
+                                        "Non-default parameter '$pName' default parameter ke baad nahi aa sakta."
+                                    )
+                                )
+                            }
+                            fnScope.add(pName)
+                        }
+                        // Pre-collect nested defs inside function
+                        st.body.forEach { if (it is PyStmt.DefStmt) fnScope.add(it.name) }
+                        walkBlock(st.body, fnScope, inLoop = false)
+                    }
+                    is PyStmt.ReturnStmt -> st.value?.let { walkExpr(it, scope, st.line) }
+                    is PyStmt.BreakStmt -> if (!inLoop) {
+                        diags.add(Diagnostic(st.line, 1, Severity.ERROR, "'break' sirf 'for' ya 'while' loop ke andar use ho sakta hai."))
+                    }
+                    is PyStmt.ContinueStmt -> if (!inLoop) {
+                        diags.add(Diagnostic(st.line, 1, Severity.ERROR, "'continue' sirf 'for' ya 'while' loop ke andar use ho sakta hai."))
+                    }
+                    is PyStmt.PassStmt -> Unit
                 }
             }
         }
+
+        walkBlock(stmts, rootScope, inLoop = false)
     }
 
     private fun runParserCheck(code: String): String? {
@@ -746,7 +916,32 @@ object PythonSyntaxChecker {
                 if (c == '\\' && i + 1 < line.length) { sb.append("  "); i += 2; continue }
                 if (c == inQ) { inQ = null; sb.append(' ') } else sb.append(' ')
             } else {
-                if (c == '\'' || c == '"') { inQ = c; sb.append(' ') } else sb.append(c)
+                // Blank out Python string prefixes (f"...", r"...", b"...", u"...", fr"...", rf"...", rb"...", br"...")
+                if ((c == '\'' || c == '"')) {
+                    if (sb.length >= 2) {
+                        val p2 = sb.substring(sb.length - 2).lowercase()
+                        val before2 = if (sb.length >= 3) sb[sb.length - 3] else ' '
+                        if (p2 in setOf("rf", "fr", "rb", "br") && !before2.isLetterOrDigit() && before2 != '_') {
+                            sb.setCharAt(sb.length - 2, ' ')
+                            sb.setCharAt(sb.length - 1, ' ')
+                        } else {
+                            val p1 = sb[sb.length - 1].lowercaseChar()
+                            val before1 = sb[sb.length - 2]
+                            if (p1 in setOf('f', 'r', 'b', 'u') && !before1.isLetterOrDigit() && before1 != '_') {
+                                sb.setCharAt(sb.length - 1, ' ')
+                            }
+                        }
+                    } else if (sb.length == 1) {
+                        val p1 = sb[0].lowercaseChar()
+                        if (p1 in setOf('f', 'r', 'b', 'u')) {
+                            sb.setCharAt(0, ' ')
+                        }
+                    }
+                    inQ = c
+                    sb.append(' ')
+                } else {
+                    sb.append(c)
+                }
             }
             i++
         }

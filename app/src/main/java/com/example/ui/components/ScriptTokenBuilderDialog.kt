@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -495,17 +496,34 @@ fun ScriptTokenBuilderDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Syntax Check: $liveErrorCount error(s), $liveWarnCount warning(s)",
-                                fontSize = 10.5.sp,
+                                text = "Syntax Check: $liveErrorCount error(s), $liveWarnCount warning(s) · Tap karke jump karein",
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (liveErrorCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                             )
                             liveDiagnostics.take(12).forEach { d ->
                                 val isErr = d.severity == PythonSyntaxChecker.Severity.ERROR
                                 val tagLabel = if (isErr) "ERR" else "WARN"
-                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val linesArr = codeText.split("\n")
+                                            val targetLineIdx = (d.line - 1).coerceIn(0, (linesArr.size - 1).coerceAtLeast(0))
+                                            var offset = 0
+                                            for (li in 0 until targetLineIdx) {
+                                                offset += linesArr[li].length + 1
+                                            }
+                                            val colOffset = (d.column - 1).coerceIn(0, linesArr.getOrNull(targetLineIdx)?.length ?: 0)
+                                            val pos = (offset + colOffset).coerceIn(0, codeText.length)
+                                            codeField = codeField.copy(selection = TextRange(pos))
+                                        }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("python_diag_item_${d.line}_${d.column}")
+                                ) {
                                     Text(
-                                        text = "[$tagLabel L${d.line}:C${d.column}] ${d.message}",
+                                        text = "[$tagLabel · Line ${d.line}, Col ${d.column}] ${d.message}",
                                         fontFamily = JetBrainsMonoFont,
                                         fontSize = 9.5.sp,
                                         color = if (isErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface

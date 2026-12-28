@@ -167,6 +167,45 @@ class EngineRulesAndReasonTest {
             "Expected zero errors on valid code, got: $cleanDiags",
             cleanDiags.none { it.severity == PythonSyntaxChecker.Severity.ERROR }
         )
+
+        val defaultSnippet = """
+            out = []
+            for r in register:
+                if r["tripSe"] != "":
+                    out.append(f"CB-{r['regCbNo']} {r['feederName']}: {r['tripSe']}-{r['tripTak']} ({r['tripDur']})")
+            return "\n".join(out)
+        """.trimIndent()
+        val defaultDiags = PythonSyntaxChecker.check(defaultSnippet, selectedSources = listOf("register"))
+        assertTrue(
+            "Expected zero errors AND zero warnings on default f-string snippet, got: $defaultDiags",
+            defaultDiags.isEmpty()
+        )
+
+        val advancedValid = """
+            def fmt_row(row, tag="TR"):
+                return f"{tag}: {row['regCbNo']} ({time_diff('0500', '0530')})"
+            lookup = {f['fdCbNo']: f['kv'] for f in feeders if f['kv'] != ''}
+            out = []
+            for k, v in lookup.items():
+                if re_match(r'\d+', k):
+                    out.append(fmt_row({'regCbNo': k}, v))
+            return "\n".join(out)
+        """.trimIndent()
+        val advDiags = PythonSyntaxChecker.check(advancedValid, selectedSources = listOf("register", "feeders"))
+        assertTrue(
+            "Expected zero errors AND zero warnings on advanced valid AST script, got: $advDiags",
+            advDiags.isEmpty()
+        )
+
+        val astIssues = """
+            d = {'a': 1, 'a': 2}
+            x = unknown_var_xyz
+            break
+        """.trimIndent()
+        val issueDiags = PythonSyntaxChecker.check(astIssues, selectedSources = listOf("register"))
+        assertTrue("Expected duplicate dict key warning: $issueDiags", issueDiags.any { it.message.contains("duplicate key", ignoreCase = true) })
+        assertTrue("Expected unknown_var_xyz warning: $issueDiags", issueDiags.any { it.message.contains("unknown_var_xyz") })
+        assertTrue("Expected break outside loop error: $issueDiags", issueDiags.any { it.message.contains("break", ignoreCase = true) && it.severity == PythonSyntaxChecker.Severity.ERROR })
     }
 
     @Test
