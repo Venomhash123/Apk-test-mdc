@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -1072,13 +1073,17 @@ fun PythonCodeEditor(
     autoCompleteKeys: List<String> = emptyList(),
     autoCompleteSources: List<String> = emptyList(),
     sourcePreviews: List<PythonMiniScriptEngine.DataSourcePreview> = emptyList(),
-    editorTitle: String = "Python"
+    editorTitle: String = "Python",
+    livePreview: PythonMiniScriptEngine.RunResult? = null,
+    liveMaxSteps: Int = PythonMiniScriptEngine.DEFAULT_MAX_STEPS,
+    isPreviewLoading: Boolean = false
 ) {
     // Shared state kept across inline <-> fullscreen transitions so editing continues seamlessly
     var fontSp by remember { mutableFloatStateOf(12f) }
     var isFullscreen by remember { mutableStateOf(false) }
     var toolbarVisible by remember { mutableStateOf(true) }
     var showSourcesDialog by remember { mutableStateOf(false) }
+    var showLiveDialog by remember { mutableStateOf(false) }
     val undoStack = remember { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember { mutableStateListOf<TextFieldValue>() }
 
@@ -1140,6 +1145,8 @@ fun PythonCodeEditor(
                     isFullscreen = true,
                     onToggleFullscreen = { isFullscreen = false },
                     onOpenSources = { showSourcesDialog = true },
+                    livePreview = livePreview,
+                    onOpenLivePreview = { showLiveDialog = true },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1177,6 +1184,8 @@ fun PythonCodeEditor(
             isFullscreen = false,
             onToggleFullscreen = { isFullscreen = true },
             onOpenSources = { showSourcesDialog = true },
+            livePreview = livePreview,
+            onOpenLivePreview = { showLiveDialog = true },
             modifier = modifier.fillMaxWidth()
         )
     }
@@ -1188,6 +1197,16 @@ fun PythonCodeEditor(
                 pushChange(PythonEditorUtils.insertSmartKeyword(value, snippet))
             },
             onDismiss = { showSourcesDialog = false }
+        )
+    }
+
+    if (showLiveDialog && livePreview != null) {
+        PythonLiveOutputDialog(
+            tokenTitle = editorTitle,
+            preview = livePreview,
+            maxSteps = liveMaxSteps,
+            isCalculating = isPreviewLoading,
+            onDismiss = { showLiveDialog = false }
         )
     }
 }
@@ -1213,6 +1232,8 @@ private fun PythonCodeEditorSurface(
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     onOpenSources: () -> Unit,
+    livePreview: PythonMiniScriptEngine.RunResult?,
+    onOpenLivePreview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -1351,6 +1372,48 @@ private fun PythonCodeEditorSurface(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+
+                // Live Output Preview Popup Button
+                if (livePreview != null) {
+                    val liveBg = if (livePreview.ok) {
+                        if (isDark) Color(0xFF1F3B2C) else Color(0xFFDFF4E5)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    }
+                    val liveFg = if (livePreview.ok) {
+                        if (isDark) Color(0xFF7EE787) else Color(0xFF1B6E33)
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = liveBg,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .semantics { contentDescription = "View live token output" }
+                            .clickable(onClick = onOpenLivePreview)
+                            .testTag("py_btn_live_preview")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (livePreview.ok) Icons.Rounded.Visibility else Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = liveFg
+                            )
+                            Text(
+                                text = if (livePreview.ok) "Live" else "Live!",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = liveFg
+                            )
+                        }
+                    }
+                }
 
                 // Data Sources Popup Button
                 Surface(

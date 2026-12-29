@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,11 +16,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
@@ -39,7 +43,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -424,23 +430,199 @@ internal fun DataSourceValueTabs(
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = if (isActual) {
-                    sourcePreview.sampleText
-                } else {
-                    sourcePreview.previewText.ifBlank { sourcePreview.sampleText }
-                },
-                fontFamily = JetBrainsMonoFont,
-                fontSize = 10.5.sp,
-                lineHeight = 15.sp,
-                color = MaterialTheme.colorScheme.onSurface,
+            Box(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .heightIn(max = maxHeightDp.dp)
                     .verticalScroll(rememberScrollState())
                     .horizontalScroll(rememberScrollState())
                     .padding(8.dp)
-            )
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = if (isActual) {
+                            sourcePreview.sampleText
+                        } else {
+                            sourcePreview.previewText.ifBlank { sourcePreview.sampleText }
+                        },
+                        fontFamily = JetBrainsMonoFont,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                        softWrap = false,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         }
     }
 }
+
+/**
+ * Dedicated popup window showing the live calculated output (or error) of the Python token
+ * with smooth bi-directional scrolling (up, down, left, right) and one-tap copy.
+ */
+@Composable
+fun PythonLiveOutputDialog(
+    tokenTitle: String,
+    preview: PythonMiniScriptEngine.RunResult,
+    maxSteps: Int,
+    isCalculating: Boolean,
+    onDismiss: () -> Unit
+) {
+    val extra = LocalToolkitColors.current
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    val displayText = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .heightIn(max = 600.dp)
+                .testTag("py_live_output_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (preview.ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                        contentDescription = if (preview.ok) "Live output valid" else "Script error",
+                        tint = if (preview.ok) extra.validBadgeText else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (preview.ok) "Live Output: {$tokenTitle}" else "Script Error: {$tokenTitle}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = buildString {
+                                append(if (preview.ok) "${preview.stepsUsed} / $maxSteps steps" else "Execution failed")
+                                if (isCalculating) append(" · Updating...")
+                                if (copied) append(" · Copied!")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (copied) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(displayText))
+                            copied = true
+                        },
+                        modifier = Modifier.testTag("py_live_copy_icon")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy live output"
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("py_live_close_icon")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close live output popup"
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                // Bi-directionally scrollable live output viewer (up/down & left/right, no wrapping)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (preview.ok) {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    } else {
+                        extra.errorRowBg
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (preview.ok) extra.gridBorder else MaterialTheme.colorScheme.error
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 140.dp, max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(12.dp)
+                            .testTag("py_live_output_scroll_box")
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = displayText,
+                                fontFamily = JetBrainsMonoFont,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                softWrap = false,
+                                color = if (preview.ok) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(displayText))
+                            copied = true
+                        },
+                        modifier = Modifier.testTag("py_live_copy_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (copied) "Copied" else "Copy")
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("py_live_done_btn")
+                    ) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+    }
+}
+
 

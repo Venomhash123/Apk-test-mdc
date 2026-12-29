@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
@@ -243,13 +245,33 @@ fun ScriptTokenBuilderDialog(
                                 )
                             }
                         }
-                        Text(
-                            text = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error,
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 11.5.sp,
-                            color = if (preview.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.heightIn(max = 120.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("script_preview_scroll_box")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 36.dp, max = 140.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(8.dp)
+                            ) {
+                                SelectionContainer {
+                                    Text(
+                                        text = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error,
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        softWrap = false,
+                                        color = if (preview.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -471,6 +493,9 @@ fun ScriptTokenBuilderDialog(
                     autoCompleteSources = autoCompleteSources,
                     sourcePreviews = sourcePreviews,
                     editorTitle = keyText.trim().removePrefix("{").removeSuffix("}").ifEmpty { "Python" },
+                    livePreview = preview,
+                    liveMaxSteps = parsedMaxSteps,
+                    isPreviewLoading = isCalculating,
                     modifier = Modifier.fillMaxWidth()
                 )
 
