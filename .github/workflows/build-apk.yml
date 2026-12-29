@@ -71,8 +71,40 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Cache Robolectric Android runtime jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-16-13921718-i7-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Pre-fetch Robolectric SDK jar with retry (prevents flaky Maven Central HttpURLConnection errors)
+        run: |
+          set -euo pipefail
+          ROBO_VER="16-robolectric-13921718-i7"
+          DEST="${HOME}/.m2/repository/org/robolectric/android-all-instrumented/${ROBO_VER}"
+          mkdir -p "${DEST}"
+          for EXT in pom pom.sha512 jar.sha512 jar; do
+            FILE="android-all-instrumented-${ROBO_VER}.${EXT}"
+            if [ ! -s "${DEST}/${FILE}" ]; then
+              echo "Fetching ${FILE}..."
+              curl -fSL --retry 5 --retry-delay 5 --retry-all-errors \
+                "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/${ROBO_VER}/${FILE}" \
+                -o "${DEST}/${FILE}.part" || \
+              curl -fSL --retry 5 --retry-delay 5 --retry-all-errors \
+                "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/${ROBO_VER}/${FILE}" \
+                -o "${DEST}/${FILE}.part" || true
+              if [ -s "${DEST}/${FILE}.part" ]; then
+                mv "${DEST}/${FILE}.part" "${DEST}/${FILE}"
+              else
+                rm -f "${DEST}/${FILE}.part"
+                echo "Warning: could not pre-fetch ${FILE}; Gradle/Robolectric will retry."
+              fi
+            fi
+          done
+
       - name: Run full Kotlin unit test suite
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          ./gradlew :app:testDebugUnitTest --no-daemon || (echo "Retrying unit tests once..." && sleep 5 && ./gradlew :app:testDebugUnitTest --no-daemon)
 
       - name: Prepare temporary release keystore for Gradle
         run: |
