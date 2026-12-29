@@ -21,8 +21,9 @@ internal fun DevanagariRemarksManual() = DevanagariManualView(
                 )
             ),
             DevTopicBlock(
-                title = "2. प्लेसहोल्डर्स (Placeholders) — टैप करके वाक्य में जोड़ें",
+                title = "2. प्लेसहोल्डर्स (Placeholders) — ठीक कर्सर की जगह जोड़ें",
                 badge = "14 बिल्ट-इन + आपके कस्टम प्लेसहोल्डर्स",
+                summary = "किसी भी प्लेसहोल्डर चिप या 'Insert Token' पर टैप करने पर वह आख़िर में जुड़ने की बजाय ठीक आपके कर्सर वाली जगह (Cursor Position) पर जुड़ता है।",
                 options = listOf(
                     DevOptionDetail("{range} / {remarkSe} / {remarkTak} / {remarkDur}", "समय सीमा (0500 to 0530), शुरू समय (0500), खत्म समय (0530), और अवधि (0030)। {range} का फॉर्मेट अब Customize → Rules → Engine & Range से बदला जा सकता है!", "'{range} trip' → '0500 to 0530 trip'।"),
                     DevOptionDetail("{remarkFlag} व {flagFull}", "छोटा कोड (oc) या Dropdowns में भरा पूरा नाम (Over Current)।", "'{flagFull}' → 'Over Current'।"),

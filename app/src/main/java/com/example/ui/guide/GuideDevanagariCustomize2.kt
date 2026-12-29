@@ -121,8 +121,8 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     DevOptionDetail("Pick (पहली वैल्यू / सभी कॉमा से / Count / Duration / Timings)", "एक फीडर में कई इवेंट हों तो क्या निकालना है।", "Count = 3, Timings = '0500 to 0520, 0800 to 0815'।"),
                     DevOptionDetail("Format (0230 / 2.30 / 150 minutes)", "अवधि को जिस रूप में दिखाना हो चुनें।", "HHMM = 0230, DOT = 2.30, MINUTES = 150।"),
                     DevOptionDetail("Fallback (Dash / Khali / Custom / Poori line hata do)", "जब आज वैल्यू खाली हो। 'Poori line hata do' (REMOVE_LINE) WhatsApp रिपोर्ट के लिए जादू जैसा है—पूरी खाली लाइन गायब!", "CB-3 में कोई घटना नहीं → {rem_3} वाली पूरी लाइन गायब!"),
-                    DevOptionDetail("Manual Input (17 टाइप)", "Inputs टैब में रोज़ भरने का फ़ॉर्म बनता है (T/F load, Roasting, Bus Losses आदि)।", "40-MVA T/F-1 load → Number input + unit 'A'।"),
-                    DevOptionDetail("Pick from Sheet + Join/Fallback Multi-source", "टेबल पर सीधे टैप करके सेल चुनें, या 2 सोर्स मिलाकर पहला नॉन-खाली उठाएँ।", "पहले Register से ढूँढो, न मिले तो Feeders से लो।")
+                    DevOptionDetail("Manual Input (17 टाइप) — Default वैल्यू ऑटो-शो", "Inputs टैब में रोज़ भरने का फ़ॉर्म बनता है (T/F load, Roasting, Bus Losses आदि)। इसमें सेट की गई Default Value बिना अलग से 'Default' दबाए अपने आप लोड व शो होती है।", "40-MVA T/F-1 load → Number input + unit 'A' + Default वैल्यू।"),
+                    DevOptionDetail("Pick from Sheet + Cursor-Based Insert Token", "टेबल पर सीधे टैप करके सेल चुनें, या 2 सोर्स मिलाकर पहला नॉन-खाली उठाएँ। किसी भी एडिटर/टेंपलेट में 'Insert Token' से टोकन चुनने पर वह आख़िर में नहीं बल्कि ठीक कर्सर की जगह जुड़ता है।", "पहले Register से ढूँढो, न मिले तो Feeders से लो।")
                 )
             ),
             DevTopicBlock(
@@ -160,9 +160,9 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                         "Mode E में register का Actual Value '[] # len = 0' दिखाता है (Reason + Mode R हिंट के साथ), जबकि Preview Value में पूरा list[dict] स्ट्रक्चर दिखता है!"
                     ),
                     DevOptionDetail(
-                        "Full-Screen Python Editor और स्मार्ट टूल्स (नया!)",
-                        "कोड बॉक्स से फुल-स्क्रीन एडिटर खोलकर आराम से एडिट करें: 'Tools' बटन से टूलबार hide/unhide करें, 'Data (N)' पॉपअप से चुने गए सोर्स के Actual/Preview टैब व key चिप्स देखें। इसमें auto-indent (':' के बाद 4 स्पेस), indent guide lines, Undo/Redo, A-/A+ फ़ॉन्ट साइज़, autocomplete चिप्स, bracket/quote error hint, horizontal scroll और कीबोर्ड के ऊपर auto-scroll शामिल है।",
-                        "लंबी लाइन को बाएँ-दाएँ स्क्रॉल करके पढ़ें और टाइपिंग कर्सर हमेशा कीबोर्ड के ऊपर रहता है।"
+                        "Full-Screen Python Editor, 'Live' आउटपुट और 4-Way स्क्रॉल (नया!)",
+                        "कोड बॉक्स से फुल-स्क्रीन एडिटर खोलकर आराम से एडिट करें: ऊपर 'Live' / 'Live!' बटन से सीधे चारों दिशाओं (ऊपर/नीचे/बाएँ/दाएँ) में स्क्रॉल होने वाला Live Output पॉपअप देखें, 'Tools' बटन से टूलबार hide/unhide करें, और 'Data (N)' पॉपअप से चुने गए सोर्स के Actual/Preview टैब व key चिप्स देखें। इसमें auto-indent (':' के बाद 4 स्पेस), indent guide lines, Undo/Redo, A-/A+ फ़ॉन्ट साइज़, autocomplete चिप्स, bracket/quote error hint, और बिना कर्सर-जंप के स्मूथ 4-way स्क्रॉल शामिल है।",
+                        "लंबी लाइन व बड़े Live Output को ऊपर-नीचे और बाएँ-दाएँ आराम से स्क्रॉल करके पढ़ें।"
                     ),
                     DevOptionDetail(
                         "Simple Token बनाम Function Token (Parameters)",
