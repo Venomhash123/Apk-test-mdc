@@ -367,7 +367,7 @@ fun TokensEditor(
                                 }
                             }
                             val displayVal = eval?.displayValue.orEmpty()
-                            if (displayVal.isNotBlank()) {
+                            if (displayVal.isNotEmpty()) {
                                 UniversalMonospaceBox(
                                     text = displayVal,
                                     minHeight = 24.dp,

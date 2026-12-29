@@ -58,6 +58,11 @@ object PythonMiniScriptEngine {
     ): List<PythonSyntaxChecker.Diagnostic> =
         PythonSyntaxChecker.check(code, selectedSources, params)
 
+    internal data class EvalOutcome(
+        val runResult: RunResult,
+        val rawValue: PyVal? = null
+    )
+
     fun evaluate(
         spec: ScriptTokenSpec,
         context: TokenEvalContext?,
@@ -65,8 +70,26 @@ object PythonMiniScriptEngine {
         callArgs: List<String>? = null,
         visiting: MutableSet<String> = HashSet(),
         selfKeyLower: String? = null
-    ): RunResult {
-        if (spec.code.isBlank()) return RunResult(ok = false, output = "", error = "Script code khali hai")
+    ): RunResult = evaluateValue(
+        spec = spec,
+        context = context,
+        allTokensByKey = allTokensByKey,
+        callArgs = callArgs,
+        visiting = visiting,
+        selfKeyLower = selfKeyLower
+    ).runResult
+
+    internal fun evaluateValue(
+        spec: ScriptTokenSpec,
+        context: TokenEvalContext?,
+        allTokensByKey: Map<String, CustomTokenConfig> = emptyMap(),
+        callArgs: List<String>? = null,
+        visiting: MutableSet<String> = HashSet(),
+        selfKeyLower: String? = null
+    ): EvalOutcome {
+        if (spec.code.isBlank()) {
+            return EvalOutcome(RunResult(ok = false, output = "", error = "Script code khali hai"))
+        }
         val maxSteps = clampMaxSteps(spec.maxSteps)
         return try {
             val toks = PyLexer(spec.code).tokenize()
@@ -99,12 +122,27 @@ object PythonMiniScriptEngine {
             val rootScope = EnvScope(rootVars, parent = null, isRoot = true)
             val interp = PyInterpreter(maxSteps, rootScope)
             val result = interp.execProgram(stmts, rootScope)
-            val finalStr = if (result is PyVal.NoneVal) "" else result.toDisplayString()
-            RunResult(ok = true, output = finalStr, stepsUsed = interp.steps)
+            val hasPrinted = !interp.hasExplicitReturn && result is PyVal.NoneVal && interp.printBuffer.isNotEmpty()
+            val finalStr = when {
+                interp.hasExplicitReturn -> result.toDisplayString()
+                result !is PyVal.NoneVal -> result.toDisplayString()
+                hasPrinted -> interp.printBuffer.toString().removeSuffix("\n")
+                else -> ""
+            }
+            val rawOut = when {
+                interp.hasExplicitReturn -> result
+                result !is PyVal.NoneVal -> result
+                hasPrinted -> PyVal.StrVal(finalStr)
+                else -> PyVal.StrVal("")
+            }
+            EvalOutcome(
+                runResult = RunResult(ok = true, output = finalStr, stepsUsed = interp.steps),
+                rawValue = rawOut
+            )
         } catch (e: ScriptError) {
-            RunResult(ok = false, output = "", error = e.message ?: "Script error")
+            EvalOutcome(RunResult(ok = false, output = "", error = e.message ?: "Script error"))
         } catch (e: Exception) {
-            RunResult(ok = false, output = "", error = e.message ?: "Runtime error")
+            EvalOutcome(RunResult(ok = false, output = "", error = e.message ?: "Runtime error"))
         }
     }
 
@@ -225,18 +263,18 @@ object PythonMiniScriptEngine {
                 }
                 val tokensPreview = buildSchemaDictPreview(
                     sourceName = "tokens",
-                    typeLabel = "dict[tokenKey -> str]",
+                    typeLabel = "dict[tokenKey -> value]",
                     keys = if (tKeys.isEmpty()) listOf("my_token", "peak_load") else tKeys
                 )
                 DataSourcePreview(
                     sourceName = "tokens",
-                    structureLabel = if (map.isEmpty()) "dict[tokenKey -> str] · empty" else "dict[tokenKey -> str]",
+                    structureLabel = if (map.isEmpty()) "dict[tokenKey -> value] · empty" else "dict[tokenKey -> value]",
                     countLabel = "${tKeys.size}",
                     keys = tKeys,
                     sampleText = fullText,
                     loopSnippet = "return tokens.get(\"${tKeys.firstOrNull() ?: "my_token"}\", \"\")",
                     previewText = tokensPreview,
-                    previewStructureLabel = "dict[tokenKey -> str]"
+                    previewStructureLabel = "dict[tokenKey -> value]"
                 )
             }
             "remarks" -> {
@@ -553,9 +591,28 @@ object PythonMiniScriptEngine {
             for ((kLower, tok) in allTokensByKey) {
                 if (selfKeyLower != null && kLower == selfKeyLower) continue
                 if (kLower in visiting) continue
-                if (tok.scriptSpec != null && tok.scriptSpec.params.isNotEmpty()) continue
-                val res = TokenEngine.evaluateToken(tok, context, allTokensByKey, null, null, visiting)
-                tokMap[PyDictKey(PyVal.StrVal(tok.key))] = PyVal.StrVal(res.resolvedValue)
+                val scSpec = tok.scriptSpec
+                if (scSpec != null) {
+                    if (scSpec.params.isNotEmpty()) continue
+                    visiting.add(kLower)
+                    val outcome = try {
+                        evaluateValue(
+                            spec = scSpec,
+                            context = context,
+                            allTokensByKey = allTokensByKey,
+                            callArgs = null,
+                            visiting = visiting,
+                            selfKeyLower = kLower
+                        )
+                    } finally {
+                        visiting.remove(kLower)
+                    }
+                    tokMap[PyDictKey(PyVal.StrVal(tok.key))] =
+                        if (outcome.runResult.ok && outcome.rawValue != null) outcome.rawValue else PyVal.StrVal("")
+                } else {
+                    val res = TokenEngine.evaluateToken(tok, context, allTokensByKey, null, null, visiting)
+                    tokMap[PyDictKey(PyVal.StrVal(tok.key))] = PyVal.StrVal(res.resolvedValue)
+                }
             }
             env["tokens"] = PyVal.DictVal(tokMap)
         } else {
@@ -772,19 +829,26 @@ internal sealed class PyVal {
     }
 
     fun toDisplayString(): String = when (this) {
-        NoneVal -> ""
+        NoneVal -> "None"
         is BoolVal -> if (v) "True" else "False"
-        is NumVal -> if (isInt && v.isFinite() && abs(v) < 1e15) v.roundToLong().toString() else {
-            val s = v.toString()
-            if (s.endsWith(".0")) {
-                if (isInt) s.dropLast(2) else s
-            } else s
+        is NumVal -> when {
+            v.isNaN() -> "nan"
+            v == Double.POSITIVE_INFINITY -> "inf"
+            v == Double.NEGATIVE_INFINITY -> "-inf"
+            !isInt && v == 0.0 && java.lang.Double.doubleToRawLongBits(v) < 0L -> "-0.0"
+            isInt && v.isFinite() && abs(v) < 1e15 -> v.roundToLong().toString()
+            else -> {
+                val s = v.toString()
+                if (s.endsWith(".0")) {
+                    if (isInt) s.dropLast(2) else s
+                } else s
+            }
         }
         is StrVal -> v
-        is ListVal -> items.joinToString(", ") { it.toDisplayString() }
-        is TupleVal -> items.joinToString(", ") { it.toDisplayString() }
-        is SetVal -> items.joinToString(", ") { it.value.toDisplayString() }
-        is DictVal -> entries.entries.joinToString(", ") { "${it.key.value.toDisplayString()}: ${it.value.toDisplayString()}" }
+        is ListVal -> toRepr()
+        is TupleVal -> toRepr()
+        is SetVal -> toRepr()
+        is DictVal -> toRepr()
         is UserFunc -> "<def $name>"
         is LambdaFunc -> "<lambda>"
         is BuiltinFunc -> "<fn $name>"
@@ -878,6 +942,9 @@ internal class PyInterpreter(
         }
     }
 
+    var hasExplicitReturn: Boolean = false
+    val printBuffer: StringBuilder = StringBuilder()
+
     fun execProgram(stmts: List<PyStmt>, env: EnvScope): PyVal {
         var last: PyVal = PyVal.NoneVal
         try {
@@ -885,6 +952,7 @@ internal class PyInterpreter(
                 last = execStmt(s, env)
             }
         } catch (r: ReturnSignal) {
+            hasExplicitReturn = true
             return r.value
         }
         return last
@@ -1068,7 +1136,7 @@ internal class PyInterpreter(
             for (tgt in stmt.targets) {
                 bindTarget(tgt, rhs, env, stmt.line)
             }
-            return rhs
+            return PyVal.NoneVal
         }
         val t = stmt.targets.first()
         val cur = evalTargetCurrent(t, env, stmt.line)
@@ -1076,21 +1144,21 @@ internal class PyInterpreter(
         // In-place mutation for mutable containers on +=, *=, |=, &=, -=, ^=
         if (stmt.op == "+=" && cur is PyVal.ListVal) {
             cur.items.addAll(toIterableList(rhs, stmt.line))
-            return cur
+            return PyVal.NoneVal
         }
         if (stmt.op == "|=" && cur is PyVal.DictVal && rhs is PyVal.DictVal) {
             cur.entries.putAll(rhs.entries)
-            return cur
+            return PyVal.NoneVal
         }
         if (cur is PyVal.SetVal && !cur.isFrozen && stmt.op in listOf("|=", "&=", "-=", "^=")) {
             val resSet = evalBinary(cur, binOp, rhs) as PyVal.SetVal
             cur.items.clear()
             cur.items.addAll(resSet.items)
-            return cur
+            return PyVal.NoneVal
         }
         val newVal = evalBinary(cur, binOp, rhs)
         bindTarget(t, newVal, env, stmt.line)
-        return newVal
+        return PyVal.NoneVal
     }
 
     private fun evalTargetCurrent(t: PyTarget, env: EnvScope, line: Int): PyVal = when (t) {
@@ -2535,7 +2603,12 @@ private fun registerBuiltins(env: MutableMap<String, PyVal>) {
         val n = when (a) {
             is PyVal.StrVal -> a.v.trim().replace("_", "").let {
                 if (it.isEmpty()) throw ScriptError("could not convert string to float: ''", errorType = "ValueError")
-                it.toDoubleOrNull() ?: throw ScriptError("float('${a.v}') invalid", errorType = "ValueError")
+                when (it.lowercase(Locale.US)) {
+                    "inf", "+inf", "infinity", "+infinity" -> Double.POSITIVE_INFINITY
+                    "-inf", "-infinity" -> Double.NEGATIVE_INFINITY
+                    "nan", "+nan", "-nan" -> Double.NaN
+                    else -> it.toDoubleOrNull() ?: throw ScriptError("float('${a.v}') invalid", errorType = "ValueError")
+                }
             }
             else -> a.asDouble()
         }
@@ -2826,14 +2899,20 @@ private fun registerBuiltins(env: MutableMap<String, PyVal>) {
         }
         PyVal.BoolVal(matchesOne(args[1]))
     }
-    reg("print") { args, kwArgs, _ ->
-        // Validates optional `sep=` and `end=` keyword arguments cleanly in sandbox
+    reg("print") { args, kwArgs, interp ->
         kwArgs.keys.forEach { k ->
             if (k != "sep" && k != "end") {
                 throw ScriptError("print() ko unexpected keyword argument '$k' mila", errorType = "TypeError")
             }
         }
-        args.forEach { it.toDisplayString() }
+        val sep = kwArgs["sep"]?.let {
+            if (it is PyVal.NoneVal) " " else it.toDisplayString()
+        } ?: " "
+        val end = kwArgs["end"]?.let {
+            if (it is PyVal.NoneVal) "\n" else it.toDisplayString()
+        } ?: "\n"
+        interp.printBuffer.append(args.joinToString(sep) { it.toDisplayString() })
+        interp.printBuffer.append(end)
         PyVal.NoneVal
     }
     // Regex helpers
@@ -2912,7 +2991,12 @@ private fun registerBuiltins(env: MutableMap<String, PyVal>) {
     reg("join_non_empty") { args, _, interp ->
         val sep = args.getOrNull(0)?.toDisplayString() ?: ", "
         val items = args.getOrNull(1)?.let { interp.toIterableList(it, 0) }.orEmpty()
-        PyVal.StrVal(items.map { it.toDisplayString().trim() }.filter { it.isNotEmpty() }.joinToString(sep))
+        PyVal.StrVal(
+            items.filter { it !is PyVal.NoneVal }
+                .map { it.toDisplayString().trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString(sep)
+        )
     }
     reg("unique") { args, _, interp ->
         val items = args.getOrNull(0)?.let { interp.toIterableList(it, 0) }.orEmpty()

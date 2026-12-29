@@ -574,7 +574,7 @@ object TokenEngine {
                     TokenEvalResult(
                         token = token,
                         status = TokenStatus.OK,
-                        displayValue = run.output.ifBlank { "(call as {${token.key}(...)})" },
+                        displayValue = run.output.ifEmpty { "(call as {${token.key}(...)})" },
                         resolvedValue = run.output,
                         sourceLabel = label
                     )
@@ -582,7 +582,7 @@ object TokenEngine {
                     TokenEvalResult(
                         token = token,
                         status = TokenStatus.OK,
-                        displayValue = run.output.ifBlank { "-" },
+                        displayValue = run.output.ifEmpty { "-" },
                         resolvedValue = run.output,
                         sourceLabel = label
                     )

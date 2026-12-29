@@ -834,7 +834,7 @@ fun TokenCreateDialog(
                             fontWeight = FontWeight.Medium
                         )
                         UniversalMonospaceBox(
-                            text = previewResult.displayValue.ifBlank { "(khali)" },
+                            text = previewResult.displayValue.ifEmpty { "(khali)" },
                             minHeight = 28.dp,
                             maxHeight = 120.dp,
                             fontSize = 11.5.sp,

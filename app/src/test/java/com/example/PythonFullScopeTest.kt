@@ -148,7 +148,7 @@ class PythonFullScopeTest {
         """.trimIndent()
 
         assertCleanSyntax(code)
-        assertEquals("1000|5.5|126|True|True|1|dcba|0, 2, 4|done|k1=v1;k2=v2", eval(code))
+        assertEquals("1000|5.5|126|True|True|1|dcba|[0, 2, 4]|done|k1=v1;k2=v2", eval(code))
     }
 
     @Test
@@ -178,7 +178,7 @@ class PythonFullScopeTest {
         val cleanCode = code.replace("filter(lambda_none_ok, []) if False else ", "")
         assertCleanSyntax(cleanCode)
         assertEquals(
-            "2, 4, 6|1, ok|3, 2, 1|4, 5|2, 1|32|0130|1.30|12|2.5|A-B|x, y|True|2|0001|65|B|int|True",
+            "[2, 4, 6]|[1, \"ok\"]|[3, 2, 1]|(4, 5)|(2, 1)|32|0130|1.30|12|2.5|A-B|[\"x\", \"y\"]|True|2|0001|65|B|int|True",
             eval(cleanCode)
         )
     }
@@ -193,7 +193,7 @@ class PythonFullScopeTest {
         """.trimIndent()
         assertCleanSyntax(code)
         val out = eval(code)
-        assertTrue(out.startsWith("Item: TF-1 | Map: k: 0030"))
+        assertEquals("Item: TF-1 | Map: {\"k\": \"0030\"}", out)
         assertFalse(PythonEditorUtils.findBracketOrQuoteHint(code) != null)
     }
 
@@ -251,7 +251,7 @@ class PythonFullScopeTest {
             return f"{sorted(s)}|{sorted(sc)}|{sorted(u)}|{sorted(inter)}|{sorted(diff)}|{sorted(sym)}|{sub}|{sorted(fz)}|{fzImm}|{fz.isdisjoint({7, 8})}"
         """.trimIndent()
         assertCleanSyntax(code)
-        assertEquals("1, 3, 4|4, 6|1, 2, 3|2, 3|1, 3|1, 3|True|5, 6|True|True", eval(code))
+        assertEquals("[1, 3, 4]|[4, 6]|[1, 2, 3]|[2, 3]|[1, 3]|[1, 3]|True|[5, 6]|True|True", eval(code))
     }
 
     @Test
@@ -301,7 +301,7 @@ class PythonFullScopeTest {
             return f"{len(grid)}|{flat['b']}:{flat['c']}|{genSum}|{a}:{len(mid)}:{c}|{p + q}|{lst}|{x}"
         """.trimIndent()
         assertCleanSyntax(code)
-        assertEquals("2|2:3|10|10:3:50|14|20, 40, 4|99", eval(code))
+        assertEquals("2|2:3|10|10:3:50|14|[20, 40, 4]|99", eval(code))
     }
 
     @Test
@@ -332,7 +332,7 @@ class PythonFullScopeTest {
             return f"{r1}|{r2}|{names}|{g}"
         """.trimIndent()
         assertCleanSyntax(code)
-        assertEquals("15|34|A, C, B|5", eval(code))
+        assertEquals("15|34|[\"A\", \"C\", \"B\"]|5", eval(code))
     }
 
     @Test
@@ -420,7 +420,7 @@ class PythonFullScopeTest {
         """.trimIndent()
         assertCleanSyntax(code)
         assertEquals(
-            "2|-3|ababab|1, 2, 1, 2|-6:2:7:5:16:4|True:True:False|2:4:1200:int|255|0b1010:0o12:0xff:\"A\":True|11, 22|0|(1,)|True",
+            "2|-3|ababab|[1, 2, 1, 2]|-6:2:7:5:16:4|True:True:False|2:4:1200:int|255|0b1010:0o12:0xff:\"A\":True|[11, 22]|0|(1,)|True",
             eval(code)
         )
     }
@@ -515,6 +515,111 @@ class PythonFullScopeTest {
             return val
         """.trimIndent()
         assertCleanSyntax(elseReturns)
+    }
+
+    @Test
+    fun pythonOutputAndCrossTokenTypePreservation_work() {
+        // Direct script returns preserve true Python representation for every type
+        assertEquals("[]", eval("return []"))
+        assertEquals("[1, \"a\", True, None]", eval("return [1, 'a', True, None]"))
+        assertEquals("{}", eval("return {}"))
+        assertEquals("{\"k\": [1, 2], \"s\": \"ok\"}", eval("return {'k': [1, 2], 's': 'ok'}"))
+        assertEquals("()", eval("return ()"))
+        assertEquals("(7,)", eval("return (7,)"))
+        assertEquals("(1, \"x\")", eval("return (1, 'x')"))
+        assertEquals("set()", eval("return set()"))
+        assertEquals("{1, 2}", eval("return {1, 2}"))
+        assertEquals("frozenset()", eval("return frozenset()"))
+        assertEquals("frozenset({1, 2})", eval("return frozenset([1, 2])"))
+        assertEquals("42", eval("return 42"))
+        assertEquals("3.5", eval("return 3.5"))
+        assertEquals("True", eval("return True"))
+        assertEquals("False", eval("return False"))
+        assertEquals("a, b", eval("return ', '.join(['a', 'b'])"))
+        assertEquals("None", eval("return None"))
+        assertEquals("", eval("if False:\n    return 1")) // No explicit return stays empty for template safety
+        assertEquals("", eval("for _ in []:\n    pass"))
+        assertEquals("", eval("x = 1")) // Assignment statement never leaks output
+        assertEquals("", eval("x = [1, 2, 3]"))
+        assertEquals("", eval("if True:\n    y = 5"))
+        assertEquals("", eval("a = [1]\na += [2]"))
+        assertEquals("[1, 2, 3]", eval("[1, 2, 3]")) // Bare expression returns exact Python output
+        assertEquals("inf|-inf|nan|-0.0", eval("return f\"{float('inf')}|{float('-inf')}|{float('nan')}|{-0.0}\""))
+
+        // print() captures actual stdout when no explicit return is used, and return wins over debug prints
+        assertEquals("hi 42", eval("print('hi', 42)"))
+        assertEquals("[1, 2]\n{\"a\": 1}", eval("print([1, 2])\nprint({'a': 1})"))
+        assertEquals("a-b!", eval("print('a', 'b', sep='-', end='!')"))
+        assertEquals("final", eval("print('debug')\nreturn 'final'"))
+
+        // f-string, str(), .format(), join_non_empty
+        assertEquals("None|[1, 2]|{\"a\": 1}", eval("return f\"{None}|{[1, 2]}|{str({'a': 1})}\""))
+        assertEquals("A, B", eval("return join_non_empty(', ', ['A', None, '', 'B'])"))
+
+        // Cross-token Python evaluation preserves native types inside tokens[...]
+        val defaults = com.example.core.config.DefaultConfig.create()
+        val ctx = com.example.core.engine.TokenEvalContext(
+            date = "29/12/2026",
+            mode = "R",
+            feeders = defaults.feeders,
+            validatedEvents = emptyList(),
+            registerBlocks = emptyList(),
+            report33Rows = emptyList(),
+            dropdowns = defaults.dropdowns,
+            remarksTemplates = defaults.remarksTemplates
+        )
+        fun scTok(id: String, key: String, code: String) = com.example.core.model.CustomTokenConfig(
+            id = id,
+            key = key,
+            description = key,
+            scriptSpec = ScriptTokenSpec(code = code, selectedSources = listOf("tokens"))
+        )
+        val tList = scTok("t1", "list_tok", "return [10, 20, 30]")
+        val tDict = scTok("t2", "dict_tok", "return {'name': 'CIL', 'amp': 120}")
+        val tInt = scTok("t3", "int_tok", "return 42")
+        val tBool = scTok("t4", "bool_tok", "return True")
+        val tNone = scTok("t5", "none_tok", "return None")
+        val tStr = scTok("t6", "str_tok", "return ', '.join(['x', 'y'])")
+        val tTuple = scTok("t7", "tuple_tok", "return (5, 6)")
+        val tSilent = scTok("t9", "silent_tok", "for _ in []:\n    pass")
+        val tPrinted = scTok("t10", "printed_tok", "print('hello', [1, 2])")
+        val tSpaces = scTok("t11", "spaces_tok", "return '   '")
+        val tConsumer = scTok(
+            "t8",
+            "consumer_tok",
+            """
+                l = tokens['list_tok']
+                d = tokens['dict_tok']
+                n = tokens['int_tok']
+                b = tokens['bool_tok']
+                nn = tokens['none_tok']
+                s = tokens['str_tok']
+                tp = tokens['tuple_tok']
+                si = tokens['silent_tok']
+                pr = tokens['printed_tok']
+                sp = tokens['spaces_tok']
+                return f"{type(l)}:{len(l)}:{l[1]}|{type(d)}:{d['name']}|{type(n)}:{n + 8}|{type(b)}:{b}|{nn is None}|{type(s)}:{s}|{type(tp)}:{tp[0]}|{type(si)}:{si == ''}|{pr}|{len(sp)}"
+            """.trimIndent()
+        )
+        val allList = listOf(tList, tDict, tInt, tBool, tNone, tStr, tTuple, tSilent, tPrinted, tSpaces, tConsumer)
+        val allMap = allList.associateBy { it.key.lowercase() }
+        val res = PythonMiniScriptEngine.evaluate(tConsumer.scriptSpec!!, ctx, allMap, selfKeyLower = "consumer_tok")
+        assertTrue("Expected ok=true, got error=${res.error}", res.ok)
+        assertEquals("list:3:20|dict:CIL|int:50|bool:True|True|str:x, y|tuple:5|str:True|hello [1, 2]|3", res.output)
+
+        // TokenEngine output string for script tokens matches live output identically
+        val tokListOut = com.example.core.engine.TokenEngine.evaluateToken(tList, ctx, allList)
+        assertEquals("[10, 20, 30]", tokListOut.resolvedValue)
+        assertEquals("[10, 20, 30]", tokListOut.displayValue)
+        val tokStrOut = com.example.core.engine.TokenEngine.evaluateToken(tStr, ctx, allList)
+        assertEquals("x, y", tokStrOut.resolvedValue)
+        val tokPrintedOut = com.example.core.engine.TokenEngine.evaluateToken(tPrinted, ctx, allList)
+        assertEquals("hello [1, 2]", tokPrintedOut.resolvedValue)
+        val tokSilentOut = com.example.core.engine.TokenEngine.evaluateToken(tSilent, ctx, allList)
+        assertEquals("", tokSilentOut.resolvedValue)
+        val tokSpacesOut = com.example.core.engine.TokenEngine.evaluateToken(tSpaces, ctx, allList)
+        assertEquals("   ", tokSpacesOut.resolvedValue)
+        assertEquals("   ", tokSpacesOut.displayValue)
     }
 }
 

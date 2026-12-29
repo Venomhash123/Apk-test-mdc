@@ -47,10 +47,13 @@ fun currentIsoTimestamp(): String {
 
 class ToolkitStorage(context: Context) {
     private val stateFile = File(context.applicationContext.filesDir, "toolkit_state_v1.json")
+    private val backupFile = File(context.applicationContext.filesDir, "toolkit_state_v1.bak.json")
+    private val corruptFile = File(context.applicationContext.filesDir, "toolkit_state_v1.corrupt.json")
     private val tempFile = File(context.applicationContext.filesDir, "toolkit_state_v1.tmp")
     private val ioMutex = Mutex()
 
     private companion object {
+        private const val CURRENT_SCHEMA_VERSION = 2
         private val LEGACY_DEFAULT_TOKEN_IDS = setOf(
             "tok-1798032623819--1863108988",
             "tok-1798032696303-1456230278",
@@ -62,13 +65,48 @@ class ToolkitStorage(context: Context) {
 
     suspend fun load(): PersistedToolkitState = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            if (!stateFile.exists()) {
+            if (!stateFile.exists() && !backupFile.exists()) {
                 return@withLock PersistedToolkitState()
             }
+            // 1) Try primary state file
+            if (stateFile.exists()) {
+                val primaryResult = parseStateFile(stateFile)
+                if (primaryResult != null) {
+                    val (loaded, needsSave) = primaryResult
+                    if (needsSave) saveLocked(loaded)
+                    return@withLock loaded
+                }
+                // Preserve unreadable non-empty primary file so raw user data is never silently lost
+                preserveCorruptCopy(stateFile)
+            }
+            // 2) Fallback to last-known-good backup file
+            if (backupFile.exists()) {
+                val backupResult = parseStateFile(backupFile)
+                if (backupResult != null) {
+                    val (loaded, _) = backupResult
+                    saveLocked(loaded)
+                    return@withLock loaded
+                }
+            }
+            PersistedToolkitState()
+        }
+    }
+
+    private fun preserveCorruptCopy(file: File) {
         try {
-            val raw = stateFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
-            if (raw.isBlank()) return@withLock PersistedToolkitState()
-            val root = PureJson.parse(raw).asObj() ?: return@withLock PersistedToolkitState()
+            if (file.exists() && file.length() > 0L) {
+                file.copyTo(corruptFile, overwrite = true)
+            }
+        } catch (_: Exception) {
+            // Best-effort safety copy
+        }
+    }
+
+    private fun parseStateFile(file: File): Pair<PersistedToolkitState, Boolean>? {
+        return try {
+            val raw = file.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+            if (raw.isBlank()) return null
+            val root = PureJson.parse(raw).asObj() ?: return null
             val zoom = root.entries["zoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
             val appZoom = root.entries["appZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(1.0f) } ?: 1.0f
             val sheetZoom = root.entries["sheetZoomScale"]?.let { (it as? JsonVal.Num)?.toFloatOrDefault(zoom) } ?: zoom
@@ -82,6 +120,7 @@ class ToolkitStorage(context: Context) {
             // Re-use BackupCodec to parse events, feeders, customization, history, theme, mode, askSaveHistory.
             // Wrap legacy v1 `config` key into `customization` if upgrading from Phase 1/2 saves.
             val normalizedObj = LinkedHashMap<String, JsonVal>(root.entries)
+            val savedSchemaVersion = (root.entries["schemaVersion"] as? JsonVal.Num)?.toIntOrDefault(1) ?: 1
             if (!normalizedObj.containsKey("customization") && normalizedObj.containsKey("config")) {
                 val legacyConfig = normalizedObj["config"]?.asObj()
                 if (legacyConfig != null) {
@@ -101,10 +140,10 @@ class ToolkitStorage(context: Context) {
                 }
             }
 
-            // Use preserved backup object if previously imported so unknown web-app keys stay intact
+            // Use preserved backup object if previously imported so unknown future/web keys stay intact
             val preservedStr = root.entries["preservedBackupRawJson"]?.asStr()
             val decoded = BackupCodec.importBackup(PureJson.stringify(JsonVal.Obj(normalizedObj))).getOrNull()
-                ?: return@withLock PersistedToolkitState()
+                ?: return null
 
             val payload = decoded.payload
             val cleanedPreserved = if (!preservedStr.isNullOrBlank()) {
@@ -139,13 +178,10 @@ class ToolkitStorage(context: Context) {
                 report33CustomCells = payload.report33CustomCells,
                 customTabData = payload.customTabData
             )
-            if (!alreadyClearedDefaults) {
-                saveLocked(loaded)
-            }
-            loaded
+            val needsSave = !alreadyClearedDefaults || savedSchemaVersion < CURRENT_SCHEMA_VERSION
+            loaded to needsSave
         } catch (_: Exception) {
-            PersistedToolkitState()
-        }
+            null
         }
     }
 
@@ -173,6 +209,7 @@ class ToolkitStorage(context: Context) {
             )
             val baseJson = BackupCodec.exportBackup(payload, currentIsoTimestamp())
             val obj = PureJson.parse(baseJson).asObj() ?: return
+            obj.entries["schemaVersion"] = JsonVal.Num(CURRENT_SCHEMA_VERSION.toString())
             obj.entries["zoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
             obj.entries["appZoomScale"] = JsonVal.Num(state.appZoomScale.toString())
             obj.entries["sheetZoomScale"] = JsonVal.Num(state.sheetZoomScale.toString())
@@ -186,7 +223,20 @@ class ToolkitStorage(context: Context) {
             obj.entries["clearedDefaultTokensV1"] = JsonVal.Bool(true)
 
             val bytes = PureJson.stringify(obj).toByteArray(Charsets.UTF_8)
-            tempFile.writeBytes(bytes)
+            // Keep last-known-good copy before replacing primary state file
+            if (stateFile.exists() && stateFile.length() > 0L) {
+                runCatching {
+                    val prevRaw = stateFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+                    if (PureJson.parse(prevRaw).asObj() != null) {
+                        stateFile.copyTo(backupFile, overwrite = true)
+                    }
+                }
+            }
+            java.io.FileOutputStream(tempFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
             if (!tempFile.renameTo(stateFile)) {
                 stateFile.writeBytes(bytes)
                 tempFile.delete()

@@ -456,7 +456,7 @@ fun PythonLiveOutputDialog(
     val extra = LocalToolkitColors.current
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
-    val displayText = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error
+    val displayText = if (preview.ok) preview.output.ifEmpty { "(khali output)" } else preview.error
 
     Dialog(
         onDismissRequest = onDismiss,

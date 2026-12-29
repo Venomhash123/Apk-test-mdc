@@ -264,7 +264,7 @@ fun ScriptTokenBuilderDialog(
                             }
                         }
                         UniversalMonospaceBox(
-                            text = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error,
+                            text = if (preview.ok) preview.output.ifEmpty { "(khali output)" } else preview.error,
                             minHeight = 36.dp,
                             maxHeight = 160.dp,
                             fontSize = 11.5.sp,

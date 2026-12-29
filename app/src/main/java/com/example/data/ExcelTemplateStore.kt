@@ -50,6 +50,19 @@ class ExcelTemplateStore(context: Context) {
         }
     }
 
+    private fun writeAtomic(target: File, bytes: ByteArray) {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        java.io.FileOutputStream(tmp).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            runCatching { fos.fd.sync() }
+        }
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(bytes)
+            tmp.delete()
+        }
+    }
+
     suspend fun saveTemplate(
         fileName: String,
         bytes: ByteArray,
@@ -57,14 +70,14 @@ class ExcelTemplateStore(context: Context) {
         selectedSheetPath: String
     ): SavedTemplateMeta = withContext(Dispatchers.IO) {
         val now = currentIsoTimestamp()
-        templateFile.writeBytes(bytes)
+        writeAtomic(templateFile, bytes)
         val metaObj = JsonVal.Obj(linkedMapOf(
             "fileName" to JsonVal.Str(fileName),
             "selectedSheetName" to JsonVal.Str(selectedSheetName),
             "selectedSheetPath" to JsonVal.Str(selectedSheetPath),
             "savedAt" to JsonVal.Str(now)
         ))
-        templateMetaFile.writeText(PureJson.stringify(metaObj), Charsets.UTF_8)
+        writeAtomic(templateMetaFile, PureJson.stringify(metaObj).toByteArray(Charsets.UTF_8))
         SavedTemplateMeta(fileName, selectedSheetName, selectedSheetPath, now)
     }
 
@@ -110,7 +123,7 @@ class ExcelTemplateStore(context: Context) {
                 "remarksCol" to JsonVal.Str(mapping.remarksCol),
                 "dateCell" to JsonVal.Str(mapping.dateCell)
             ))
-            mappingsFile.writeText(PureJson.stringify(JsonVal.Obj(map)), Charsets.UTF_8)
+            writeAtomic(mappingsFile, PureJson.stringify(JsonVal.Obj(map)).toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
             // Keep UI responsive
         }
@@ -149,7 +162,7 @@ class ExcelTemplateStore(context: Context) {
                 }
             }
             map[mappingKey(fileName, sheetName)] = JsonVal.Obj(entryObj)
-            tokenMappingsFile.writeText(PureJson.stringify(JsonVal.Obj(map)), Charsets.UTF_8)
+            writeAtomic(tokenMappingsFile, PureJson.stringify(JsonVal.Obj(map)).toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
             // Keep UI responsive
         }
