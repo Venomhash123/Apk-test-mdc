@@ -604,7 +604,7 @@ fun EventsScreen(
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", displayLabel = "Events > Sabhi > Side", isColumnHeader = true)) {
                             EventHeaderCell(rules.side.label, sideW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
                         }
-                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", displayLabel = "Events > Sabhi > कारण", isColumnHeader = true)) {
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", displayLabel = "Events > Sabhi > Remark", isColumnHeader = true)) {
                             EventHeaderCell(rules.reason.label, reasonW, headerH, headerFontSp, cellPad, extra.colFlag, hairline)
                         }
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "jackBusCb", displayLabel = "Events > Sabhi > Jack Bus CB", isColumnHeader = true)) {
@@ -898,7 +898,7 @@ fun EventsScreen(
                                         )
                                     }
 
-                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", fId, row.cbNo, "Events > $fName > कारण", row.reason, eventTypesHint = typeHint)) {
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", fId, row.cbNo, "Events > $fName > Remark", row.reason, eventTypesHint = typeHint)) {
                                         EventPickerOrTextCell(
                                             rowId = row.id,
                                             column = EventColumnKey.REASON,

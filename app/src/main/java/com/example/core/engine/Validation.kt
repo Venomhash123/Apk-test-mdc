@@ -327,13 +327,21 @@ fun validateEvents(
             if (rule.requiredWithColumns.isEmpty()) continue
             val triggerVal = eventCellValue(row, rule.key.key)
             if (triggerVal.isEmpty()) continue
+            val valueFilter = rule.requiredWhenValues.map { it.trim() }.filter { it.isNotEmpty() }
+            if (valueFilter.isNotEmpty() && valueFilter.none { it.equals(triggerVal, ignoreCase = true) }) {
+                continue
+            }
             val missing = rule.requiredWithColumns
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.equals(rule.key.key, ignoreCase = true) }
                 .filter { eventCellValue(row, it).isEmpty() }
             if (missing.isNotEmpty()) {
                 val missingLabels = missing.joinToString(", ") { colDisplayLabel(it) }
-                return "CHECK: ${rule.label} bhara hai to $missingLabels bhi bharna zaroori hai"
+                return if (valueFilter.isNotEmpty()) {
+                    "CHECK: ${rule.label} = \"$triggerVal\" hai to $missingLabels bhi bharna zaroori hai"
+                } else {
+                    "CHECK: ${rule.label} bhara hai to $missingLabels bhi bharna zaroori hai"
+                }
             }
         }
         return null
@@ -747,7 +755,7 @@ fun validateEvents(
             )
         }
 
-        // 16b. Column rule on reason (कारण)
+        // 16b. Column rule on reason (Events Remark)
         val reasonRuleErr = checkColumnRule(row.reason, rules.reason, emptyList())
         if (reasonRuleErr != null) {
             return@MutableList ValidatedEvent(

@@ -64,7 +64,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -222,6 +224,53 @@ fun TokenPickBar(
             }
         }
     }
+}
+
+/**
+ * Inserts [snippet] at the active cursor position (or replaces the active selection).
+ */
+fun insertTextAtCursor(field: TextFieldValue, snippet: String): TextFieldValue {
+    val text = field.text
+    val start = field.selection.min.coerceIn(0, text.length)
+    val end = field.selection.max.coerceIn(0, text.length)
+    val updated = text.substring(0, start) + snippet + text.substring(end)
+    val newCursor = (start + snippet.length).coerceIn(0, updated.length)
+    return TextFieldValue(
+        text = updated,
+        selection = TextRange(newCursor)
+    )
+}
+
+/**
+ * Keeps a local [TextFieldValue] cursor/selection intact when text matches, and safely clamps or
+ * repositions the cursor to the end when [externalText] changes externally.
+ */
+fun syncTextFieldValue(current: TextFieldValue, externalText: String): TextFieldValue {
+    if (current.text == externalText) {
+        val clampedStart = current.selection.start.coerceIn(0, externalText.length)
+        val clampedEnd = current.selection.end.coerceIn(0, externalText.length)
+        return if (clampedStart == current.selection.start && clampedEnd == current.selection.end) {
+            current
+        } else {
+            current.copy(selection = TextRange(clampedStart, clampedEnd))
+        }
+    }
+    return TextFieldValue(
+        text = externalText,
+        selection = TextRange(externalText.length)
+    )
+}
+
+/**
+ * Inserts [snippet] inside [text] at [selection] (replacing any selected range) and returns the
+ * updated text together with the new cursor [TextRange].
+ */
+fun insertStringAtSelection(text: String, selection: TextRange?, snippet: String): Pair<String, TextRange> {
+    val start = (selection?.min ?: text.length).coerceIn(0, text.length)
+    val end = (selection?.max ?: text.length).coerceIn(0, text.length)
+    val updated = text.substring(0, start) + snippet + text.substring(end)
+    val newCursor = (start + snippet.length).coerceIn(0, updated.length)
+    return updated to TextRange(newCursor)
 }
 
 @Composable
@@ -541,7 +590,8 @@ private fun columnsForSource(source: String): List<Pair<String, String>> = when 
         "flag" to "Flag",
         "type" to "Type",
         "side" to "Side",
-        "evRemark" to "Event Remark"
+        "evReason" to "Event Remark (Col G)",
+        "evRemark" to "Auto Event Remark"
     )
     TokenSources.FEEDERS -> listOf(
         "name" to "Name",

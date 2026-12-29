@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +71,7 @@ import com.example.core.model.ExtraColKind
 import com.example.ui.components.CompactActionButton
 import com.example.ui.components.ExtraColumnTableCell
 import com.example.ui.components.InsertTokenButton
+import com.example.ui.components.insertStringAtSelection
 import com.example.ui.components.PickableValue
 import com.example.ui.components.TokenDataAddress
 import com.example.ui.components.customTabButtonBgColor
@@ -125,6 +127,7 @@ fun CustomTabScreen(
 
     var editingKey by remember(tab.id) { mutableStateOf<String?>(null) }
     var editingMeta by remember(tab.id) { mutableStateOf<Pair<String, String>?>(null) } // rowId to colId
+    val cellSelections = remember(tab.id) { androidx.compose.runtime.mutableStateMapOf<String, TextRange>() }
     var showExportDialog by remember(tab.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -297,8 +300,11 @@ fun CustomTabScreen(
                                 tokenContext = tokenContext,
                                 label = "Insert token",
                                 onInsert = { tok ->
+                                    val ck = "${tab.id}:$rId:$cId"
                                     val cur = paddedRows.firstOrNull { it.id == rId }?.cells?.get(cId).orEmpty()
-                                    onCellChange(rId, cId, cur + tok)
+                                    val (updated, newSel) = insertStringAtSelection(cur, cellSelections[ck], tok)
+                                    cellSelections[ck] = newSel
+                                    onCellChange(rId, cId, updated)
                                 }
                             )
                             Icon(
@@ -498,7 +504,9 @@ fun CustomTabScreen(
                                                         editingMeta = null
                                                     }
                                                 },
-                                                onValueChange = { v -> onCellChange(ev.row.id, col.id, v) }
+                                                onValueChange = { v -> onCellChange(ev.row.id, col.id, v) },
+                                                selection = cellSelections[ck],
+                                                onSelectionChange = { sel -> cellSelections[ck] = sel }
                                             )
                                         }
                                     }

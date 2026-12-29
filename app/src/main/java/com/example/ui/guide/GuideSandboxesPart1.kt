@@ -557,7 +557,7 @@ fun DropdownsRulesGuideSection() {
     GuideCard(
         title = "2. Column Rules (Events Validation)",
         whereLabel = "Customize > Rules",
-        howToUse = "Har Events column (CB, Se, Flag, Tak, Type, Side, कारण, Jack Bus) ke liye Allowed Mode, Required, Required-With Dependencies, Min/Max length, Custom Regex aur Hindi Error Message set karein. Upar sub-tabs se Engine & Range ({range} format), Register Calc aur 33kV Calc formulas bhi badal sakte hain.",
+        howToUse = "Har Events column (CB, Se, Flag, Tak, Type, Side, Remark, Jack Bus) ke liye Allowed Mode, Required, Required-With Dependencies (dropdown value filter sahit), Min/Max length, Custom Regex aur Hindi Error Message set karein. Upar sub-tabs se Engine & Range ({range} format), Register Calc aur 33kV Calc formulas bhi badal sakte hain.",
         effectText = "Galat entry karte hi H·Check column laal (error) ho jata hai aur aapka likha custom Hindi message dikhata hai."
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

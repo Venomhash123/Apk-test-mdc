@@ -80,7 +80,7 @@
     <string name="reg_sub_flag">फ्लैग</string>
     <string name="reg_sub_reason">कारण</string>
     <string name="reg_sub_type">प्रकार</string>
-    <string name="ev_col_reason">कारण</string>
+    <string name="ev_col_reason">Remark</string>
     <string name="reg_total_with_ro">कुल व्यवधान RO सहित</string>
     <string name="reg_total_without_ro">कुल व्यवधान RO छोड़कर</string>
     <string name="reg_useful_supply">उपयोगी आपूर्ति</string>

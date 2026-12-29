@@ -17,7 +17,7 @@ internal fun DevanagariRemarksManual() = DevanagariManualView(
                 options = listOf(
                     DevOptionDetail("वोल्टेज चिप्स (33 / 132 / 11 / 220 kV)", "जिस kV पर टैप करेंगे, प्रीव्यू उसी kV के कस्टम रूल्स जाँचेगा।", "132 kV टैप करने पर सिर्फ 132 kV वाले रूल्स का असर दिखेगा।"),
                     DevOptionDetail("Type चिप्स (TR / BD / TRBD / SD / RO / OP / FR)", "अलग-अलग घटना चुनकर देखें कि उसका टेंपलेट कैसा वाक्य बना रहा है।", "SD चुनते ही '0705 to 1020 s/d 'd' end' दिखेगा।"),
-                    DevOptionDetail("Flag / Side / Min / CB / कारण बॉक्स", "अपना सैंपल डेटा बदलकर अवधि (Min), साइड (D/T), फ्लैग (oc/ef), CB नंबर और कारण ({remarkReason}) के साथ रिमार्क आउटपुट लाइव जाँचें।", "कारण = 'इंसुलेटर पंचर' लिखते ही '{remarkReason}' में दिखने लगेगा।")
+                    DevOptionDetail("Flag / Side / Min / CB / Event Remark बॉक्स", "अपना सैंपल डेटा बदलकर अवधि (Min), साइड (D/T), फ्लैग (oc/ef), CB नंबर और Events Remark ({remarkReason}) के साथ रिमार्क आउटपुट लाइव जाँचें।", "Event Remark = 'इंसुलेटर पंचर' लिखते ही '{remarkReason}' में दिखने लगेगा।")
                 )
             ),
             DevTopicBlock(
@@ -26,7 +26,7 @@ internal fun DevanagariRemarksManual() = DevanagariManualView(
                 options = listOf(
                     DevOptionDetail("{range} / {remarkSe} / {remarkTak} / {remarkDur}", "समय सीमा (0500 to 0530), शुरू समय (0500), खत्म समय (0530), और अवधि (0030)। {range} का फॉर्मेट अब Customize → Rules → Engine & Range से बदला जा सकता है!", "'{range} trip' → '0500 to 0530 trip'।"),
                     DevOptionDetail("{remarkFlag} व {flagFull}", "छोटा कोड (oc) या Dropdowns में भरा पूरा नाम (Over Current)।", "'{flagFull}' → 'Over Current'।"),
-                    DevOptionDetail("{remarkReason} (नया! कारण प्लेसहोल्डर)", "Events के 'कारण' कॉलम का टेक्स्ट रिमार्क में जोड़ने के लिए यूनिक प्लेसहोल्डर।", "'{range} b/d {remarkReason}' → '0430 to 0705 b/d जंपर टूटा'।"),
+                    DevOptionDetail("{remarkReason} (Events Remark प्लेसहोल्डर)", "Events के 'Remark' (Col G) कॉलम का टेक्स्ट किसी भी remark template या custom rule में कहीं भी जोड़ने के लिए।", "'{range} b/d {remarkReason}' → '0430 to 0705 b/d जंपर टूटा'।"),
                     DevOptionDetail("{remarkSide} व {sideEnd}", "अक्षर (D/T) या पूरा एंड टेक्स्ट ('d' end / 't' end)।", "'{range} s/d {sideEnd}' → '0705 to 1020 s/d 'd' end'।"),
                     DevOptionDetail("{remarkType} व {typeFull}", "प्रकार का कोड (TR) या पूरा नाम (Tripping)।", "'{typeFull}' → 'Tripping'।"),
                     DevOptionDetail("{cb}, {feeder}, {remarkKv}", "CB नंबर, फीडर का नाम और उसका वोल्टेज।", "'CB-{cb} {feeder} ({remarkKv}kV)' → 'CB-1 CIL (33kV)'।"),
@@ -201,7 +201,7 @@ internal fun DevanagariDropdownsAndRulesManual() = DevanagariManualView(
                 title = "2. Rules टैब — 4 सब-टैब (पूरे इंजन का कंट्रोल आपके हाथ में!)",
                 badge = "Default व्यवहार सुरक्षित + पूरा कस्टमाइजेशन",
                 options = listOf(
-                    DevOptionDetail("Column Rules (8 कॉलम: cbNo, se, flag, tak, type, side, reason, jackBusCb)", "हर Events कॉलम के लिए Allowed Mode, Required, Min/Max Length, Custom Regex, Custom Error Message और नई मल्टी-सेलेक्ट क्रॉस-कॉलम शर्त (requiredWithColumns)।", "उदाहरण: अगर 'flag' में डेटा हो तो 'se', 'tak' और 'reason' भी ज़रूरी हों — खाली रहने पर Check में CHECK एरर फ्लैग दिखेगा!"),
+                    DevOptionDetail("Column Rules (8 कॉलम: cbNo, se, flag, tak, type, side, reason, jackBusCb)", "हर Events कॉलम के लिए Allowed Mode, Required, Min/Max Length, Custom Regex, Custom Error Message और क्रॉस-कॉलम शर्त (requiredWithColumns + Dropdown value filter: Any/All/Single/Multiple)। नए dropdown options ऑटो-सिंक होते हैं!", "उदाहरण: अगर 'type' में BD या TRBD चुना हो तो 'reason' (Remark) और 'side' ज़रूरी हों!"),
                     DevOptionDetail("Engine & Range ({range} फॉर्मेट + कोर नियम)", "{range} टोकन का पूरा कंट्रोल (template, onlySeTemplate, onlyTakTemplate, emptyText, showDuration, durationTemplate — लाइव प्रीव्यू के साथ), dayMinutes (1440), midnightRollover, allowSe2400, treatTak0000As2400, defaultScheduledSupply (24), nilLabel (NIL), Reason लेबल्स, includeRosterInUsefulSupply, jackBusUsesFeedEvents, includeJbEventsIn33Kv, mergeTrBdIn33Kv, supplyMinClamp/MaxClamp।", "{range} को '{se}-{tak}' या '({dur})' सहित तुरंत बदलें — Remarks और हर रिपोर्ट में ऑटो-सिंक!"),
                     DevOptionDetail("Register Calc (सभी 20 सब-कॉलम की गणना)", "tripSe..tripFlag, bdSe..bdReason, sdSe..sdReason, roSe..roReason, totalWithRo, totalWithoutRo, usefulSupply — हर एक के लिए मोड: DEFAULT, FORMULA, EVENT_FIELD, STATIC, SUM_TYPES, SUBTRACT_TYPES, SUBTRACT_FROM_DAY।", "उदाहरण: usefulSupply = CLAMP(dayMinutes - outageNoRo, 0, dayMinutes)।"),
                     DevOptionDetail("33kV Calc (5 मुख्य रिपोर्ट कॉलम)", "scheduledSupply, actualSupply, compensated, reason, remarks — हर एक के लिए मोड: DEFAULT, FORMULA, STATIC और Format (RAW/HHMM/DOT/MINUTES)।", "उदाहरण: actualSupply = ROUND((dayMinutes - outageMins) / 60, 2)।"),
@@ -210,7 +210,7 @@ internal fun DevanagariDropdownsAndRulesManual() = DevanagariManualView(
                 combos = listOf(
                     DevComboExample(
                         title = "क्रॉस-कॉलम जाँच (requiredWithColumns)",
-                        combination = "type में डेटा हो → se, tak और side ज़रूरी चुनें | कारण में डेटा हो → type ज़रूरी चुनें",
+                        combination = "type में BD या TRBD हो → se, tak और side ज़रूरी चुनें | Remark (Col G) में डेटा हो → type ज़रूरी चुनें",
                         output = "यदि कोई भी ज़रूरी कॉलम खाली रह जाए तो Events की Check सेल में तुरंत CHECK एरर फ्लैग दिखता है।"
                     ),
                     DevComboExample(

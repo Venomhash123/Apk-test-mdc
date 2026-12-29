@@ -114,6 +114,11 @@ fun ScriptTokenBuilderDialog(
     }
     val liveErrorCount = liveDiagnostics.count { it.severity == PythonSyntaxChecker.Severity.ERROR }
     val liveWarnCount = liveDiagnostics.count { it.severity == PythonSyntaxChecker.Severity.WARNING }
+    val liveFirstWarning = remember(liveDiagnostics) {
+        liveDiagnostics.firstOrNull { it.severity == PythonSyntaxChecker.Severity.WARNING }?.let {
+            "Line ${it.line}: ${it.message}"
+        }
+    }
     val parsedTestArgs = remember(testArgsRaw) {
         if (testArgsRaw.isEmpty()) emptyList()
         else testArgsRaw.split("|").map { it.trim() }
@@ -487,6 +492,7 @@ fun ScriptTokenBuilderDialog(
                     value = codeField,
                     onValueChange = { codeField = it; errorMsg = null },
                     syntaxError = liveSyntaxError,
+                    syntaxWarning = liveFirstWarning,
                     autoCompleteKeys = autoCompleteKeys,
                     autoCompleteSources = autoCompleteSources,
                     sourcePreviews = sourcePreviews,

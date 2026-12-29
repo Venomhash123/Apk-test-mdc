@@ -41,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.CustomTabEngine
@@ -189,14 +191,26 @@ private fun SimpleBoxBody(
     tokenContext: TokenEvalContext?,
     onUpdate: (TextTemplateBlock) -> Unit
 ) {
+    var textField by remember(block.id) {
+        mutableStateOf(TextFieldValue(block.text, TextRange(block.text.length)))
+    }
+    val syncedTextField = syncTextFieldValue(textField, block.text)
+    if (syncedTextField !== textField) {
+        textField = syncedTextField
+    }
     Text(
         text = "1 baar fixed print hota hai (Header, Summary, Notes, Footer). Iterable column/token daalne par ERROR aayega.",
         fontSize = 10.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     OutlinedTextField(
-        value = block.text,
-        onValueChange = { onUpdate(block.copy(text = it)) },
+        value = textField,
+        onValueChange = { fv ->
+            textField = fv
+            if (fv.text != block.text) {
+                onUpdate(block.copy(text = fv.text))
+            }
+        },
         label = { Text("Simple Box Text (fixed, no loop)") },
         placeholder = { Text("Example:\n*Date: {date}*\n{allRemarks}\n{my_fixed_token}") },
         minLines = 3,
@@ -207,7 +221,7 @@ private fun SimpleBoxBody(
     )
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            text = "Fixed meta & universal tokens (tap karke jodein):",
+            text = "Fixed meta & universal tokens (cursor par jodein):",
             fontSize = 9.5.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -221,8 +235,9 @@ private fun SimpleBoxBody(
                 FilterChip(
                     selected = isUniversal,
                     onClick = {
-                        val cur = block.text
-                        onUpdate(block.copy(text = if (cur.isEmpty()) ref else "$cur\n$ref"))
+                        val inserted = insertTextAtCursor(textField, ref)
+                        textField = inserted
+                        onUpdate(block.copy(text = inserted.text))
                     },
                     label = {
                         Text(
@@ -240,8 +255,9 @@ private fun SimpleBoxBody(
             tokens = customTokens,
             tokenContext = tokenContext,
             onInsert = { ref ->
-                val cur = block.text
-                onUpdate(block.copy(text = if (cur.isEmpty()) ref else "$cur $ref"))
+                val inserted = insertTextAtCursor(textField, ref)
+                textField = inserted
+                onUpdate(block.copy(text = inserted.text))
             }
         )
     }
@@ -376,9 +392,17 @@ private fun ItemBoxBody(
         }
     }
 
+    var itemTplField by remember(block.id) {
+        mutableStateOf(TextFieldValue(block.itemTemplate, TextRange(block.itemTemplate.length)))
+    }
+    val syncedItemTplField = syncTextFieldValue(itemTplField, block.itemTemplate)
+    if (syncedItemTplField !== itemTplField) {
+        itemTplField = syncedItemTplField
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            text = "Available tokens (tap karke Item line me dalein):",
+            text = "Available tokens (cursor par Item line me dalein):",
             fontSize = 9.5.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -391,8 +415,9 @@ private fun ItemBoxBody(
                 FilterChip(
                     selected = false,
                     onClick = {
-                        val cur = block.itemTemplate
-                        onUpdate(block.copy(itemTemplate = if (cur.isEmpty()) ref else "$cur $ref"))
+                        val inserted = insertTextAtCursor(itemTplField, ref)
+                        itemTplField = inserted
+                        onUpdate(block.copy(itemTemplate = inserted.text))
                     },
                     label = { Text(ref, fontFamily = JetBrainsMonoFont, fontSize = 9.5.sp) }
                 )
@@ -401,8 +426,13 @@ private fun ItemBoxBody(
     }
 
     OutlinedTextField(
-        value = block.itemTemplate,
-        onValueChange = { onUpdate(block.copy(itemTemplate = it)) },
+        value = itemTplField,
+        onValueChange = { fv ->
+            itemTplField = fv
+            if (fv.text != block.itemTemplate) {
+                onUpdate(block.copy(itemTemplate = fv.text))
+            }
+        },
         label = { Text("Item Template (repeats per row)") },
         minLines = 2,
         maxLines = 8,
@@ -416,8 +446,9 @@ private fun ItemBoxBody(
             tokens = customTokens,
             tokenContext = tokenContext,
             onInsert = { ref ->
-                val cur = block.itemTemplate
-                onUpdate(block.copy(itemTemplate = if (cur.isEmpty()) ref else "$cur $ref"))
+                val inserted = insertTextAtCursor(itemTplField, ref)
+                itemTplField = inserted
+                onUpdate(block.copy(itemTemplate = inserted.text))
             }
         )
     }

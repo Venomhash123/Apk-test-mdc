@@ -43,7 +43,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -142,19 +144,40 @@ fun RemarksTemplatesEditor(
         templates.hiddenPlaceholders.map { it.trim().lowercase() }.toSet()
     }
 
-    fun insertPlaceholderIntoActive(key: String) {
-        val ref = "{$key}"
-        val next = when (activeTarget) {
-            RemarkFieldTarget.TR -> templates.copy(tr = appendSpacer(templates.tr, ref))
-            RemarkFieldTarget.BD -> templates.copy(bd = appendSpacer(templates.bd, ref))
-            RemarkFieldTarget.TRBD -> templates.copy(trbd = appendSpacer(templates.trbd, ref))
-            RemarkFieldTarget.SD -> templates.copy(sd = appendSpacer(templates.sd, ref))
-            RemarkFieldTarget.RO -> templates.copy(ro = appendSpacer(templates.ro, ref))
-            RemarkFieldTarget.OP -> templates.copy(op = appendSpacer(templates.op, ref))
-            RemarkFieldTarget.FR -> templates.copy(fr = appendSpacer(templates.fr, ref))
-            RemarkFieldTarget.MERGED -> templates.copy(trAndBdMerged = appendSpacer(templates.trAndBdMerged, ref))
+    fun currentRawTemplate(target: RemarkFieldTarget): String = when (target) {
+        RemarkFieldTarget.TR -> templates.tr
+        RemarkFieldTarget.BD -> templates.bd
+        RemarkFieldTarget.TRBD -> templates.trbd
+        RemarkFieldTarget.SD -> templates.sd
+        RemarkFieldTarget.RO -> templates.ro
+        RemarkFieldTarget.OP -> templates.op
+        RemarkFieldTarget.FR -> templates.fr
+        RemarkFieldTarget.MERGED -> templates.trAndBdMerged
+    }
+
+    fun applyRawTemplate(target: RemarkFieldTarget, text: String) {
+        val next = when (target) {
+            RemarkFieldTarget.TR -> templates.copy(tr = text)
+            RemarkFieldTarget.BD -> templates.copy(bd = text)
+            RemarkFieldTarget.TRBD -> templates.copy(trbd = text)
+            RemarkFieldTarget.SD -> templates.copy(sd = text)
+            RemarkFieldTarget.RO -> templates.copy(ro = text)
+            RemarkFieldTarget.OP -> templates.copy(op = text)
+            RemarkFieldTarget.FR -> templates.copy(fr = text)
+            RemarkFieldTarget.MERGED -> templates.copy(trAndBdMerged = text)
         }
         onUpdate(next)
+    }
+
+    val fieldSelections = remember { androidx.compose.runtime.mutableStateMapOf<RemarkFieldTarget, TextRange>() }
+
+    fun insertPlaceholderIntoActive(key: String) {
+        val ref = "{$key}"
+        val curText = currentRawTemplate(activeTarget)
+        val curSel = fieldSelections[activeTarget]
+        val (updated, newSel) = insertStringAtSelection(curText, curSel, ref)
+        fieldSelections[activeTarget] = newSel
+        applyRawTemplate(activeTarget, updated)
     }
 
     LazyColumn(
@@ -240,7 +263,7 @@ fun RemarksTemplatesEditor(
                     OutlinedTextField(
                         value = sampleReason,
                         onValueChange = { sampleReason = it },
-                        label = { Text("कारण (Sample {remarkReason})", fontSize = 10.sp) },
+                        label = { Text("Event Remark (Sample {remarkReason})", fontSize = 10.sp) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("remarks_preview_sample_reason")
                     )
@@ -269,7 +292,7 @@ fun RemarksTemplatesEditor(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Placeholders (Tap karke \"${activeTarget.label}\" me daalein)",
+                        text = "Placeholders (Cursor par \"${activeTarget.label}\" me daalein · {remarkReason} = Events col G Remark)",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -364,15 +387,15 @@ fun RemarksTemplatesEditor(
             }
         }
 
-        item { TemplateFieldWithToken("TR", templates.tr, "cust_rt_tr", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.TR }) { onUpdate(templates.copy(tr = it)) } }
-        item { TemplateFieldWithToken("BD", templates.bd, "cust_rt_bd", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.BD }) { onUpdate(templates.copy(bd = it)) } }
-        item { TemplateFieldWithToken("TRBD", templates.trbd, "cust_rt_trbd", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.TRBD }) { onUpdate(templates.copy(trbd = it)) } }
-        item { TemplateFieldWithToken("SD", templates.sd, "cust_rt_sd", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.SD }) { onUpdate(templates.copy(sd = it)) } }
-        item { TemplateFieldWithToken("RO", templates.ro, "cust_rt_ro", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.RO }) { onUpdate(templates.copy(ro = it)) } }
-        item { TemplateFieldWithToken("OP", templates.op, "cust_rt_op", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.OP }) { onUpdate(templates.copy(op = it)) } }
-        item { TemplateFieldWithToken("FR", templates.fr, "cust_rt_fr", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.FR }) { onUpdate(templates.copy(fr = it)) } }
+        item { TemplateFieldWithToken("TR", templates.tr, "cust_rt_tr", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.TR], { fieldSelections[RemarkFieldTarget.TR] = it }, { activeTarget = RemarkFieldTarget.TR }) { onUpdate(templates.copy(tr = it)) } }
+        item { TemplateFieldWithToken("BD", templates.bd, "cust_rt_bd", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.BD], { fieldSelections[RemarkFieldTarget.BD] = it }, { activeTarget = RemarkFieldTarget.BD }) { onUpdate(templates.copy(bd = it)) } }
+        item { TemplateFieldWithToken("TRBD", templates.trbd, "cust_rt_trbd", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.TRBD], { fieldSelections[RemarkFieldTarget.TRBD] = it }, { activeTarget = RemarkFieldTarget.TRBD }) { onUpdate(templates.copy(trbd = it)) } }
+        item { TemplateFieldWithToken("SD", templates.sd, "cust_rt_sd", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.SD], { fieldSelections[RemarkFieldTarget.SD] = it }, { activeTarget = RemarkFieldTarget.SD }) { onUpdate(templates.copy(sd = it)) } }
+        item { TemplateFieldWithToken("RO", templates.ro, "cust_rt_ro", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.RO], { fieldSelections[RemarkFieldTarget.RO] = it }, { activeTarget = RemarkFieldTarget.RO }) { onUpdate(templates.copy(ro = it)) } }
+        item { TemplateFieldWithToken("OP", templates.op, "cust_rt_op", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.OP], { fieldSelections[RemarkFieldTarget.OP] = it }, { activeTarget = RemarkFieldTarget.OP }) { onUpdate(templates.copy(op = it)) } }
+        item { TemplateFieldWithToken("FR", templates.fr, "cust_rt_fr", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.FR], { fieldSelections[RemarkFieldTarget.FR] = it }, { activeTarget = RemarkFieldTarget.FR }) { onUpdate(templates.copy(fr = it)) } }
         item {
-            TemplateFieldWithToken("TR + BD Merged", templates.trAndBdMerged, "cust_rt_merged", templates, customTokens, tokenContext, true, { activeTarget = RemarkFieldTarget.MERGED }) {
+            TemplateFieldWithToken("TR + BD Merged", templates.trAndBdMerged, "cust_rt_merged", templates, customTokens, tokenContext, true, fieldSelections[RemarkFieldTarget.MERGED], { fieldSelections[RemarkFieldTarget.MERGED] = it }, { activeTarget = RemarkFieldTarget.MERGED }) {
                 onUpdate(templates.copy(trAndBdMerged = it))
             }
         }
@@ -415,24 +438,35 @@ private fun TemplateFieldWithToken(
     customTokens: List<CustomTokenConfig>,
     tokenContext: TokenEvalContext?,
     disallowReasonRemarks: Boolean,
+    selection: TextRange? = null,
+    onSelectionChange: (TextRange) -> Unit = {},
     onFocused: () -> Unit = {},
     onChange: (String) -> Unit
 ) {
     val fieldIssues = remember(value, templates.customPlaceholders, customTokens, tokenContext) {
         validateRemarkTemplate(value, templates, customTokens, tokenContext)
     }
+    val safeSel = selection?.let {
+        TextRange(it.start.coerceIn(0, value.length), it.end.coerceIn(0, value.length))
+    } ?: TextRange(value.length)
+    val tfv = TextFieldValue(text = value, selection = safeSel)
+
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         OutlinedTextField(
-            value = value,
-            onValueChange = {
+            value = tfv,
+            onValueChange = { next ->
                 onFocused()
-                onChange(it)
+                onSelectionChange(next.selection)
+                if (next.text != value) {
+                    onChange(next.text)
+                }
             },
             label = { Text(label) },
             isError = fieldIssues.isNotEmpty(),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusEvent { fs -> if (fs.isFocused) onFocused() }
                 .testTag(tag)
         )
         fieldIssues.forEach { iss ->
@@ -447,7 +481,12 @@ private fun TemplateFieldWithToken(
                 tokens = customTokens,
                 tokenContext = tokenContext,
                 disallowReasonRemarks = disallowReasonRemarks,
-                onInsert = { ref -> onChange(if (value.isBlank()) ref else "$value $ref") }
+                onInsert = { ref ->
+                    onFocused()
+                    val (updated, newSel) = insertStringAtSelection(value, safeSel, ref)
+                    onSelectionChange(newSel)
+                    onChange(updated)
+                }
             )
         }
     }

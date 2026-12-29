@@ -426,7 +426,7 @@ fun buildRegisterBlocks(
                 "feederName" to feederName
             )
 
-            // Default mapping: Flag -> tripFlag, कारण -> bdReason / sdReason / roReason
+            // Default mapping: Flag -> tripFlag, Events Remark -> bdReason / sdReason / roReason
             val tripSeDef = tripSource?.seHHMM.orEmpty()
             val tripTakDef = when { slot.trbd != null -> "-"; slot.trip != null -> slot.trip!!.takHHMM; else -> "" }
             val tripDurDef = when { slot.trbd != null -> "-"; slot.trip != null -> minutesToHHMM(slot.trip!!.takMin - slot.trip!!.seMin); else -> "" }

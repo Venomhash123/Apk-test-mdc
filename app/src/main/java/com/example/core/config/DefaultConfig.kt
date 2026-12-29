@@ -159,7 +159,7 @@ object DefaultConfig {
         ),
         reason = ColumnRuleConfig(
             key = EventColumnKey.REASON,
-            label = "G · कारण (Reason)",
+            label = "G · Remark",
             required = false,
             allowedMode = ColumnAllowedMode.ANY,
             minLength = 0,

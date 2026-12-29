@@ -312,9 +312,17 @@ object BackupCodec {
 
     private fun parseRule(obj: JsonVal.Obj?, fallback: ColumnRuleConfig): ColumnRuleConfig {
         if (obj == null) return fallback
+        val rawLabel = obj.entries["label"]?.asStr()?.takeIf { it.isNotBlank() } ?: fallback.label
+        val migratedLabel = if (fallback.key == EventColumnKey.REASON &&
+            (rawLabel.equals("G · कारण (Reason)", ignoreCase = true) || rawLabel.equals("G · कारण", ignoreCase = true))
+        ) {
+            "G · Remark"
+        } else {
+            rawLabel
+        }
         return ColumnRuleConfig(
             key = fallback.key,
-            label = obj.entries["label"]?.asStr()?.takeIf { it.isNotBlank() } ?: fallback.label,
+            label = migratedLabel,
             required = obj.entries["required"]?.asBool() ?: fallback.required,
             allowedMode = obj.entries["allowedMode"]?.asStr()?.let { ColumnAllowedMode.fromRaw(it) } ?: fallback.allowedMode,
             minLength = obj.entries["minLength"]?.asInt() ?: fallback.minLength,
@@ -327,7 +335,8 @@ object BackupCodec {
             minNumber = obj.entries["minNumber"]?.asStr().orEmpty(),
             maxNumber = obj.entries["maxNumber"]?.asStr().orEmpty(),
             options = obj.entries["options"]?.asArr()?.items?.mapNotNull { it.asStr() }.orEmpty(),
-            requiredWithColumns = parseStringList(obj.entries["requiredWithColumns"]?.asArr())
+            requiredWithColumns = parseStringList(obj.entries["requiredWithColumns"]?.asArr()),
+            requiredWhenValues = parseStringList(obj.entries["requiredWhenValues"]?.asArr())
         )
     }
 
@@ -1406,6 +1415,7 @@ object BackupCodec {
         map["maxNumber"] = JsonVal.Str(rule.maxNumber)
         map["options"] = JsonVal.Arr(ArrayList(rule.options.map { JsonVal.Str(it) }))
         map["requiredWithColumns"] = JsonVal.Arr(ArrayList(rule.requiredWithColumns.map { JsonVal.Str(it) }))
+        map["requiredWhenValues"] = JsonVal.Arr(ArrayList(rule.requiredWhenValues.map { JsonVal.Str(it) }))
         return JsonVal.Obj(map)
     }
 

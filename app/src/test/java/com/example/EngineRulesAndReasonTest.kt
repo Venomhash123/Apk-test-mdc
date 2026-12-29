@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.example.core.config.DefaultConfig
 import com.example.core.engine.BackupCodec
 import com.example.core.engine.DefaultTokensCatalog
@@ -7,6 +9,9 @@ import com.example.core.engine.FormulaEngine
 import com.example.core.engine.PythonSyntaxChecker
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
+import com.example.ui.components.insertStringAtSelection
+import com.example.ui.components.insertTextAtCursor
+import com.example.ui.components.syncTextFieldValue
 import com.example.core.engine.build33KvReport
 import com.example.core.engine.buildRegisterBlocks
 import com.example.core.engine.evaluateWorkbook
@@ -281,5 +286,104 @@ class EngineRulesAndReasonTest {
         assertTrue(preview.payload.config.engineRules.rangeFormat.showDuration)
         assertEquals("dayMinutes - outageNoRo", preview.payload.config.engineRules.registerSubColumnRules["usefulSupply"]?.formula)
         assertEquals("24.00", preview.payload.config.engineRules.report33FieldRules["actualSupply"]?.staticValue)
+    }
+
+    @Test
+    fun `cursor-based token insertion inserts at cursor and replaces selection`() {
+        val mid = insertTextAtCursor(TextFieldValue("Hello world", TextRange(6)), "{tok}")
+        assertEquals("Hello {tok}world", mid.text)
+        assertEquals(TextRange(11), mid.selection)
+
+        val replaced = insertTextAtCursor(TextFieldValue("CB-{old}-OK", TextRange(3, 8)), "{cb}")
+        assertEquals("CB-{cb}-OK", replaced.text)
+        assertEquals(TextRange(7), replaced.selection)
+
+        val (startTxt, startSel) = insertStringAtSelection("end", TextRange(0), "{pre} ")
+        assertEquals("{pre} end", startTxt)
+        assertEquals(TextRange(6), startSel)
+
+        val kept = syncTextFieldValue(TextFieldValue("abc", TextRange(1)), "abc")
+        assertEquals(TextRange(1), kept.selection)
+
+        val reset = syncTextFieldValue(TextFieldValue("abc", TextRange(1)), "abcdef")
+        assertEquals(TextRange(6), reset.selection)
+    }
+
+    @Test
+    fun `events reason column defaults to Remark and migrates legacy backup label`() {
+        assertEquals("G · Remark", DefaultConfig.defaultColumnRules().reason.label)
+
+        val baseRules = DefaultConfig.defaultColumnRules()
+        val legacyPayload = BackupPayload(
+            exportedAt = "2026-12-28T00:00:00Z",
+            date = "28/12/2026",
+            mode = "R",
+            isDarkTheme = false,
+            events = emptyList(),
+            feeders = feeders,
+            config = DefaultConfig.create().copy(
+                columnRules = baseRules.copy(
+                    reason = baseRules.reason.copy(label = "G · कारण (Reason)")
+                )
+            ),
+            history = emptyList(),
+            askSaveHistory = true
+        )
+        val migratedJson = BackupCodec.exportBackup(legacyPayload, legacyPayload.exportedAt)
+        val migrated = BackupCodec.importBackup(migratedJson).getOrThrow()
+        assertEquals("G · Remark", migrated.payload.config.columnRules.reason.label)
+
+        val customPayload = legacyPayload.copy(
+            config = legacyPayload.config.copy(
+                columnRules = baseRules.copy(
+                    reason = baseRules.reason.copy(label = "G · Extra Note")
+                )
+            )
+        )
+        val customImported = BackupCodec.importBackup(
+            BackupCodec.exportBackup(customPayload, customPayload.exportedAt)
+        ).getOrThrow()
+        assertEquals("G · Extra Note", customImported.payload.config.columnRules.reason.label)
+    }
+
+    @Test
+    fun `requiredWhenValues filters cross-column dependencies and round trips in backup`() {
+        val baseRules = DefaultConfig.defaultColumnRules()
+        val config = DefaultConfig.create().copy(
+            columnRules = baseRules.copy(
+                type = baseRules.type.copy(
+                    requiredWithColumns = listOf("reason"),
+                    requiredWhenValues = listOf("BD", "trbd")
+                )
+            )
+        )
+        val rows = listOf(
+            EventRow(id = "e1", cbNo = "1", se = "0500", flag = "oc", tak = "0530", type = "TR", side = "D", reason = ""),
+            EventRow(id = "e2", cbNo = "1", se = "0600", flag = "ef", tak = "0630", type = "BD", side = "D", reason = ""),
+            EventRow(id = "e3", cbNo = "1", se = "0700", flag = "ef", tak = "0730", type = "TRBD", side = "D", reason = ""),
+            EventRow(id = "e4", cbNo = "1", se = "0800", flag = "ef", tak = "0830", type = "BD", side = "D", reason = "jumper cut")
+        )
+        val validated = validateEvents(rows, feeders, config)
+        assertTrue("TR should pass when only BD/TRBD require Remark", validated[0].isValid)
+        assertFalse("BD should fail when Remark is blank", validated[1].isValid)
+        assertTrue(validated[1].checkMessage.contains("BD"))
+        assertFalse("TRBD should fail case-insensitively when Remark is blank", validated[2].isValid)
+        assertTrue("BD with Remark filled should pass", validated[3].isValid)
+
+        val payload = BackupPayload(
+            exportedAt = "2026-12-28T00:00:00Z",
+            date = "28/12/2026",
+            mode = "R",
+            isDarkTheme = false,
+            events = rows,
+            feeders = feeders,
+            config = config,
+            history = emptyList(),
+            askSaveHistory = true
+        )
+        val imported = BackupCodec.importBackup(
+            BackupCodec.exportBackup(payload, payload.exportedAt)
+        ).getOrThrow()
+        assertEquals(listOf("BD", "trbd"), imported.payload.config.columnRules.type.requiredWhenValues)
     }
 }

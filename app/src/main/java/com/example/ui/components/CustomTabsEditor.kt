@@ -53,6 +53,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -902,9 +904,21 @@ private fun CustomTabButtonsSection(
                                 onUpdateButtons(tab.buttons.map { if (it.id == btn.id) it.copy(targetColumnId = chosen) else it })
                             }
                         )
+                        var fillField by remember(btn.id) {
+                            mutableStateOf(TextFieldValue(btn.fillValue, TextRange(btn.fillValue.length)))
+                        }
+                        val syncedFill = syncTextFieldValue(fillField, btn.fillValue)
+                        if (syncedFill !== fillField) {
+                            fillField = syncedFill
+                        }
                         OutlinedTextField(
-                            value = btn.fillValue,
-                            onValueChange = { v -> onUpdateButtons(tab.buttons.map { if (it.id == btn.id) it.copy(fillValue = v) else it }) },
+                            value = fillField,
+                            onValueChange = { fv ->
+                                fillField = fv
+                                if (fv.text != btn.fillValue) {
+                                    onUpdateButtons(tab.buttons.map { if (it.id == btn.id) it.copy(fillValue = fv.text) else it })
+                                }
+                            },
                             label = { Text("Fill value / {token}") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -913,7 +927,9 @@ private fun CustomTabButtonsSection(
                             tokens = customTokens,
                             tokenContext = tokenContext,
                             onInsert = { tok ->
-                                onUpdateButtons(tab.buttons.map { if (it.id == btn.id) it.copy(fillValue = it.fillValue + tok) else it })
+                                val inserted = insertTextAtCursor(fillField, tok)
+                                fillField = inserted
+                                onUpdateButtons(tab.buttons.map { if (it.id == btn.id) it.copy(fillValue = inserted.text) else it })
                             }
                         )
                     }

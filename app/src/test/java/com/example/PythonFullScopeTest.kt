@@ -457,5 +457,64 @@ class PythonFullScopeTest {
         assertTrue(methodSuggs.any { it.insertText.startsWith("strip") })
         assertTrue(methodSuggs.any { it.insertText.startsWith("startswith") })
     }
+
+    @Test
+    fun braceSetAndConditionalAssignmentDiagnostics_catchUserMistakes() {
+        val buggy = """
+            if isinstance({tokens['mLoad74']}, int):
+                Mload74 = {tokens['mLoad74']}
+            if isinstance({tokens['mLoad74']}, str):
+                Mload74 = {tokens['mLoad74']}.replace('Amp', '')
+            return f"Max Load - {Mload74}"
+        """.trimIndent()
+
+        val diags = PythonSyntaxChecker.check(buggy, selectedSources = listOf("tokens"))
+        assertTrue(
+            "Expected ERROR for .replace() on set literal, got: $diags",
+            diags.any { it.severity == PythonSyntaxChecker.Severity.ERROR && it.message.contains("replace") }
+        )
+        assertTrue(
+            "Expected WARNING for isinstance({...}, int/str), got: $diags",
+            diags.any { it.severity == PythonSyntaxChecker.Severity.WARNING && it.message.contains("isinstance") }
+        )
+        assertTrue(
+            "Expected WARNING for conditional-only Mload74, got: $diags",
+            diags.any { it.severity == PythonSyntaxChecker.Severity.WARNING && it.message.contains("Mload74") && it.message.contains("if") }
+        )
+
+        // Properly fixed version with default init and no stray { } outside f-string must have 0 diagnostics and evaluate cleanly
+        val fixed = """
+            tokens = {"mLoad74": "120Amp"}
+            Mload74 = ""
+            if isinstance(tokens['mLoad74'], int):
+                Mload74 = tokens['mLoad74']
+            if isinstance(tokens['mLoad74'], str):
+                Mload74 = tokens['mLoad74'].replace('Amp', '')
+            return f"Max Load - {Mload74}"
+        """.trimIndent()
+        assertCleanSyntax(fixed, sources = listOf("tokens"))
+        assertEquals("Max Load - 120", eval(fixed))
+
+        // Definite assignment across if/else or returning else must also be clean
+        val ifElseDefinite = """
+            flag = True
+            if flag:
+                val = "A"
+            else:
+                val = "B"
+            return val
+        """.trimIndent()
+        assertCleanSyntax(ifElseDefinite)
+
+        val elseReturns = """
+            flag = True
+            if flag:
+                val = "A"
+            else:
+                return "ERR"
+            return val
+        """.trimIndent()
+        assertCleanSyntax(elseReturns)
+    }
 }
 

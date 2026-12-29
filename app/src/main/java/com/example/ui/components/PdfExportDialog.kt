@@ -44,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
@@ -76,8 +78,8 @@ fun PdfExportDialog(
     val extra = LocalToolkitColors.current
     var busy by remember { mutableStateOf(false) }
     var pendingSaveKind by remember { mutableStateOf<PdfKind?>(null) }
-    var registerTitleTpl by remember { mutableStateOf("") }
-    var report33TitleTpl by remember { mutableStateOf("") }
+    var registerTitleTpl by remember { mutableStateOf(TextFieldValue("")) }
+    var report33TitleTpl by remember { mutableStateOf(TextFieldValue("")) }
     var pendingWarningIssues by remember { mutableStateOf<List<TokenIssue>?>(null) }
     var pendingWarningAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -164,7 +166,7 @@ fun PdfExportDialog(
                                     blocks = state.registerBlocks,
                                     feeders = state.feeders,
                                     output = out,
-                                    titleOverride = resolveTitle(registerTitleTpl),
+                                    titleOverride = resolveTitle(registerTitleTpl.text),
                                     registerHeaders = state.config.registerHeaders,
                                     customRegisterColumns = state.config.customRegisterColumns,
                                     layout = state.config.registerLayout,
@@ -175,7 +177,7 @@ fun PdfExportDialog(
                                     rows = state.report33Rows,
                                     headers = state.config.report33Headers,
                                     output = out,
-                                    titleOverride = resolveTitle(report33TitleTpl),
+                                    titleOverride = resolveTitle(report33TitleTpl.text),
                                     extraColumns = state.config.report33ExtraColumns,
                                     layout = state.config.report33Layout,
                                     summaryText = resolveSummary(state.config.report33Layout)
@@ -213,7 +215,7 @@ fun PdfExportDialog(
                             date = state.date,
                             blocks = state.registerBlocks,
                             feeders = state.feeders,
-                            titleOverride = resolveTitle(registerTitleTpl),
+                            titleOverride = resolveTitle(registerTitleTpl.text),
                             registerHeaders = state.config.registerHeaders,
                             customRegisterColumns = state.config.customRegisterColumns,
                             layout = state.config.registerLayout,
@@ -224,7 +226,7 @@ fun PdfExportDialog(
                             date = state.date,
                             rows = state.report33Rows,
                             headers = state.config.report33Headers,
-                            titleOverride = resolveTitle(report33TitleTpl),
+                            titleOverride = resolveTitle(report33TitleTpl.text),
                             extraColumns = state.config.report33ExtraColumns,
                             layout = state.config.report33Layout,
                             summaryText = resolveSummary(state.config.report33Layout)
@@ -307,12 +309,12 @@ fun PdfExportDialog(
                     saveTag = "pdf_register_save_button",
                     shareTag = "pdf_register_share_button",
                     onSave = {
-                        guardAction(PdfKind.REGISTER, registerTitleTpl) {
+                        guardAction(PdfKind.REGISTER, registerTitleTpl.text) {
                             pendingSaveKind = PdfKind.REGISTER
                             saveLauncher.launch(PdfLayoutModel.registerPdfFileName(state.date))
                         }
                     },
-                    onShare = { guardAction(PdfKind.REGISTER, registerTitleTpl) { sharePdf(PdfKind.REGISTER) } }
+                    onShare = { guardAction(PdfKind.REGISTER, registerTitleTpl.text) { sharePdf(PdfKind.REGISTER) } }
                 )
 
                 if (tokenContext != null && state.config.customTokens.isNotEmpty()) {
@@ -332,7 +334,7 @@ fun PdfExportDialog(
                             tokens = state.config.customTokens,
                             tokenContext = tokenContext,
                             label = "Token",
-                            onInsert = { ref -> registerTitleTpl = if (registerTitleTpl.isBlank()) ref else "$registerTitleTpl $ref" }
+                            onInsert = { ref -> registerTitleTpl = insertTextAtCursor(registerTitleTpl, ref) }
                         )
                     }
                 }
@@ -345,12 +347,12 @@ fun PdfExportDialog(
                     saveTag = "pdf_report33_save_button",
                     shareTag = "pdf_report33_share_button",
                     onSave = {
-                        guardAction(PdfKind.REPORT_33, report33TitleTpl) {
+                        guardAction(PdfKind.REPORT_33, report33TitleTpl.text) {
                             pendingSaveKind = PdfKind.REPORT_33
                             saveLauncher.launch(PdfLayoutModel.report33PdfFileName(state.date))
                         }
                     },
-                    onShare = { guardAction(PdfKind.REPORT_33, report33TitleTpl) { sharePdf(PdfKind.REPORT_33) } }
+                    onShare = { guardAction(PdfKind.REPORT_33, report33TitleTpl.text) { sharePdf(PdfKind.REPORT_33) } }
                 )
 
                 if (tokenContext != null && state.config.customTokens.isNotEmpty()) {
@@ -370,7 +372,7 @@ fun PdfExportDialog(
                             tokens = state.config.customTokens,
                             tokenContext = tokenContext,
                             label = "Token",
-                            onInsert = { ref -> report33TitleTpl = if (report33TitleTpl.isBlank()) ref else "$report33TitleTpl $ref" }
+                            onInsert = { ref -> report33TitleTpl = insertTextAtCursor(report33TitleTpl, ref) }
                         )
                     }
                 }

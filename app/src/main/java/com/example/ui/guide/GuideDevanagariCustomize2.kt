@@ -181,7 +181,7 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                     ),
                     DevOptionDetail(
                         "events — प्रकार: list[dict] (Unique Key: evCbNo)",
-                        "Exact Keys: evCbNo, se, flag, tak, type, side, evReason, jackBusCb, dur, evRemark। ('evReason' Events की कारण कॉलम की unique key है।)",
+                        "Exact Keys: evCbNo, se, flag, tak, type, side, evReason, jackBusCb, dur, evRemark। ('evReason' Events के Remark कॉलम की unique key है।)",
                         "return str(len([e for e in events if e['type'] == 'TR']))"
                     ),
                     DevOptionDetail(

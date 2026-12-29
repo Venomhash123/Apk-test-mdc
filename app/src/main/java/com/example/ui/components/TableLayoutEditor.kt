@@ -54,7 +54,7 @@ private val EVENTS_LAYOUT_COLS = listOf(
     "tak" to "D · Tak",
     "type" to "E · Type",
     "side" to "F · Side",
-    "reason" to "G · कारण",
+    "reason" to "G · Remark",
     "jackBusCb" to "H · Jack Bus CB",
     "check" to "I · Check",
     "actions" to "Actions"

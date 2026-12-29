@@ -63,6 +63,7 @@ import com.example.core.model.DropdownOptionItem
 import com.example.core.model.EngineRulesConfig
 import com.example.core.model.EventColumnKey
 import com.example.core.model.EventRow
+import com.example.core.model.FeederRow
 import com.example.core.model.ManualInputType
 import com.example.core.model.RemarksTemplateConfig
 import com.example.ui.theme.JetBrainsMonoFont
@@ -269,13 +270,33 @@ private enum class RulesSubTab(val label: String, val tag: String) {
     REPORT33("33kV Calc", "rules_tab_r33_calc")
 }
 
+private fun dropdownValuesForColumn(
+    rule: ColumnRuleConfig,
+    dropdowns: DropdownConfig,
+    feeders: List<FeederRow>
+): List<String> {
+    val builtIn = when (rule.key) {
+        EventColumnKey.FLAG -> dropdowns.flag.map { it.code.trim() }
+        EventColumnKey.TYPE -> dropdowns.type.map { it.code.trim() }
+        EventColumnKey.SIDE -> dropdowns.side.map { it.code.trim() }
+        EventColumnKey.CB_NO -> feeders.map { it.cbNo.trim() }
+        EventColumnKey.JACK_BUS_CB -> feeders.filter { it.isJackBus.equals("Y", ignoreCase = true) }.map { it.cbNo.trim() }
+        else -> emptyList()
+    }
+    return (builtIn + rule.options.map { it.trim() })
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColumnRulesEditor(
     rules: ColumnRulesConfig,
     onUpdate: (ColumnRulesConfig) -> Unit,
     engineRules: EngineRulesConfig = EngineRulesConfig(),
-    onUpdateEngineRules: (EngineRulesConfig) -> Unit = {}
+    onUpdateEngineRules: (EngineRulesConfig) -> Unit = {},
+    dropdowns: DropdownConfig = DefaultConfig.defaultDropdowns(),
+    feeders: List<FeederRow> = emptyList()
 ) {
     val extra = LocalToolkitColors.current
     var activeSubTab by remember { mutableStateOf(RulesSubTab.COLUMNS) }
@@ -502,6 +523,17 @@ fun ColumnRulesEditor(
             }
 
             item {
+                val triggerOptions = remember(activeRule.key, activeRule.options, dropdowns, feeders) {
+                    dropdownValuesForColumn(activeRule, dropdowns, feeders)
+                }
+                val staleSelected = remember(activeRule.requiredWhenValues, triggerOptions) {
+                    activeRule.requiredWhenValues.filter { saved ->
+                        saved.isNotBlank() && triggerOptions.none { it.equals(saved.trim(), ignoreCase = true) }
+                    }
+                }
+                val allDisplayTriggerOptions = remember(triggerOptions, staleSelected) {
+                    triggerOptions + staleSelected
+                }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -513,7 +545,7 @@ fun ColumnRulesEditor(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Agar \"${activeRule.key.key}\" me data ho to ye columns zaroori hon:",
+                            text = "Agar \"${activeRule.label}\" me data ho to ye columns zaroori hon:",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -523,6 +555,76 @@ fun ColumnRulesEditor(
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (allDisplayTriggerOptions.isNotEmpty()) {
+                            HorizontalDivider(color = extra.gridBorder.copy(alpha = 0.6f))
+                            Text(
+                                text = "Trigger dropdown values (kis value par check lage?):",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Any chunein to sabhi current + future dropdown values auto-sync rahenge. Ya single / multiple options select karein.",
+                                fontSize = 9.5.sp,
+                                lineHeight = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = activeRule.requiredWhenValues.isEmpty(),
+                                    onClick = { saveRule(activeRule.copy(requiredWhenValues = emptyList())) },
+                                    label = { Text("Any (All auto-sync)", fontSize = 10.sp) },
+                                    modifier = Modifier.testTag("cust_rule_when_any_${activeRule.key.key}")
+                                )
+                                if (triggerOptions.size > 1) {
+                                    val allSelected = triggerOptions.isNotEmpty() && triggerOptions.all { opt ->
+                                        activeRule.requiredWhenValues.any { it.equals(opt, ignoreCase = true) }
+                                    }
+                                    FilterChip(
+                                        selected = allSelected,
+                                        onClick = {
+                                            val next = if (allSelected) emptyList() else triggerOptions
+                                            saveRule(activeRule.copy(requiredWhenValues = next))
+                                        },
+                                        label = { Text("Select All (${triggerOptions.size})", fontSize = 10.sp) },
+                                        modifier = Modifier.testTag("cust_rule_when_all_${activeRule.key.key}")
+                                    )
+                                }
+                                allDisplayTriggerOptions.forEach { opt ->
+                                    val isSel = activeRule.requiredWhenValues.any { it.equals(opt, ignoreCase = true) }
+                                    val isStale = staleSelected.any { it.equals(opt, ignoreCase = true) }
+                                    FilterChip(
+                                        selected = isSel,
+                                        onClick = {
+                                            val nextVals = if (isSel) {
+                                                activeRule.requiredWhenValues.filterNot { it.equals(opt, ignoreCase = true) }
+                                            } else {
+                                                activeRule.requiredWhenValues + opt
+                                            }
+                                            saveRule(activeRule.copy(requiredWhenValues = nextVals))
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (isStale) "$opt (removed)" else opt,
+                                                fontFamily = JetBrainsMonoFont,
+                                                fontSize = 10.sp
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("cust_rule_when_${activeRule.key.key}_${opt.lowercase()}")
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = extra.gridBorder.copy(alpha = 0.6f))
+                            Text(
+                                text = "Tab ye columns zaroori hon:",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)

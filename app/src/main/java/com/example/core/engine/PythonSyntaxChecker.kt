@@ -964,7 +964,20 @@ object PythonSyntaxChecker {
         }
 
         val reportedUndefined = HashSet<String>()
+        val reportedConditional = HashSet<String>()
+        val conditionalAssigned = HashMap<String, Int>()
         val sourceNames = setOf("register", "report33", "events", "feeders", "tabs", "tokens", "remarks", "meta")
+
+        val nonSetMethods = setOf(
+            "replace", "strip", "lstrip", "rstrip", "split", "rsplit", "splitlines",
+            "upper", "lower", "casefold", "title", "capitalize", "swapcase",
+            "find", "rfind", "index", "rindex", "startswith", "endswith",
+            "removeprefix", "removesuffix", "zfill", "join", "format",
+            "partition", "rpartition", "count",
+            "isdigit", "isdecimal", "isalpha", "isalnum", "isspace", "islower", "isupper", "isnumeric", "istitle",
+            "append", "extend", "insert", "reverse", "sort",
+            "get", "setdefault", "keys", "values", "items", "popitem", "fromkeys"
+        )
 
         fun findColumnOnLine(lineNo: Int, token: String): Int {
             val raw = lines.getOrNull(lineNo - 1) ?: return 1
@@ -972,7 +985,28 @@ object PythonSyntaxChecker {
             return if (idx != null) idx + 1 else 1
         }
 
+        fun findBraceColumnOnLine(lineNo: Int): Int {
+            val raw = lines.getOrNull(lineNo - 1) ?: return 1
+            val idx = stripInlineComment(raw).indexOf('{')
+            return if (idx >= 0) idx + 1 else 1
+        }
+
         fun warnUndefined(name: String, lineNo: Int) {
+            val condLine = conditionalAssigned[name]
+            if (condLine != null) {
+                if (reportedConditional.add(name)) {
+                    diags.add(
+                        Diagnostic(
+                            line = lineNo,
+                            column = findColumnOnLine(lineNo, name),
+                            severity = Severity.WARNING,
+                            message = "Variable '$name' sirf 'if' block (line $condLine) me define hua hai — condition false hone par 'defined nahi hai' error aayega.",
+                            hint = "Pehle default value set karein (jaise: $name = \"\") ya 'else:' branch me '$name' define karein."
+                        )
+                    )
+                }
+                return
+            }
             if (hasSourceFilter && reportedUndefined.add(name)) {
                 val col = findColumnOnLine(lineNo, name)
                 val hint = if (name.lowercase() in sourceNames) {
@@ -1041,10 +1075,26 @@ object PythonSyntaxChecker {
                         is SeqElem.Star -> walkExpr(el.expr, scope, lineNo)
                     }
                 }
-                is PyExpr.SetLit -> expr.elements.forEach { el ->
-                    when (el) {
-                        is SeqElem.Item -> walkExpr(el.expr, scope, lineNo)
-                        is SeqElem.Star -> walkExpr(el.expr, scope, lineNo)
+                is PyExpr.SetLit -> {
+                    if (expr.elements.size == 1) {
+                        val only = (expr.elements[0] as? SeqElem.Item)?.expr
+                        if (only is PyExpr.Index || only is PyExpr.Call || only is PyExpr.Attr) {
+                            diags.add(
+                                Diagnostic(
+                                    line = lineNo,
+                                    column = findBraceColumnOnLine(lineNo),
+                                    severity = Severity.WARNING,
+                                    message = "Code me '{...}' sirf f\"...\" string ke andar value nikalne ke liye hota hai — bahar '{...}' likhne se Python 'set' ban jata hai.",
+                                    hint = "'{ }' hata kar seedha expression likhein (jaise: tokens['key'])."
+                                )
+                            )
+                        }
+                    }
+                    expr.elements.forEach { el ->
+                        when (el) {
+                            is SeqElem.Item -> walkExpr(el.expr, scope, lineNo)
+                            is SeqElem.Star -> walkExpr(el.expr, scope, lineNo)
+                        }
                     }
                 }
                 is PyExpr.DictLit -> {
@@ -1140,47 +1190,30 @@ object PythonSyntaxChecker {
                     walkExpr(expr.elseExpr, scope, lineNo)
                 }
                 is PyExpr.Call -> {
-                    // Catch accidental template-brace syntax like `{tokens['x']}.replace(...)`
-                    val calleeExpr = expr.callee
-                    if (calleeExpr is PyExpr.Attr && calleeExpr.obj is PyExpr.SetLit) {
-                        val validSetMethods = setOf(
-                            "add", "clear", "copy", "difference", "difference_update", "discard",
-                            "intersection", "intersection_update", "isdisjoint", "issubset",
-                            "issuperset", "pop", "remove", "symmetric_difference",
-                            "symmetric_difference_update", "union", "update"
-                        )
-                        if (calleeExpr.name !in validSetMethods) {
-                            diags.add(
-                                Diagnostic(
-                                    line = lineNo,
-                                    column = findColumnOnLine(lineNo, calleeExpr.name),
-                                    severity = Severity.ERROR,
-                                    message = "'{...}' Python me set hai — '.${calleeExpr.name}()' set par nahi chalta.",
-                                    hint = "Braces '{}' hata kar seedha expression likhein (e.g. tokens['key'].${calleeExpr.name}(...))."
-                                )
+                    if (expr.callee is PyExpr.Attr && expr.callee.obj is PyExpr.SetLit && expr.callee.name in nonSetMethods) {
+                        diags.add(
+                            Diagnostic(
+                                line = lineNo,
+                                column = findColumnOnLine(lineNo, expr.callee.name),
+                                severity = Severity.ERROR,
+                                message = "Set literal '{...}' par '.${expr.callee.name}()' method nahi chalta (AttributeError).",
+                                hint = "Agar string/dict/list value chahiye to '{ }' hata kar seedha variable ya tokens['key'] likhein."
                             )
-                        }
+                        )
                     }
-                    // Catch accidental template-brace syntax like `isinstance({tokens['x']}, int)`
-                    if (calleeExpr is PyExpr.Var && calleeExpr.name == "isinstance" && expr.args.size >= 2) {
+                    if (expr.callee is PyExpr.Var && expr.callee.name == "isinstance" && expr.args.size >= 2) {
                         val firstArg = (expr.args[0] as? PyCallArg.Positional)?.expr
-                        val secondArg = (expr.args[1] as? PyCallArg.Positional)?.expr
-                        if (firstArg is PyExpr.SetLit && firstArg.elements.size == 1 && secondArg != null) {
-                            val checkedTypes = when (secondArg) {
-                                is PyExpr.Var -> listOf(secondArg.name)
-                                is PyExpr.TupleLit -> secondArg.elements.mapNotNull {
-                                    ((it as? SeqElem.Item)?.expr as? PyExpr.Var)?.name
-                                }
-                                else -> emptyList()
-                            }
-                            if (checkedTypes.isNotEmpty() && checkedTypes.none { it == "set" || it == "frozenset" }) {
+                        if (firstArg is PyExpr.SetLit) {
+                            val typeArg = (expr.args[1] as? PyCallArg.Positional)?.expr
+                            val targetTypeName = (typeArg as? PyExpr.Var)?.name
+                            if (targetTypeName != null && targetTypeName != "set" && targetTypeName != "frozenset") {
                                 diags.add(
                                     Diagnostic(
                                         line = lineNo,
-                                        column = findColumnOnLine(lineNo, "isinstance"),
+                                        column = findBraceColumnOnLine(lineNo),
                                         severity = Severity.WARNING,
-                                        message = "'{...}' Python me set banata hai, value nahi — isinstance({x}, ${checkedTypes.joinToString("/")}) False dega.",
-                                        hint = "f-string ke bahar '{}' na lagayein; seedha expression likhein (e.g. isinstance(tokens['key'], ${checkedTypes.first()}))."
+                                        message = "isinstance({...}, $targetTypeName) hamesha False hoga kyunki '{...}' ek Python 'set' hai, '$targetTypeName' nahi.",
+                                        hint = "Condition me '{ }' hata kar seedha tokens['key'] ya variable likhein."
                                     )
                                 )
                             }
@@ -1233,6 +1266,17 @@ object PythonSyntaxChecker {
             }
         }
 
+        fun blockAlwaysTerminates(body: List<PyStmt>): Boolean {
+            val last = body.lastOrNull() ?: return false
+            return when (last) {
+                is PyStmt.ReturnStmt, is PyStmt.RaiseStmt, is PyStmt.BreakStmt, is PyStmt.ContinueStmt -> true
+                is PyStmt.IfStmt -> last.elseBody.isNotEmpty() &&
+                    last.branches.all { blockAlwaysTerminates(it.second) } &&
+                    blockAlwaysTerminates(last.elseBody)
+                else -> false
+            }
+        }
+
         fun walkBlock(body: List<PyStmt>, scope: MutableSet<String>, inLoop: Boolean, inFunc: Boolean) {
             for (st in body) {
                 when (st) {
@@ -1248,11 +1292,39 @@ object PythonSyntaxChecker {
                         }
                     }
                     is PyStmt.IfStmt -> {
+                        val fallingBranchDefs = ArrayList<Set<String>>()
+                        val allNewDefs = HashSet<String>()
                         st.branches.forEach { (cond, branchBody) ->
                             walkExpr(cond, scope, st.line)
-                            walkBlock(branchBody, scope, inLoop, inFunc)
+                            val branchScope = scope.toMutableSet()
+                            walkBlock(branchBody, branchScope, inLoop, inFunc)
+                            val added = branchScope - scope
+                            allNewDefs.addAll(added)
+                            if (!blockAlwaysTerminates(branchBody)) {
+                                fallingBranchDefs.add(added)
+                            }
                         }
-                        if (st.elseBody.isNotEmpty()) walkBlock(st.elseBody, scope, inLoop, inFunc)
+                        val hasElse = st.elseBody.isNotEmpty()
+                        if (hasElse) {
+                            val elseScope = scope.toMutableSet()
+                            walkBlock(st.elseBody, elseScope, inLoop, inFunc)
+                            val added = elseScope - scope
+                            allNewDefs.addAll(added)
+                            if (!blockAlwaysTerminates(st.elseBody)) {
+                                fallingBranchDefs.add(added)
+                            }
+                        }
+                        if (hasElse && fallingBranchDefs.isNotEmpty()) {
+                            val definite = fallingBranchDefs.reduce { acc, next -> acc intersect next }
+                            scope.addAll(definite)
+                            (allNewDefs - definite).forEach { nm ->
+                                if (nm !in scope) conditionalAssigned.putIfAbsent(nm, st.line)
+                            }
+                        } else if (!hasElse) {
+                            allNewDefs.forEach { nm ->
+                                if (nm !in scope) conditionalAssigned.putIfAbsent(nm, st.line)
+                            }
+                        }
                     }
                     is PyStmt.ForStmt -> {
                         walkExpr(st.iterable, scope, st.line)

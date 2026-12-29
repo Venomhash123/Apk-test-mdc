@@ -34,8 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.HealthInspector
@@ -324,12 +326,22 @@ fun RemarksCustomRulesSection(
                                 )
                             }
                         }
+                        var ruleTplField by remember(rule.id) {
+                            mutableStateOf(TextFieldValue(rule.template, TextRange(rule.template.length)))
+                        }
+                        val syncedRuleTplField = syncTextFieldValue(ruleTplField, rule.template)
+                        if (syncedRuleTplField !== ruleTplField) {
+                            ruleTplField = syncedRuleTplField
+                        }
                         OutlinedTextField(
-                            value = rule.template,
-                            onValueChange = { v ->
-                                val next = templates.customRules.toMutableList()
-                                next[idx] = rule.copy(template = v)
-                                onUpdate(templates.copy(customRules = next))
+                            value = ruleTplField,
+                            onValueChange = { fv ->
+                                ruleTplField = fv
+                                if (fv.text != rule.template) {
+                                    val next = templates.customRules.toMutableList()
+                                    next[idx] = rule.copy(template = fv.text)
+                                    onUpdate(templates.copy(customRules = next))
+                                }
                             },
                             label = { Text("Result template") },
                             singleLine = true,
@@ -341,9 +353,10 @@ fun RemarksCustomRulesSection(
                                 tokenContext = tokenContext,
                                 disallowReasonRemarks = true,
                                 onInsert = { ref ->
+                                    val inserted = insertTextAtCursor(ruleTplField, ref)
+                                    ruleTplField = inserted
                                     val next = templates.customRules.toMutableList()
-                                    val cur = rule.template
-                                    next[idx] = rule.copy(template = if (cur.isBlank()) ref else "$cur $ref")
+                                    next[idx] = rule.copy(template = inserted.text)
                                     onUpdate(templates.copy(customRules = next))
                                 }
                             )

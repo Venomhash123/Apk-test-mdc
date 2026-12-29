@@ -60,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,6 +127,7 @@ fun ExcelFillDialog(
     var analysis by remember { mutableStateOf<SheetAnalysis?>(null) }
     var mapping by remember { mutableStateOf(ColumnMapping()) }
     var tokenMappingRows by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    val tokenRowSelections = remember { androidx.compose.runtime.mutableStateMapOf<Int, TextRange>() }
     var outputFileName by remember { mutableStateOf("") }
     var pendingWarningIssues by remember { mutableStateOf<List<TokenIssue>?>(null) }
     var pendingWarningAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -657,11 +660,17 @@ fun ExcelFillDialog(
                                                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFont),
                                                     modifier = Modifier.width(68.dp).testTag("excel_token_cell_$idx")
                                                 )
+                                                val safeExprSel = tokenRowSelections[idx]?.let {
+                                                    TextRange(it.start.coerceIn(0, expr.length), it.end.coerceIn(0, expr.length))
+                                                } ?: TextRange(expr.length)
                                                 OutlinedTextField(
-                                                    value = expr,
-                                                    onValueChange = { v ->
-                                                        tokenMappingRows = tokenMappingRows.toMutableList().also {
-                                                            it[idx] = cellAddr to v
+                                                    value = TextFieldValue(expr, safeExprSel),
+                                                    onValueChange = { fv ->
+                                                        tokenRowSelections[idx] = fv.selection
+                                                        if (fv.text != expr) {
+                                                            tokenMappingRows = tokenMappingRows.toMutableList().also {
+                                                                it[idx] = cellAddr to fv.text
+                                                            }
                                                         }
                                                     },
                                                     label = { Text("Token", fontSize = 9.5.sp) },
@@ -673,6 +682,7 @@ fun ExcelFillDialog(
                                                 IconButton(
                                                     onClick = {
                                                         tokenMappingRows = tokenMappingRows.toMutableList().also { it.removeAt(idx) }
+                                                        tokenRowSelections.clear()
                                                     },
                                                     modifier = Modifier.testTag("excel_remove_token_cell_$idx")
                                                 ) {
@@ -688,8 +698,10 @@ fun ExcelFillDialog(
                                                 tokens = state.config.customTokens,
                                                 tokenContext = tokenContext,
                                                 onInsert = { inserted ->
+                                                    val (updated, newSel) = insertStringAtSelection(expr, tokenRowSelections[idx], inserted)
+                                                    tokenRowSelections[idx] = newSel
                                                     tokenMappingRows = tokenMappingRows.toMutableList().also {
-                                                        it[idx] = cellAddr to (expr + inserted)
+                                                        it[idx] = cellAddr to updated
                                                     }
                                                 },
                                                 label = "Insert token"

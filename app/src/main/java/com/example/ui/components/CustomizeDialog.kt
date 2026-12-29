@@ -293,7 +293,9 @@ fun CustomizeDialog(
                         rules = config.columnRules,
                         onUpdate = onUpdateColumnRules,
                         engineRules = config.engineRules,
-                        onUpdateEngineRules = onUpdateEngineRules
+                        onUpdateEngineRules = onUpdateEngineRules,
+                        dropdowns = config.dropdowns,
+                        feeders = feeders
                     )
                     CustomizeTab.REMARKS -> RemarksTemplatesEditor(
                         templates = config.remarksTemplates,

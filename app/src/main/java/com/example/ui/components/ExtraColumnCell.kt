@@ -27,10 +27,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -60,7 +62,9 @@ fun ExtraColumnTableCell(
     isEditing: Boolean,
     onStartEdit: () -> Unit,
     onStopEdit: () -> Unit,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
+    selection: TextRange? = null,
+    onSelectionChange: ((TextRange) -> Unit)? = null
 ) {
     val extra = LocalToolkitColors.current
     val useMono = column.kind == ExtraColKind.NUMBER ||
@@ -202,15 +206,26 @@ fun ExtraColumnTableCell(
                         .padding(horizontal = cellPad),
                     contentAlignment = Alignment.CenterStart
                 ) {
+                    val safeSel = selection?.let {
+                        TextRange(it.start.coerceIn(0, value.length), it.end.coerceIn(0, value.length))
+                    } ?: TextRange(value.length)
                     BasicTextField(
-                        value = value,
-                        onValueChange = { raw ->
+                        value = TextFieldValue(text = value, selection = safeSel),
+                        onValueChange = { fv ->
                             val filtered = if (column.kind == ExtraColKind.TIME) {
-                                raw.filter { it.isDigit() }.take(4)
+                                fv.text.filter { it.isDigit() }.take(4)
                             } else {
-                                raw
+                                fv.text
                             }
-                            onValueChange(filtered)
+                            onSelectionChange?.invoke(
+                                TextRange(
+                                    fv.selection.start.coerceIn(0, filtered.length),
+                                    fv.selection.end.coerceIn(0, filtered.length)
+                                )
+                            )
+                            if (filtered != value) {
+                                onValueChange(filtered)
+                            }
                         },
                         singleLine = true,
                         textStyle = TextStyle(

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -26,6 +27,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -54,6 +60,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +93,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
@@ -153,39 +161,55 @@ object PythonEditorUtils {
         return text.length
     }
 
+    internal fun computeEnterAutoIndent(textBeforeNewline: String): String {
+        val lastNl = textBeforeNewline.lastIndexOf('\n')
+        val prevLineBeforeCursor = if (lastNl < 0) textBeforeNewline else textBeforeNewline.substring(lastNl + 1)
+        val baseIndent = prevLineBeforeCursor.takeWhile { it == ' ' }
+        val codeOnly = stripTrailingComment(prevLineBeforeCursor).trim()
+        return when {
+            codeOnly.endsWith(":") -> baseIndent + TAB
+            DEDENT_AFTER_KW_RX.containsMatchIn(codeOnly) && baseIndent.length >= 4 -> baseIndent.dropLast(4)
+            else -> baseIndent
+        }
+    }
+
+    internal fun computeSmartBackspaceExtraSpaces(origTextBeforeDeletedEnd: String): Int {
+        if (origTextBeforeDeletedEnd.isEmpty() || origTextBeforeDeletedEnd.last() != ' ') return 0
+        val delPos = origTextBeforeDeletedEnd.length - 1
+        val lineStart = origTextBeforeDeletedEnd.lastIndexOf('\n', (delPos - 1).coerceAtLeast(0))
+            .let { if (delPos == 0) 0 else if (it < 0) 0 else it + 1 }
+        val beforeDel = origTextBeforeDeletedEnd.substring(lineStart, delPos + 1)
+        if (!beforeDel.all { it == ' ' } || beforeDel.length <= 1) return 0
+        val removeCount = ((beforeDel.length - 1) % 4) + 1
+        return (removeCount - 1).coerceAtLeast(0)
+    }
+
     /**
      * Handles smart Python auto-indent on Enter, smart 4-space Backspace dedent,
-     * and unicode/tab normalization on typing or paste.
+     * and unicode/tab normalization on typing or paste while preserving active IME composition.
      */
     fun applyAutoIndentOnEdit(old: TextFieldValue, rawNew: TextFieldValue): TextFieldValue {
-        val rawText = rawNew.text
-        val needsNorm = rawText.indexOf('\t') >= 0 || UNICODE_SPACE_RX.containsMatchIn(rawText)
+        val needsNorm = rawNew.text.indexOf('\t') >= 0 || UNICODE_SPACE_RX.containsMatchIn(rawNew.text)
         val newVal = if (needsNorm) {
-            fun normalizedOffset(origOffset: Int): Int {
-                val safe = origOffset.coerceIn(0, rawText.length)
-                var extra = 0
-                for (i in 0 until safe) {
-                    if (rawText[i] == '\t') extra += TAB.length - 1
-                }
-                return safe + extra
+            val normalizedText = normalizeSpaces(rawNew.text)
+            val addedByNorm = normalizedText.length - rawNew.text.length
+            val nextComp = rawNew.composition?.let { c ->
+                TextRange(c.start.coerceIn(0, normalizedText.length), c.end.coerceIn(0, normalizedText.length))
             }
-            val normalizedText = normalizeSpaces(rawText)
             rawNew.copy(
                 text = normalizedText,
                 selection = TextRange(
-                    normalizedOffset(rawNew.selection.start).coerceIn(0, normalizedText.length),
-                    normalizedOffset(rawNew.selection.end).coerceIn(0, normalizedText.length)
+                    (rawNew.selection.start + addedByNorm).coerceIn(0, normalizedText.length),
+                    (rawNew.selection.end + addedByNorm).coerceIn(0, normalizedText.length)
                 ),
-                composition = null
+                composition = nextComp
             )
         } else {
             rawNew
         }
 
-        // Never rewrite text or drop the composing span while the IME is actively composing a word
-        if (newVal.composition != null) {
-            return newVal
-        }
+        // Never rewrite text while Android IME holds an active composing span
+        if (newVal.composition != null) return newVal
 
         val oldT = old.text
         val newT = newVal.text
@@ -204,20 +228,7 @@ object PythonEditorUtils {
                 newT.length == oldT.length + 1 &&
                 newT[insPos] == '\n'
             if (replacedSelectionWithNewline || simpleSingleInsert) {
-                val prevLineStart = if (insPos == 0) 0 else {
-                    val idx = newT.lastIndexOf('\n', insPos - 1)
-                    if (idx < 0) 0 else idx + 1
-                }
-                val prevLineBeforeCursor = newT.substring(prevLineStart, insPos)
-                val baseIndent = prevLineBeforeCursor.takeWhile { it == ' ' }
-                val codeOnly = stripTrailingComment(prevLineBeforeCursor).trim()
-
-                val nextIndent = when {
-                    codeOnly.endsWith(":") -> baseIndent + TAB
-                    DEDENT_AFTER_KW_RX.containsMatchIn(codeOnly) && baseIndent.length >= 4 ->
-                        baseIndent.dropLast(4)
-                    else -> baseIndent
-                }
+                val nextIndent = computeEnterAutoIndent(newT.substring(0, insPos))
                 if (nextIndent.isNotEmpty()) {
                     val inserted = newT.substring(0, insPos + 1) + nextIndent + newT.substring(insPos + 1)
                     val nextCursor = insPos + 1 + nextIndent.length
@@ -227,18 +238,14 @@ object PythonEditorUtils {
         }
 
         // Case 2: Smart Backspace inside leading indentation (snaps to 4-space tab stop)
-        if (old.composition == null &&
-            newVal.selection.collapsed && old.selection.collapsed &&
+        if (newVal.selection.collapsed && old.selection.collapsed &&
             newT.length == oldT.length - 1
         ) {
             val delPos = newVal.selection.start
             if (delPos in oldT.indices && oldT[delPos] == ' ') {
-                val lineStart = oldT.lastIndexOf('\n', (delPos - 1).coerceAtLeast(0))
-                    .let { if (delPos == 0) 0 else if (it < 0) 0 else it + 1 }
-                val beforeDel = oldT.substring(lineStart, delPos + 1)
-                if (beforeDel.all { it == ' ' } && beforeDel.length > 1) {
-                    val removeCount = ((beforeDel.length - 1) % 4) + 1
-                    val targetStart = (delPos + 1 - removeCount).coerceAtLeast(lineStart)
+                val extra = computeSmartBackspaceExtraSpaces(oldT.substring(0, delPos + 1))
+                if (extra > 0 && delPos - extra >= 0) {
+                    val targetStart = delPos - extra
                     val updated = oldT.substring(0, targetStart) + oldT.substring(delPos + 1)
                     return TextFieldValue(updated, TextRange(targetStart))
                 }
@@ -908,180 +915,196 @@ private class PythonSyntaxPalette(isDark: Boolean) {
     val punct = if (isDark) Color(0xFF89DDFF) else Color(0xFF0277BD)
 }
 
-internal class PythonSyntaxVisualTransformation(isDark: Boolean) : VisualTransformation {
-    private val palette = PythonSyntaxPalette(isDark)
+internal fun highlightPythonSyntax(
+    src: String,
+    isDark: Boolean,
+    applyStyle: (SpanStyle, Int, Int) -> Unit
+) {
+    val palette = PythonSyntaxPalette(isDark)
+    val n = src.length
+    var i = 0
+    var afterDef = false
+    while (i < n) {
+        val c = src[i]
+        when {
+            c == '#' -> {
+                val start = i
+                while (i < n && src[i] != '\n') i++
+                applyStyle(SpanStyle(color = palette.comment), start, i)
+            }
+            run {
+                val isIdentStartBoundary = (i == 0 || (!src[i - 1].isLetterOrDigit() && src[i - 1] != '_'))
+                val prefixMatch = if (isIdentStartBoundary) {
+                    when {
+                        i + 2 < n && (src[i + 2] == '"' || src[i + 2] == '\'') &&
+                            "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}" in setOf("rf", "fr", "rb", "br") ->
+                            Triple(2, "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}".contains('f'), "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}".contains('r'))
+                        c.lowercaseChar() in setOf('f', 'r', 'u', 'b') &&
+                            i + 1 < n && (src[i + 1] == '"' || src[i + 1] == '\'') ->
+                            Triple(1, c.lowercaseChar() == 'f', c.lowercaseChar() == 'r')
+                        c == '"' || c == '\'' -> Triple(0, false, false)
+                        else -> null
+                    }
+                } else if (c == '"' || c == '\'') {
+                    Triple(0, false, false)
+                } else null
 
-    override fun filter(text: AnnotatedString): TransformedText {
-        val src = text.text
-        val n = src.length
-        val annotated = buildAnnotatedString {
-            append(src)
-            var i = 0
-            var afterDef = false
-            while (i < n) {
-                val c = src[i]
-                when {
-                    c == '#' -> {
-                        val start = i
-                        while (i < n && src[i] != '\n') i++
-                        addStyle(SpanStyle(color = palette.comment), start, i)
-                    }
-                    run {
-                        val isIdentStartBoundary = (i == 0 || (!src[i - 1].isLetterOrDigit() && src[i - 1] != '_'))
-                        val prefixMatch = if (isIdentStartBoundary) {
-                            when {
-                                i + 2 < n && (src[i + 2] == '"' || src[i + 2] == '\'') &&
-                                    "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}" in setOf("rf", "fr", "rb", "br") ->
-                                    Triple(2, "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}".contains('f'), "${c.lowercaseChar()}${src[i + 1].lowercaseChar()}".contains('r'))
-                                c.lowercaseChar() in setOf('f', 'r', 'u', 'b') &&
-                                    i + 1 < n && (src[i + 1] == '"' || src[i + 1] == '\'') ->
-                                    Triple(1, c.lowercaseChar() == 'f', c.lowercaseChar() == 'r')
-                                c == '"' || c == '\'' -> Triple(0, false, false)
-                                else -> null
-                            }
-                        } else if (c == '"' || c == '\'') {
-                            Triple(0, false, false)
-                        } else null
-
-                        if (prefixMatch != null) {
-                            val (pLen, isF, isRaw) = prefixMatch
-                            val start = i
-                            val qIdx = i + pLen
-                            val q = src[qIdx]
-                            val isTriple = qIdx + 2 < n && src[qIdx + 1] == q && src[qIdx + 2] == q
-                            i = qIdx + if (isTriple) 3 else 1
-                            var segStart = start
-                            data class VisFState(var inFormatSpec: Boolean = false, var bracketDepth: Int = 0, var dictDepth: Int = 0)
-                            val fStack = ArrayDeque<VisFState>()
-                            var innerQ: Char? = null
-                            var innerComment = false
-                            while (i < n) {
-                                val ch = src[i]
-                                if (!isTriple && ch == '\n') break
-                                if (isF && fStack.isNotEmpty()) {
-                                    val top = fStack.last()
-                                    if (top.inFormatSpec) {
-                                        if (!isTriple && ch == q) break
-                                        when (ch) {
-                                            '{' -> fStack.addLast(VisFState())
-                                            '}' -> {
-                                                fStack.removeLast()
-                                                if (fStack.isEmpty()) {
-                                                    addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
-                                                    i++
-                                                    segStart = i
-                                                    continue
-                                                }
-                                            }
-                                        }
-                                        i++; continue
-                                    }
-                                    if (ch == '\n') { innerComment = false; i++; continue }
-                                    if (innerComment) { i++; continue }
-                                    if (innerQ != null) {
-                                        if (ch == '\\' && i + 1 < n) { i += 2; continue }
-                                        if (ch == innerQ) innerQ = null
-                                        i++; continue
-                                    }
-                                    when (ch) {
-                                        '#' -> innerComment = true
-                                        '\'', '"' -> innerQ = ch
-                                        '(', '[' -> top.bracketDepth++
-                                        ')', ']' -> if (top.bracketDepth > 0) top.bracketDepth--
-                                        '{' -> top.dictDepth++
-                                        '}' -> {
-                                            if (top.dictDepth > 0) {
-                                                top.dictDepth--
-                                            } else {
-                                                fStack.removeLast()
-                                                if (fStack.isEmpty()) {
-                                                    addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
-                                                    i++
-                                                    segStart = i
-                                                    continue
-                                                }
-                                            }
-                                        }
-                                        ':' -> if (top.bracketDepth == 0 && top.dictDepth == 0 && !(i + 1 < n && src[i + 1] == '=')) {
-                                            top.inFormatSpec = true
+                if (prefixMatch != null) {
+                    val (pLen, isF, isRaw) = prefixMatch
+                    val start = i
+                    val qIdx = i + pLen
+                    val q = src[qIdx]
+                    val isTriple = qIdx + 2 < n && src[qIdx + 1] == q && src[qIdx + 2] == q
+                    i = qIdx + if (isTriple) 3 else 1
+                    var segStart = start
+                    data class VisFState(var inFormatSpec: Boolean = false, var bracketDepth: Int = 0, var dictDepth: Int = 0)
+                    val fStack = ArrayDeque<VisFState>()
+                    var innerQ: Char? = null
+                    var innerComment = false
+                    while (i < n) {
+                        val ch = src[i]
+                        if (!isTriple && ch == '\n') break
+                        if (isF && fStack.isNotEmpty()) {
+                            val top = fStack.last()
+                            if (top.inFormatSpec) {
+                                if (!isTriple && ch == q) break
+                                when (ch) {
+                                    '{' -> fStack.addLast(VisFState())
+                                    '}' -> {
+                                        fStack.removeLast()
+                                        if (fStack.isEmpty()) {
+                                            applyStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                                            i++
+                                            segStart = i
+                                            continue
                                         }
                                     }
-                                    i++; continue
                                 }
-                                if (isF && ch == '{') {
-                                    if (i + 1 < n && src[i + 1] == '{') { i += 2; continue }
-                                    if (i > segStart) addStyle(SpanStyle(color = palette.string), segStart, i)
-                                    addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
-                                    fStack.addLast(VisFState())
-                                    i++
-                                    continue
-                                }
-                                if (!isRaw && ch == '\\' && i + 1 < n) { i += 2; continue }
-                                if (isRaw && ch == '\\' && i + 1 < n && (src[i + 1] == q || src[i + 1] == '\\')) { i += 2; continue }
-                                if (isTriple && i + 2 < n && ch == q && src[i + 1] == q && src[i + 2] == q) {
-                                    i += 3; break
-                                }
-                                if (!isTriple && ch == q) {
-                                    i++; break
-                                }
-                                i++
+                                i++; continue
                             }
-                            if (i > segStart && fStack.isEmpty()) {
-                                addStyle(SpanStyle(color = palette.string), segStart, i)
+                            if (ch == '\n') { innerComment = false; i++; continue }
+                            if (innerComment) { i++; continue }
+                            if (innerQ != null) {
+                                if (ch == '\\' && i + 1 < n) { i += 2; continue }
+                                if (ch == innerQ) innerQ = null
+                                i++; continue
                             }
-                            true
-                        } else false
-                    } -> { /* string highlighted */ }
-                    c.isDigit() || (c == '.' && i + 1 < n && src[i + 1].isDigit()) -> {
-                        val start = i
-                        if (c == '0' && i + 1 < n && src[i + 1].lowercaseChar() in setOf('x', 'o', 'b')) {
-                            i += 2
-                            while (i < n && (src[i].isLetterOrDigit() || src[i] == '_')) i++
-                        } else {
-                            while (i < n && (src[i].isDigit() || src[i] == '.' || src[i] == '_')) i++
-                            if (i < n && (src[i] == 'e' || src[i] == 'E')) {
-                                i++
-                                if (i < n && (src[i] == '+' || src[i] == '-')) i++
-                                while (i < n && (src[i].isDigit() || src[i] == '_')) i++
+                            when (ch) {
+                                '#' -> innerComment = true
+                                '\'', '"' -> innerQ = ch
+                                '(', '[' -> top.bracketDepth++
+                                ')', ']' -> if (top.bracketDepth > 0) top.bracketDepth--
+                                '{' -> top.dictDepth++
+                                '}' -> {
+                                    if (top.dictDepth > 0) {
+                                        top.dictDepth--
+                                    } else {
+                                        fStack.removeLast()
+                                        if (fStack.isEmpty()) {
+                                            applyStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                                            i++
+                                            segStart = i
+                                            continue
+                                        }
+                                    }
+                                }
+                                ':' -> if (top.bracketDepth == 0 && top.dictDepth == 0 && !(i + 1 < n && src[i + 1] == '=')) {
+                                    top.inFormatSpec = true
+                                }
                             }
+                            i++; continue
                         }
-                        addStyle(SpanStyle(color = palette.number), start, i)
-                    }
-                    c.isLetter() || c == '_' -> {
-                        val start = i
-                        while (i < n && (src[i].isLetterOrDigit() || src[i] == '_')) i++
-                        val word = src.substring(start, i)
-                        when {
-                            afterDef -> {
-                                addStyle(SpanStyle(color = palette.funcName, fontWeight = FontWeight.SemiBold), start, i)
-                                afterDef = false
-                            }
-                            word in PY_EDITOR_KEYWORDS -> {
-                                addStyle(SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold), start, i)
-                                afterDef = (word == "def")
-                            }
-                            word in PY_EDITOR_BUILTINS -> {
-                                addStyle(SpanStyle(color = palette.builtin), start, i)
-                            }
-                            word in PY_EDITOR_SOURCES -> {
-                                addStyle(SpanStyle(color = palette.source, fontWeight = FontWeight.Medium), start, i)
-                            }
-                            else -> afterDef = false
+                        if (isF && ch == '{') {
+                            if (i + 1 < n && src[i + 1] == '{') { i += 2; continue }
+                            if (i > segStart) applyStyle(SpanStyle(color = palette.string), segStart, i)
+                            applyStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                            fStack.addLast(VisFState())
+                            i++
+                            continue
                         }
-                    }
-                    c == ':' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' -> {
-                        addStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                        if (!isRaw && ch == '\\' && i + 1 < n) { i += 2; continue }
+                        if (isRaw && ch == '\\' && i + 1 < n && (src[i + 1] == q || src[i + 1] == '\\')) { i += 2; continue }
+                        if (isTriple && i + 2 < n && ch == q && src[i + 1] == q && src[i + 2] == q) {
+                            i += 3; break
+                        }
+                        if (!isTriple && ch == q) {
+                            i++; break
+                        }
                         i++
                     }
-                    c == ' ' || c == '\t' || c == '\n' -> i++
-                    else -> {
-                        afterDef = false
+                    if (i > segStart && fStack.isEmpty()) {
+                        applyStyle(SpanStyle(color = palette.string), segStart, i)
+                    }
+                    true
+                } else false
+            } -> { /* string highlighted */ }
+            c.isDigit() || (c == '.' && i + 1 < n && src[i + 1].isDigit()) -> {
+                val start = i
+                if (c == '0' && i + 1 < n && src[i + 1].lowercaseChar() in setOf('x', 'o', 'b')) {
+                    i += 2
+                    while (i < n && (src[i].isLetterOrDigit() || src[i] == '_')) i++
+                } else {
+                    while (i < n && (src[i].isDigit() || src[i] == '.' || src[i] == '_')) i++
+                    if (i < n && (src[i] == 'e' || src[i] == 'E')) {
                         i++
+                        if (i < n && (src[i] == '+' || src[i] == '-')) i++
+                        while (i < n && (src[i].isDigit() || src[i] == '_')) i++
                     }
                 }
+                applyStyle(SpanStyle(color = palette.number), start, i)
+            }
+            c.isLetter() || c == '_' -> {
+                val start = i
+                while (i < n && (src[i].isLetterOrDigit() || src[i] == '_')) i++
+                val word = src.substring(start, i)
+                when {
+                    afterDef -> {
+                        applyStyle(SpanStyle(color = palette.funcName, fontWeight = FontWeight.SemiBold), start, i)
+                        afterDef = false
+                    }
+                    word in PY_EDITOR_KEYWORDS -> {
+                        applyStyle(SpanStyle(color = palette.keyword, fontWeight = FontWeight.SemiBold), start, i)
+                        afterDef = (word == "def")
+                    }
+                    word in PY_EDITOR_BUILTINS -> {
+                        applyStyle(SpanStyle(color = palette.builtin), start, i)
+                    }
+                    word in PY_EDITOR_SOURCES -> {
+                        applyStyle(SpanStyle(color = palette.source, fontWeight = FontWeight.Medium), start, i)
+                    }
+                    else -> afterDef = false
+                }
+            }
+            c == ':' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' -> {
+                applyStyle(SpanStyle(color = palette.punct, fontWeight = FontWeight.SemiBold), i, i + 1)
+                i++
+            }
+            c == ' ' || c == '\t' || c == '\n' -> i++
+            else -> {
+                afterDef = false
+                i++
+            }
+        }
+    }
+}
+
+internal class PythonSyntaxVisualTransformation(private val isDark: Boolean) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val annotated = buildAnnotatedString {
+            append(text.text)
+            highlightPythonSyntax(text.text, isDark) { style, start, end ->
+                addStyle(style, start, end)
             }
         }
         return TransformedText(annotated, OffsetMapping.Identity)
+    }
+}
+
+internal class PythonSyntaxOutputTransformation(private val isDark: Boolean) : OutputTransformation {
+    override fun TextFieldBuffer.transformOutput() {
+        highlightPythonSyntax(asCharSequence().toString(), isDark) { style, start, end ->
+            addStyle(style, start, end)
+        }
     }
 }
 
@@ -1097,9 +1120,12 @@ fun PythonCodeEditor(
     editorTitle: String = "Python",
     livePreview: PythonMiniScriptEngine.RunResult? = null,
     liveMaxSteps: Int = PythonMiniScriptEngine.DEFAULT_MAX_STEPS,
-    isPreviewLoading: Boolean = false
+    isPreviewLoading: Boolean = false,
+    syntaxWarning: String? = null
 ) {
-    // Shared state kept across inline <-> fullscreen transitions so editing continues seamlessly
+    // Atomic TextFieldState + shared undo/redo state preserved across inline <-> fullscreen transitions.
+    // Owning TextFieldState prevents parent recomposition latency from resetting Android IME batch edits or wiping composing words.
+    val editorState = remember { TextFieldState(value.text, value.selection) }
     var fontSp by remember { mutableFloatStateOf(12f) }
     var isFullscreen by remember { mutableStateOf(false) }
     var toolbarVisible by remember { mutableStateOf(true) }
@@ -1107,14 +1133,104 @@ fun PythonCodeEditor(
     var showLiveDialog by remember { mutableStateOf(false) }
     val undoStack = remember { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember { mutableStateListOf<TextFieldValue>() }
+    var prevTrackedValue by remember { mutableStateOf(value) }
+    val emittedEchoQueue = remember { ArrayDeque<Pair<String, TextRange>>() }
+    var externalScrollSeq by remember { mutableIntStateOf(0) }
 
-    fun pushChange(prev: TextFieldValue, next: TextFieldValue) {
-        if (next.text != prev.text && (next.composition == null || prev.composition == null)) {
-            undoStack.add(prev.copy(composition = null))
+    fun currentSnapshot(): TextFieldValue =
+        TextFieldValue(editorState.text.toString(), editorState.selection)
+
+    fun applyProgrammaticToState(
+        next: TextFieldValue,
+        recordUndo: Boolean = true,
+        bumpScroll: Boolean = true
+    ) {
+        val cur = currentSnapshot()
+        val safeStart = next.selection.start.coerceIn(0, next.text.length)
+        val safeEnd = next.selection.end.coerceIn(0, next.text.length)
+        val clamped = TextFieldValue(next.text, TextRange(safeStart, safeEnd))
+        if (recordUndo && clamped.text != cur.text) {
+            undoStack.add(cur)
             if (undoStack.size > 100) undoStack.removeAt(0)
             redoStack.clear()
         }
-        onValueChange(next)
+        prevTrackedValue = clamped
+        emittedEchoQueue.addLast(clamped.text to clamped.selection)
+        if (emittedEchoQueue.size > 32) emittedEchoQueue.removeFirst()
+        editorState.edit {
+            if (asCharSequence().toString() != clamped.text) {
+                replace(0, length, clamped.text)
+            }
+            selection = clamped.selection
+        }
+        onValueChange(clamped)
+        if (bumpScroll) externalScrollSeq++
+    }
+
+    LaunchedEffect(editorState) {
+        snapshotFlow { editorState.text.toString() to editorState.selection }
+            .collect { (text, sel) ->
+                val prev = prevTrackedValue
+                if (text != prev.text || sel != prev.selection) {
+                    if (text != prev.text) {
+                        undoStack.add(prev)
+                        if (undoStack.size > 100) undoStack.removeAt(0)
+                        redoStack.clear()
+                    }
+                    val nextVal = TextFieldValue(text, sel)
+                    prevTrackedValue = nextVal
+                    emittedEchoQueue.addLast(text to sel)
+                    if (emittedEchoQueue.size > 32) emittedEchoQueue.removeFirst()
+                    onValueChange(nextVal)
+                }
+            }
+    }
+
+    LaunchedEffect(value.text, value.selection) {
+        val key = value.text to value.selection
+        val matchIdx = emittedEchoQueue.indexOfFirst { it == key }
+        if (matchIdx >= 0) {
+            repeat(matchIdx + 1) { emittedEchoQueue.removeFirst() }
+            return@LaunchedEffect
+        }
+        val cur = currentSnapshot()
+        if (value.text != cur.text || value.selection != cur.selection) {
+            if (value.text != cur.text) {
+                undoStack.add(cur)
+                if (undoStack.size > 100) undoStack.removeAt(0)
+                redoStack.clear()
+            }
+            emittedEchoQueue.clear()
+            val safeStart = value.selection.start.coerceIn(0, value.text.length)
+            val safeEnd = value.selection.end.coerceIn(0, value.text.length)
+            val clamped = TextFieldValue(value.text, TextRange(safeStart, safeEnd))
+            prevTrackedValue = clamped
+            editorState.edit {
+                if (asCharSequence().toString() != clamped.text) {
+                    replace(0, length, clamped.text)
+                }
+                selection = clamped.selection
+            }
+            externalScrollSeq++
+        }
+    }
+
+    val handleUndo: () -> Unit = {
+        if (undoStack.isNotEmpty()) {
+            val cur = currentSnapshot()
+            val prev = undoStack.removeAt(undoStack.lastIndex)
+            redoStack.add(cur)
+            applyProgrammaticToState(prev, recordUndo = false, bumpScroll = true)
+        }
+    }
+
+    val handleRedo: () -> Unit = {
+        if (redoStack.isNotEmpty()) {
+            val cur = currentSnapshot()
+            val next = redoStack.removeAt(redoStack.lastIndex)
+            undoStack.add(cur)
+            applyProgrammaticToState(next, recordUndo = false, bumpScroll = true)
+        }
     }
 
     if (isFullscreen) {
@@ -1135,10 +1251,11 @@ fun PythonCodeEditor(
                     .testTag("py_fullscreen_root")
             ) {
                 PythonCodeEditorSurface(
-                    value = value,
-                    onValueChange = onValueChange,
-                    pushChange = ::pushChange,
+                    editorState = editorState,
+                    commitProgrammatic = { next -> applyProgrammaticToState(next) },
+                    externalScrollSeq = externalScrollSeq,
                     syntaxError = syntaxError,
+                    syntaxWarning = syntaxWarning,
                     autoCompleteKeys = autoCompleteKeys,
                     autoCompleteSources = autoCompleteSources,
                     sourceCount = sourcePreviews.size,
@@ -1147,20 +1264,8 @@ fun PythonCodeEditor(
                     onFontSpChange = { fontSp = it },
                     undoEnabled = undoStack.isNotEmpty(),
                     redoEnabled = redoStack.isNotEmpty(),
-                    onUndo = {
-                        if (undoStack.isNotEmpty()) {
-                            val prev = undoStack.removeAt(undoStack.lastIndex)
-                            redoStack.add(value)
-                            onValueChange(prev)
-                        }
-                    },
-                    onRedo = {
-                        if (redoStack.isNotEmpty()) {
-                            val next = redoStack.removeAt(redoStack.lastIndex)
-                            undoStack.add(value)
-                            onValueChange(next)
-                        }
-                    },
+                    onUndo = handleUndo,
+                    onRedo = handleRedo,
                     toolbarVisible = toolbarVisible,
                     onToggleToolbar = { toolbarVisible = !toolbarVisible },
                     isFullscreen = true,
@@ -1174,10 +1279,11 @@ fun PythonCodeEditor(
         }
     } else {
         PythonCodeEditorSurface(
-            value = value,
-            onValueChange = onValueChange,
-            pushChange = ::pushChange,
+            editorState = editorState,
+            commitProgrammatic = { next -> applyProgrammaticToState(next) },
+            externalScrollSeq = externalScrollSeq,
             syntaxError = syntaxError,
+            syntaxWarning = syntaxWarning,
             autoCompleteKeys = autoCompleteKeys,
             autoCompleteSources = autoCompleteSources,
             sourceCount = sourcePreviews.size,
@@ -1186,20 +1292,8 @@ fun PythonCodeEditor(
             onFontSpChange = { fontSp = it },
             undoEnabled = undoStack.isNotEmpty(),
             redoEnabled = redoStack.isNotEmpty(),
-            onUndo = {
-                if (undoStack.isNotEmpty()) {
-                    val prev = undoStack.removeAt(undoStack.lastIndex)
-                    redoStack.add(value)
-                    onValueChange(prev)
-                }
-            },
-            onRedo = {
-                if (redoStack.isNotEmpty()) {
-                    val next = redoStack.removeAt(redoStack.lastIndex)
-                    undoStack.add(value)
-                    onValueChange(next)
-                }
-            },
+            onUndo = handleUndo,
+            onRedo = handleRedo,
             toolbarVisible = toolbarVisible,
             onToggleToolbar = { toolbarVisible = !toolbarVisible },
             isFullscreen = false,
@@ -1215,7 +1309,7 @@ fun PythonCodeEditor(
         PythonDataSourcesDialog(
             sourcePreviews = sourcePreviews,
             onInsertSnippet = { snippet ->
-                pushChange(value, PythonEditorUtils.insertSmartKeyword(value, snippet))
+                applyProgrammaticToState(PythonEditorUtils.insertSmartKeyword(currentSnapshot(), snippet))
             },
             onDismiss = { showSourcesDialog = false }
         )
@@ -1232,12 +1326,14 @@ fun PythonCodeEditor(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PythonCodeEditorSurface(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    pushChange: (TextFieldValue, TextFieldValue) -> Unit,
+    editorState: TextFieldState,
+    commitProgrammatic: (TextFieldValue) -> Unit,
+    externalScrollSeq: Int,
     syntaxError: String?,
+    syntaxWarning: String?,
     autoCompleteKeys: List<String>,
     autoCompleteSources: List<String>,
     sourceCount: Int,
@@ -1257,11 +1353,6 @@ private fun PythonCodeEditorSurface(
     onOpenLivePreview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Synchronous local TextFieldValue mirror prevents stale hoisted snapshots from corrupting
-    // active IME composing spans (e.g., deleting underlined words when typing space/comma/letter).
-    var editorValue by remember { mutableStateOf(value) }
-    val pendingEchoes = remember { ArrayDeque<TextFieldValue>() }
-
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val editorBg = if (isDark) Color(0xFF1A1E24) else Color(0xFFF6F8FA)
     val gutterBg = if (isDark) Color(0xFF14171C) else Color(0xFFECEFF4)
@@ -1273,31 +1364,82 @@ private fun PythonCodeEditorSurface(
     val guideColor = if (isDark) Color(0x338B949E) else Color(0x3357606A)
     val warnColor = if (isDark) Color(0xFFE3B341) else Color(0xFFB26A00)
 
-    val bracketHint = remember(syntaxError, editorValue.text) {
-        if (syntaxError == null && editorValue.text.isNotBlank()) {
-            PythonEditorUtils.findBracketOrQuoteHint(editorValue.text)
+    val currentText = editorState.text.toString()
+    val currentSelection = editorState.selection
+    fun currentSnapshot(): TextFieldValue = TextFieldValue(editorState.text.toString(), editorState.selection)
+
+    val bracketHint = remember(syntaxError, currentText) {
+        if (syntaxError == null && currentText.isNotBlank()) {
+            PythonEditorUtils.findBracketOrQuoteHint(currentText)
         } else null
     }
+    val activeWarning = bracketHint ?: syntaxWarning
     val borderCol = when {
         syntaxError != null -> MaterialTheme.colorScheme.error
-        bracketHint != null -> warnColor
+        activeWarning != null -> warnColor
         else -> MaterialTheme.colorScheme.outlineVariant
     }
 
-    val visualTransform = remember(isDark) { PythonSyntaxVisualTransformation(isDark) }
-    val errorLine = remember(syntaxError, bracketHint) {
+    val outputTransform = remember(isDark) { PythonSyntaxOutputTransformation(isDark) }
+    val pythonInputTransform = remember {
+        InputTransformation {
+            // Normalize unicode spaces and tabs pasted or typed from custom keyboards
+            var i = 0
+            while (i < length) {
+                val ch = charAt(i)
+                when {
+                    ch == '\t' -> {
+                        replace(i, i + 1, "    ")
+                        i += 4
+                    }
+                    ch == '\u00A0' || ch == '\u2002' || ch == '\u2003' || ch == '\u2009' || ch == '\u3000' -> {
+                        replace(i, i + 1, " ")
+                        i++
+                    }
+                    else -> i++
+                }
+            }
+            if (changes.changeCount == 1) {
+                val newRange = changes.getRange(0)
+                val origRange = changes.getOriginalRange(0)
+                val buf = asCharSequence()
+                if (newRange.length == 1 && newRange.start in buf.indices && buf[newRange.start] == '\n') {
+                    val insPos = newRange.start
+                    val nextIndent = PythonEditorUtils.computeEnterAutoIndent(buf.subSequence(0, insPos).toString())
+                    if (nextIndent.isNotEmpty()) {
+                        replace(insPos + 1, insPos + 1, nextIndent)
+                        selection = TextRange(insPos + 1 + nextIndent.length)
+                    }
+                } else if (newRange.collapsed &&
+                    origRange.length == 1 &&
+                    origRange.start in originalText.indices &&
+                    originalText[origRange.start] == ' '
+                ) {
+                    val delPos = newRange.start
+                    val origBeforeEnd = originalText.subSequence(0, origRange.end).toString()
+                    val extraRemove = PythonEditorUtils.computeSmartBackspaceExtraSpaces(origBeforeEnd)
+                    if (extraRemove > 0 && delPos - extraRemove >= 0) {
+                        val targetStart = delPos - extraRemove
+                        replace(targetStart, delPos, "")
+                        selection = TextRange(targetStart)
+                    }
+                }
+            }
+        }
+    }
+    val errorLine = remember(syntaxError, activeWarning) {
         PythonEditorUtils.parseErrorLine(syntaxError)
-            ?: PythonEditorUtils.parseErrorLine(bracketHint)
+            ?: PythonEditorUtils.parseErrorLine(activeWarning)
     }
-    val (cursorLine, cursorCol) = remember(editorValue.text, editorValue.selection.start) {
-        PythonEditorUtils.cursorLineCol(editorValue.text, editorValue.selection.start)
+    val (cursorLine, cursorCol) = remember(currentText, currentSelection.start) {
+        PythonEditorUtils.cursorLineCol(currentText, currentSelection.start)
     }
-    val lines = remember(editorValue.text) { editorValue.text.split('\n') }
-    val suggestions = remember(editorValue.text, editorValue.selection.start, editorValue.selection.collapsed, autoCompleteKeys, autoCompleteSources) {
-        if (editorValue.selection.collapsed) {
+    val lines = remember(currentText) { currentText.split('\n') }
+    val suggestions = remember(currentText, currentSelection.start, currentSelection.collapsed, autoCompleteKeys, autoCompleteSources) {
+        if (currentSelection.collapsed) {
             PythonEditorUtils.getAutocompleteSuggestions(
-                text = editorValue.text,
-                cursor = editorValue.selection.start,
+                text = currentText,
+                cursor = currentSelection.start,
                 dictKeys = autoCompleteKeys,
                 sourceNames = autoCompleteSources
             )
@@ -1310,6 +1452,7 @@ private fun PythonCodeEditorSurface(
     val textMeasurer = rememberTextMeasurer()
     val focusRequester = remember { FocusRequester() }
     var lastTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var prevTextForScroll by remember { mutableStateOf(currentText) }
     var scrollRequestSeq by remember { mutableIntStateOf(0) }
     var actualViewportHeightPx by remember { mutableFloatStateOf(0f) }
     var actualCodeWidthPx by remember { mutableFloatStateOf(0f) }
@@ -1344,48 +1487,33 @@ private fun PythonCodeEditorSurface(
     val gutterDigits = lines.size.toString().length.coerceAtLeast(2)
     val gutterWidthDp = (14f + gutterDigits * (fontSp * 0.72f)).dp.coerceAtLeast(36.dp)
 
-    fun enqueueEcho(v: TextFieldValue) {
-        if (pendingEchoes.size >= 32) pendingEchoes.removeFirst()
-        pendingEchoes.addLast(v)
-    }
-
     fun commitProgrammaticEdit(next: TextFieldValue) {
-        val prev = editorValue
-        val clean = next.copy(composition = null)
-        editorValue = clean
-        enqueueEcho(clean)
-        pushChange(prev, clean)
+        commitProgrammatic(next)
         scrollRequestSeq++
         focusRequester.requestFocus()
     }
 
     fun triggerUndo() {
-        pendingEchoes.clear()
         onUndo()
         scrollRequestSeq++
         focusRequester.requestFocus()
     }
 
     fun triggerRedo() {
-        pendingEchoes.clear()
         onRedo()
         scrollRequestSeq++
         focusRequester.requestFocus()
     }
 
-    // Apply external value changes (diagnostic jump, undo, redo, quick insert) while ignoring
-    // delayed echoes of edits already applied synchronously to editorValue.
-    LaunchedEffect(value) {
-        val echoIdx = pendingEchoes.indexOfFirst { it == value }
-        if (echoIdx >= 0) {
-            repeat(echoIdx + 1) { pendingEchoes.removeFirst() }
-            return@LaunchedEffect
-        }
-        pendingEchoes.clear()
-        if (value != editorValue) {
-            editorValue = value
+    // Bring cursor into view on text edits or explicit external jumps, never on manual viewport scrolling
+    LaunchedEffect(currentText) {
+        if (currentText != prevTextForScroll) {
+            prevTextForScroll = currentText
             scrollRequestSeq++
         }
+    }
+    LaunchedEffect(externalScrollSeq) {
+        if (externalScrollSeq > 0) scrollRequestSeq++
     }
 
     Surface(
@@ -1585,40 +1713,40 @@ private fun PythonCodeEditorSurface(
                             onClick = ::triggerRedo
                         )
                         EditorKeyChip("⇥", "Indent +4", "py_key_indent") {
-                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(editorValue, +4))
+                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(currentSnapshot(), +4))
                         }
                         EditorKeyChip("⇤", "Dedent -4", "py_key_dedent") {
-                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(editorValue, -4))
+                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(currentSnapshot(), -4))
                         }
                         EditorKeyChip(":", "Colon", "py_key_colon") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, ":"))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), ":"))
                         }
                         EditorKeyChip("()", "Parens", "py_key_parens") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "()", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), "()", 1))
                         }
                         EditorKeyChip("[]", "Brackets", "py_key_brackets") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "[]", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), "[]", 1))
                         }
                         EditorKeyChip("{}", "Braces", "py_key_braces") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "{}", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), "{}", 1))
                         }
                         EditorKeyChip("\"\"", "Double quotes", "py_key_dquote") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "\"\"", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), "\"\"", 1))
                         }
                         EditorKeyChip("''", "Single quotes", "py_key_squote") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "''", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), "''", 1))
                         }
                         EditorKeyChip("f\"\"", "f-string", "py_key_fstr") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "f\"\"", 2))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), "f\"\"", 2))
                         }
                         EditorKeyChip("==", "Equals", "py_key_eqeq") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, " == "))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), " == "))
                         }
                         EditorKeyChip("!=", "Not equal", "py_key_neq") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, " != "))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(currentSnapshot(), " != "))
                         }
                         EditorKeyChip("#/", "Toggle comment", "py_key_hash") {
-                            commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(editorValue))
+                            commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(currentSnapshot()))
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -1626,7 +1754,7 @@ private fun PythonCodeEditorSurface(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
-                                    val formatted = PythonEditorUtils.autoFormatCode(editorValue.text)
+                                    val formatted = PythonEditorUtils.autoFormatCode(currentSnapshot().text)
                                     commitProgrammaticEdit(
                                         TextFieldValue(
                                             formatted,
@@ -1682,7 +1810,7 @@ private fun PythonCodeEditorSurface(
                                 "not " to "not"
                             ).forEach { (ins, lbl) ->
                                 EditorKeyChip(lbl, "Insert $lbl", "py_fs_kw_$lbl") {
-                                    commitProgrammaticEdit(PythonEditorUtils.insertSmartKeyword(editorValue, ins))
+                                    commitProgrammaticEdit(PythonEditorUtils.insertSmartKeyword(currentSnapshot(), ins))
                                 }
                             }
                         }
@@ -1718,7 +1846,7 @@ private fun PythonCodeEditorSurface(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
-                                    commitProgrammaticEdit(PythonEditorUtils.applySuggestion(editorValue, item))
+                                    commitProgrammaticEdit(PythonEditorUtils.applySuggestion(currentSnapshot(), item))
                                 }
                                 .testTag("py_ac_${item.label}")
                         ) {
@@ -1779,309 +1907,295 @@ private fun PythonCodeEditorSurface(
 
                 // Scroll viewport ONLY when cursorScrollSeq increments (edits, shortcuts, nav keys, error jump).
                 // Never triggers on manual scroll or layout changes.
-                LaunchedEffect(scrollRequestSeq) {
-                    if (scrollRequestSeq == 0) return@LaunchedEffect
-                    withFrameNanos { }
-                    var layout = lastTextLayout ?: return@LaunchedEffect
-                    if (layout.layoutInput.text.text != editorValue.text) {
+                    LaunchedEffect(scrollRequestSeq) {
+                        if (scrollRequestSeq == 0) return@LaunchedEffect
                         withFrameNanos { }
-                        layout = lastTextLayout ?: return@LaunchedEffect
-                    }
-                    if (vScroll.isScrollInProgress || hScroll.isScrollInProgress) return@LaunchedEffect
+                        var layout = lastTextLayout ?: return@LaunchedEffect
+                        val latestText = editorState.text.toString()
+                        if (layout.layoutInput.text.text != latestText) {
+                            withFrameNanos { }
+                            layout = lastTextLayout ?: return@LaunchedEffect
+                        }
+                        if (vScroll.isScrollInProgress || hScroll.isScrollInProgress) return@LaunchedEffect
 
-                    val safeEnd = editorValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
-                    val rect = layout.getCursorRect(safeEnd)
+                        val safeEnd = editorState.selection.end.coerceIn(0, layout.layoutInput.text.length)
+                        val rect = layout.getCursorRect(safeEnd)
 
-                    val curTop = rect.top + verticalPadPx
-                    val curBottom = rect.bottom + verticalPadPx
-                    val bottomPad = lineHeightPx * 1.25f
-                    val topPad = lineHeightPx * 0.5f
+                        val curTop = rect.top + verticalPadPx
+                        val curBottom = rect.bottom + verticalPadPx
+                        val bottomPad = lineHeightPx * 1.25f
+                        val topPad = lineHeightPx * 0.5f
 
-                    val visibleTop = vScroll.value.toFloat()
-                    val visibleBottom = visibleTop + viewportHeightPx
-                    when {
-                        curBottom + bottomPad > visibleBottom -> {
-                            val target = (curBottom + bottomPad - viewportHeightPx).toInt().coerceIn(0, vScroll.maxValue)
-                            if (kotlin.math.abs(target - vScroll.value) > lineHeightPx * 4f) {
-                                vScroll.scrollTo(target)
-                            } else {
-                                vScroll.animateScrollTo(target)
+                        val visibleTop = vScroll.value.toFloat()
+                        val visibleBottom = visibleTop + viewportHeightPx
+                        when {
+                            curBottom + bottomPad > visibleBottom -> {
+                                val target = (curBottom + bottomPad - viewportHeightPx).toInt().coerceIn(0, vScroll.maxValue)
+                                if (kotlin.math.abs(target - vScroll.value) > lineHeightPx * 4f) {
+                                    vScroll.scrollTo(target)
+                                } else {
+                                    vScroll.animateScrollTo(target)
+                                }
+                            }
+                            curTop - topPad < visibleTop -> {
+                                val target = (curTop - topPad).toInt().coerceIn(0, vScroll.maxValue)
+                                if (kotlin.math.abs(target - vScroll.value) > lineHeightPx * 4f) {
+                                    vScroll.scrollTo(target)
+                                } else {
+                                    vScroll.animateScrollTo(target)
+                                }
                             }
                         }
-                        curTop - topPad < visibleTop -> {
-                            val target = (curTop - topPad).toInt().coerceIn(0, vScroll.maxValue)
-                            if (kotlin.math.abs(target - vScroll.value) > lineHeightPx * 4f) {
-                                vScroll.scrollTo(target)
-                            } else {
-                                vScroll.animateScrollTo(target)
+
+                        val curLeft = rect.left + horizontalPadPx
+                        val curRight = rect.right + horizontalPadPx
+                        val hPad = with(density) { 40.dp.toPx() }
+                        val visibleLeft = hScroll.value.toFloat()
+                        val visibleRight = visibleLeft + codeViewportWidthPx
+                        when {
+                            curRight + hPad > visibleRight -> {
+                                val target = (curRight + hPad - codeViewportWidthPx).toInt().coerceIn(0, hScroll.maxValue)
+                                hScroll.scrollTo(target)
+                            }
+                            curLeft - hPad < visibleLeft -> {
+                                val target = (curLeft - hPad).toInt().coerceIn(0, hScroll.maxValue)
+                                hScroll.scrollTo(target)
                             }
                         }
                     }
 
-                    val curLeft = rect.left + horizontalPadPx
-                    val curRight = rect.right + horizontalPadPx
-                    val hPad = with(density) { 40.dp.toPx() }
-                    val visibleLeft = hScroll.value.toFloat()
-                    val visibleRight = visibleLeft + codeViewportWidthPx
-                    when {
-                        curRight + hPad > visibleRight -> {
-                            val target = (curRight + hPad - codeViewportWidthPx).toInt().coerceIn(0, hScroll.maxValue)
-                            hScroll.scrollTo(target)
-                        }
-                        curLeft - hPad < visibleLeft -> {
-                            val target = (curLeft - hPad).toInt().coerceIn(0, hScroll.maxValue)
-                            hScroll.scrollTo(target)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
-                        .verticalScroll(vScroll)
-                ) {
-                    // Fixed-width line number gutter synced lockstep with vertical scroll
-                    Column(
+                    Row(
                         modifier = Modifier
-                            .width(gutterWidthDp)
-                            .heightIn(min = minEditorHeightDp)
-                            .background(gutterBg)
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        horizontalAlignment = Alignment.End
+                            .fillMaxWidth()
+                            .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
+                            .verticalScroll(vScroll)
                     ) {
-                        for (idx in lines.indices) {
-                            val ln = idx + 1
-                            val isErr = errorLine == ln
-                            val isCur = cursorLine == ln
+                        // Fixed-width line number gutter synced lockstep with vertical scroll
+                        Column(
+                            modifier = Modifier
+                                .width(gutterWidthDp)
+                                .heightIn(min = minEditorHeightDp)
+                                .background(gutterBg)
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            for (idx in lines.indices) {
+                                val ln = idx + 1
+                                val isErr = errorLine == ln
+                                val isCur = cursorLine == ln
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(lineHeightDp),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    Text(
+                                        text = ln.toString(),
+                                        style = TextStyle(
+                                            fontFamily = JetBrainsMonoFont,
+                                            fontSize = (fontSp - 1f).coerceAtLeast(9f).sp,
+                                            lineHeight = lineHeightSp,
+                                            fontWeight = if (isErr || isCur) FontWeight.Bold else FontWeight.Normal,
+                                            color = when {
+                                                isErr -> if (syntaxError != null) MaterialTheme.colorScheme.error else warnColor
+                                                isCur -> MaterialTheme.colorScheme.primary
+                                                else -> gutterText
+                                            },
+                                            textAlign = TextAlign.End
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+
+                        // Horizontally scrollable code canvas (long lines never wrap)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = minEditorHeightDp)
+                                .onSizeChanged { actualCodeWidthPx = it.width.toFloat() }
+                                .horizontalScroll(hScroll)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(lineHeightDp),
-                                contentAlignment = Alignment.CenterEnd
+                                    .width(canvasWidthDp)
+                                    .heightIn(min = minEditorHeightDp)
+                                    .drawBehind {
+                                        // Draw active cursor & error line highlights directly on canvas
+                                        val errIdx = errorLine?.let { it - 1 }
+                                        if (errIdx != null && errIdx in lines.indices && syntaxError != null) {
+                                            drawRect(
+                                                color = errorLineBg,
+                                                topLeft = Offset(0f, verticalPadPx + errIdx * lineHeightPx),
+                                                size = Size(size.width, lineHeightPx)
+                                            )
+                                        }
+                                        val curIdx = (cursorLine - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+                                        if (curIdx in lines.indices && !(errIdx == curIdx && syntaxError != null)) {
+                                            drawRect(
+                                                color = activeLineBg,
+                                                topLeft = Offset(0f, verticalPadPx + curIdx * lineHeightPx),
+                                                size = Size(size.width, lineHeightPx)
+                                            )
+                                        }
+                                        // Draw 4-space indent guide lines
+                                        val guideStroke = 1.dp.toPx()
+                                        lines.forEachIndexed { idx, lineText ->
+                                            val leadingSpaces = lineText.takeWhile { it == ' ' }.length
+                                            val levels = leadingSpaces / 4
+                                            if (levels > 0) {
+                                                val yTop = verticalPadPx + idx * lineHeightPx
+                                                val yBot = yTop + lineHeightPx
+                                                for (lvl in 1..levels) {
+                                                    val x = horizontalPadPx + lvl * fourSpacePx
+                                                    drawLine(
+                                                        color = guideColor,
+                                                        start = Offset(x, yTop),
+                                                        end = Offset(x, yBot),
+                                                        strokeWidth = guideStroke
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp)
                             ) {
-                                Text(
-                                    text = ln.toString(),
-                                    style = TextStyle(
-                                        fontFamily = JetBrainsMonoFont,
-                                        fontSize = (fontSp - 1f).coerceAtLeast(9f).sp,
-                                        lineHeight = lineHeightSp,
-                                        fontWeight = if (isErr || isCur) FontWeight.Bold else FontWeight.Normal,
-                                        color = when {
-                                            isErr -> if (syntaxError != null) MaterialTheme.colorScheme.error else warnColor
-                                            isCur -> MaterialTheme.colorScheme.primary
-                                            else -> gutterText
-                                        },
-                                        textAlign = TextAlign.End
+                                BasicTextField(
+                                    state = editorState,
+                                    inputTransformation = pythonInputTransform,
+                                    outputTransformation = outputTransform,
+                                    textStyle = monoStyle,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.None,
+                                        autoCorrectEnabled = false,
+                                        keyboardType = KeyboardType.Ascii,
+                                        imeAction = ImeAction.None
                                     ),
-                                    maxLines = 1,
-                                    softWrap = false
+                                    lineLimits = TextFieldLineLimits.MultiLine(),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    onTextLayout = { getResult -> lastTextLayout = getResult() },
+                                    modifier = Modifier
+                                        .width(canvasWidthDp)
+                                        .heightIn(min = (minEditorHeightDp - 16.dp).coerceAtLeast(lineHeightDp))
+                                        .padding(horizontal = 8.dp)
+                                        .focusRequester(focusRequester)
+                                        .onPreviewKeyEvent { event ->
+                                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            val isCtrlOrCmd = event.isCtrlPressed || event.isMetaPressed
+                                            when {
+                                                event.key == Key.Tab && !isCtrlOrCmd && !event.isAltPressed -> {
+                                                    val delta = if (event.isShiftPressed) -4 else +4
+                                                    commitProgrammaticEdit(PythonEditorUtils.indentSelection(currentSnapshot(), delta))
+                                                    true
+                                                }
+                                                isCtrlOrCmd && !event.isAltPressed && event.key == Key.Slash -> {
+                                                    commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(currentSnapshot()))
+                                                    true
+                                                }
+                                                isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && event.isShiftPressed -> {
+                                                    triggerRedo()
+                                                    true
+                                                }
+                                                isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && !event.isShiftPressed -> {
+                                                    triggerUndo()
+                                                    true
+                                                }
+                                                isCtrlOrCmd && !event.isAltPressed && event.key == Key.Y -> {
+                                                    triggerRedo()
+                                                    true
+                                                }
+                                                event.key == Key.DirectionUp ||
+                                                    event.key == Key.DirectionDown ||
+                                                    event.key == Key.DirectionLeft ||
+                                                    event.key == Key.DirectionRight ||
+                                                    event.key == Key.MoveHome ||
+                                                    event.key == Key.MoveEnd ||
+                                                    event.key == Key.PageUp ||
+                                                    event.key == Key.PageDown -> {
+                                                    scrollRequestSeq++
+                                                    false
+                                                }
+                                                else -> false
+                                            }
+                                        }
+                                        .testTag("script_token_code_input")
                                 )
                             }
                         }
                     }
+                }
 
-                    // Horizontally scrollable code canvas (long lines never wrap)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = minEditorHeightDp)
-                            .onSizeChanged { actualCodeWidthPx = it.width.toFloat() }
-                            .horizontalScroll(hScroll)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(canvasWidthDp)
-                                .heightIn(min = minEditorHeightDp)
-                                .drawBehind {
-                                    // Draw active cursor & error line highlights directly on canvas
-                                    val errIdx = errorLine?.let { it - 1 }
-                                    if (errIdx != null && errIdx in lines.indices && syntaxError != null) {
-                                        drawRect(
-                                            color = errorLineBg,
-                                            topLeft = Offset(0f, verticalPadPx + errIdx * lineHeightPx),
-                                            size = Size(size.width, lineHeightPx)
-                                        )
-                                    }
-                                    val curIdx = (cursorLine - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
-                                    if (curIdx in lines.indices && !(errIdx == curIdx && syntaxError != null)) {
-                                        drawRect(
-                                            color = activeLineBg,
-                                            topLeft = Offset(0f, verticalPadPx + curIdx * lineHeightPx),
-                                            size = Size(size.width, lineHeightPx)
-                                        )
-                                    }
-                                    // Draw 4-space indent guide lines
-                                    val guideStroke = 1.dp.toPx()
-                                    lines.forEachIndexed { idx, lineText ->
-                                        val leadingSpaces = lineText.takeWhile { it == ' ' }.length
-                                        val levels = leadingSpaces / 4
-                                        if (levels > 0) {
-                                            val yTop = verticalPadPx + idx * lineHeightPx
-                                            val yBot = yTop + lineHeightPx
-                                            for (lvl in 1..levels) {
-                                                val x = horizontalPadPx + lvl * fourSpacePx
-                                                drawLine(
-                                                    color = guideColor,
-                                                    start = Offset(x, yTop),
-                                                    end = Offset(x, yBot),
-                                                    strokeWidth = guideStroke
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                .padding(vertical = 8.dp)
-                        ) {
-                            BasicTextField(
-                                value = editorValue,
-                                onValueChange = { incoming ->
-                                    val prev = editorValue
-                                    if (incoming.text == prev.text) {
-                                        editorValue = incoming
-                                        enqueueEcho(incoming)
-                                        onValueChange(incoming)
-                                    } else {
-                                        val processed = PythonEditorUtils.applyAutoIndentOnEdit(prev, incoming)
-                                        editorValue = processed
-                                        enqueueEcho(processed)
-                                        pushChange(prev, processed)
-                                        scrollRequestSeq++
-                                    }
-                                },
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.None,
-                                    autoCorrectEnabled = false,
-                                    keyboardType = KeyboardType.Text
-                                ),
-                                textStyle = monoStyle,
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                visualTransformation = visualTransform,
-                                onTextLayout = { lastTextLayout = it },
-                                modifier = Modifier
-                                    .width(canvasWidthDp)
-                                    .heightIn(min = (minEditorHeightDp - 16.dp).coerceAtLeast(lineHeightDp))
-                                    .padding(horizontal = 8.dp)
-                                    .focusRequester(focusRequester)
-                                    .onPreviewKeyEvent { event ->
-                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                        val isCtrlOrCmd = event.isCtrlPressed || event.isMetaPressed
-                                        when {
-                                            event.key == Key.Tab && !isCtrlOrCmd && !event.isAltPressed -> {
-                                                val delta = if (event.isShiftPressed) -4 else +4
-                                                commitProgrammaticEdit(PythonEditorUtils.indentSelection(editorValue, delta))
-                                                true
-                                            }
-                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Slash -> {
-                                                commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(editorValue))
-                                                true
-                                            }
-                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && event.isShiftPressed -> {
-                                                triggerRedo()
-                                                true
-                                            }
-                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && !event.isShiftPressed -> {
-                                                triggerUndo()
-                                                true
-                                            }
-                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Y -> {
-                                                triggerRedo()
-                                                true
-                                            }
-                                            event.key == Key.DirectionUp ||
-                                                event.key == Key.DirectionDown ||
-                                                event.key == Key.DirectionLeft ||
-                                                event.key == Key.DirectionRight ||
-                                                event.key == Key.MoveHome ||
-                                                event.key == Key.MoveEnd ||
-                                                event.key == Key.PageUp ||
-                                                event.key == Key.PageDown -> {
-                                                scrollRequestSeq++
-                                                false
-                                            }
-                                            else -> false
-                                        }
-                                    }
-                                    .testTag("script_token_code_input")
+                HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
+
+                // Status bar (Syntax OK / Warning / Error Line jump + A-/A+ Font Size + Ln/Col)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(gutterBg)
+                        .clickable(enabled = errorLine != null) {
+                            errorLine?.let { ln ->
+                                val snap = currentSnapshot()
+                                val off = PythonEditorUtils.lineStartOffset(snap.text, ln)
+                                commitProgrammaticEdit(snap.copy(selection = TextRange(off)))
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    when {
+                        syntaxError != null -> {
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = "Syntax error",
+                                modifier = Modifier.size(13.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = syntaxError,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        activeWarning != null -> {
+                            Icon(
+                                Icons.Rounded.ErrorOutline,
+                                contentDescription = "Syntax warning",
+                                modifier = Modifier.size(13.dp),
+                                tint = warnColor
+                            )
+                            Text(
+                                text = activeWarning,
+                                fontSize = 10.sp,
+                                color = warnColor,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = "Syntax OK",
+                                modifier = Modifier.size(13.dp),
+                                tint = if (isDark) Color(0xFF7EE787) else Color(0xFF2E7D32)
+                            )
+                            Text(
+                                text = "Syntax OK",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isDark) Color(0xFF7EE787) else Color(0xFF2E7D32),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
-                }
-            }
-
-            HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
-
-            // Status bar (Syntax OK / Error Line jump + A-/A+ Font Size + Ln/Col)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(gutterBg)
-                    .clickable(enabled = errorLine != null) {
-                        errorLine?.let { ln ->
-                            val off = PythonEditorUtils.lineStartOffset(editorValue.text, ln)
-                            val next = editorValue.copy(selection = TextRange(off), composition = null)
-                            editorValue = next
-                            enqueueEcho(next)
-                            onValueChange(next)
-                            scrollRequestSeq++
-                            focusRequester.requestFocus()
-                        }
-                    }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                when {
-                    syntaxError != null -> {
-                        Icon(
-                            Icons.Rounded.ErrorOutline,
-                            contentDescription = "Syntax error",
-                            modifier = Modifier.size(13.dp),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Text(
-                            text = syntaxError,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    bracketHint != null -> {
-                        Icon(
-                            Icons.Rounded.ErrorOutline,
-                            contentDescription = "Bracket or quote warning",
-                            modifier = Modifier.size(13.dp),
-                            tint = warnColor
-                        )
-                        Text(
-                            text = bracketHint,
-                            fontSize = 10.sp,
-                            color = warnColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    else -> {
-                        Icon(
-                            Icons.Rounded.CheckCircle,
-                            contentDescription = "Syntax OK",
-                            modifier = Modifier.size(13.dp),
-                            tint = if (isDark) Color(0xFF7EE787) else Color(0xFF2E7D32)
-                        )
-                        Text(
-                            text = "Syntax OK",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isDark) Color(0xFF7EE787) else Color(0xFF2E7D32),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
 
                 // Font size A- / A+ customization
                 Text(

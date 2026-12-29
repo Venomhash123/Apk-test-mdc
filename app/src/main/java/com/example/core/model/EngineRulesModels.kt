@@ -139,7 +139,7 @@ data class EngineRulesConfig(
             "tak" to "तक (tak)",
             "dur" to "अवधि (dur)",
             "flag" to "फ्लैग (flag)",
-            "reason" to "कारण (reason)",
+            "reason" to "Remark (reason)",
             "side" to "Side (D/T)",
             "type" to "प्रकार (type)",
             "cbNo" to "CB No",

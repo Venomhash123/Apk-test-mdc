@@ -38,7 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.engine.HealthInspector
@@ -296,12 +298,22 @@ fun CustomRegisterColumnsEditor(
                         }
 
                         if (col.operation == CustomRegOp.STATIC) {
+                            var staticField by remember(col.id) {
+                                mutableStateOf(TextFieldValue(col.staticText, TextRange(col.staticText.length)))
+                            }
+                            val syncedStatic = syncTextFieldValue(staticField, col.staticText)
+                            if (syncedStatic !== staticField) {
+                                staticField = syncedStatic
+                            }
                             OutlinedTextField(
-                                value = col.staticText,
-                                onValueChange = { v ->
-                                    val next = columns.toMutableList()
-                                    next[idx] = col.copy(staticText = v)
-                                    onUpdate(next)
+                                value = staticField,
+                                onValueChange = { fv ->
+                                    staticField = fv
+                                    if (fv.text != col.staticText) {
+                                        val next = columns.toMutableList()
+                                        next[idx] = col.copy(staticText = fv.text)
+                                        onUpdate(next)
+                                    }
                                 },
                                 label = { Text("Static text (tokens supported)") },
                                 singleLine = true,
@@ -312,9 +324,10 @@ fun CustomRegisterColumnsEditor(
                                     tokens = customTokens,
                                     tokenContext = tokenContext,
                                     onInsert = { ref ->
+                                        val inserted = insertTextAtCursor(staticField, ref)
+                                        staticField = inserted
                                         val next = columns.toMutableList()
-                                        val cur = col.staticText
-                                        next[idx] = col.copy(staticText = if (cur.isBlank()) ref else "$cur $ref")
+                                        next[idx] = col.copy(staticText = inserted.text)
                                         onUpdate(next)
                                     }
                                 )

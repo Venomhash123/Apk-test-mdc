@@ -65,7 +65,8 @@ data class ColumnRuleConfig(
     val minNumber: String = "",
     val maxNumber: String = "",
     val options: List<String> = emptyList(),
-    val requiredWithColumns: List<String> = emptyList()
+    val requiredWithColumns: List<String> = emptyList(),
+    val requiredWhenValues: List<String> = emptyList()
 )
 
 data class ColumnRulesConfig(
@@ -77,7 +78,7 @@ data class ColumnRulesConfig(
     val side: ColumnRuleConfig,
     val reason: ColumnRuleConfig = ColumnRuleConfig(
         key = EventColumnKey.REASON,
-        label = "G · कारण (Reason)",
+        label = "G · Remark",
         required = false,
         allowedMode = ColumnAllowedMode.ANY,
         minLength = 0,

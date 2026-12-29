@@ -149,7 +149,7 @@ fun UniversalRemarksSettingsSection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Remarks kaise bante hain: Events (CB, SE, TAK, Flag, Type, Side, JB) + Feeders (Name, kV) + Rules/Templates = Remarks.\n• Header / Footer / Excel: {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks}\n• Item line: {evRemark} (Events source) ya {fdRemark} (Feeders source)\n• Sirf 1 feeder ka remark: Tokens tab → Single → Feeders → Feeder Remark",
+                        text = "Remarks kaise bante hain: Events (CB, SE, TAK, Flag, Type, Side, Remark, JB) + Feeders (Name, kV) + Rules/Templates = Remarks.\n• Events Col G (Remark) ko kisi bhi template/rule me {remarkReason} se use karein.\n• Header / Footer / Excel: {allRemarks}, {kv132Remarks}, {kv33Remarks}, {otherKvRemarks}\n• Item line: {evRemark} (Events source) ya {fdRemark} (Feeders source)\n• Sirf 1 feeder ka remark: Tokens tab → Single → Feeders → Feeder Remark",
                         fontSize = 9.5.sp,
                         lineHeight = 13.sp,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
