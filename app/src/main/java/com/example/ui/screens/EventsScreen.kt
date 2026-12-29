@@ -157,7 +157,7 @@ fun EventsScreen(
     val flagBase = colBaseW("flag", 61f)
     val takBase = colBaseW("tak", 77f)
     val typeBase = colBaseW("type", 61f)
-    val sideBase = colBaseW("side", 55f)
+    val sideBase = colBaseW("side", 84f)
     val reasonBase = colBaseW("reason", 92f)
     val jbBase = colBaseW("jackBusCb", 63f)
     val checkBase = colBaseW("check", 140f)
@@ -601,7 +601,7 @@ fun EventsScreen(
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "type", displayLabel = "Events > Sabhi > Type", isColumnHeader = true)) {
                             EventHeaderCell(rules.type.label, typeW, headerH, headerFontSp, cellPad, extra.colType, hairline)
                         }
-                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", displayLabel = "Events > Sabhi > Side", isColumnHeader = true)) {
+                        PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", displayLabel = "Events > Sabhi > कारण (Reason)", isColumnHeader = true)) {
                             EventHeaderCell(rules.side.label, sideW, headerH, headerFontSp, cellPad, extra.colSide, hairline)
                         }
                         PickableValue(TokenDataAddress(TokenSources.EVENTS, "evReason", displayLabel = "Events > Sabhi > Remark", isColumnHeader = true)) {
@@ -871,7 +871,7 @@ fun EventsScreen(
                                         )
                                     }
 
-                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", fId, row.cbNo, "Events > $fName > Side", row.side, eventTypesHint = typeHint)) {
+                                    PickableValue(TokenDataAddress(TokenSources.EVENTS, "side", fId, row.cbNo, "Events > $fName > कारण (Reason)", row.side, eventTypesHint = typeHint)) {
                                         EventPickerOrTextCell(
                                             rowId = row.id,
                                             column = EventColumnKey.SIDE,

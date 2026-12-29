@@ -313,12 +313,14 @@ object BackupCodec {
     private fun parseRule(obj: JsonVal.Obj?, fallback: ColumnRuleConfig): ColumnRuleConfig {
         if (obj == null) return fallback
         val rawLabel = obj.entries["label"]?.asStr()?.takeIf { it.isNotBlank() } ?: fallback.label
-        val migratedLabel = if (fallback.key == EventColumnKey.REASON &&
-            (rawLabel.equals("G · कारण (Reason)", ignoreCase = true) || rawLabel.equals("G · कारण", ignoreCase = true))
-        ) {
-            "G · Remark"
-        } else {
-            rawLabel
+        val migratedLabel = when {
+            fallback.key == EventColumnKey.REASON &&
+                (rawLabel.equals("G · कारण (Reason)", ignoreCase = true) || rawLabel.equals("G · कारण", ignoreCase = true)) ->
+                "G · Remark"
+            fallback.key == EventColumnKey.SIDE &&
+                (rawLabel.equals("F · Side (D/T)", ignoreCase = true) || rawLabel.equals("F · Side", ignoreCase = true)) ->
+                "F · कारण (Reason)"
+            else -> rawLabel
         }
         return ColumnRuleConfig(
             key = fallback.key,
@@ -367,7 +369,9 @@ object BackupCodec {
                     subtractTypes = parseStringList(ro.entries["subtractTypes"]?.asArr()),
                     field = ro.entries["field"]?.asStr().orEmpty(),
                     staticValue = ro.entries["staticValue"]?.asStr().orEmpty(),
-                    format = TokenFormat.fromRaw(ro.entries["format"]?.asStr().orEmpty())
+                    format = TokenFormat.fromRaw(ro.entries["format"]?.asStr().orEmpty()),
+                    attachRemark = ro.entries["attachRemark"]?.asBool() ?: false,
+                    remarkSeparator = ro.entries["remarkSeparator"]?.asStr() ?: " - "
                 )
             }
         }
@@ -412,7 +416,7 @@ object BackupCodec {
     private fun serializeEngineRules(er: EngineRulesConfig): JsonVal.Obj {
         val regMap = LinkedHashMap<String, JsonVal>()
         for ((k, r) in er.registerSubColumnRules) {
-            if (r.mode == RegisterSubColMode.DEFAULT) continue
+            if (!r.isCustomized) continue
             regMap[k] = JsonVal.Obj(linkedMapOf(
                 "key" to JsonVal.Str(k),
                 "mode" to JsonVal.Str(r.mode.raw),
@@ -421,7 +425,9 @@ object BackupCodec {
                 "subtractTypes" to JsonVal.Arr(ArrayList(r.subtractTypes.map { JsonVal.Str(it) })),
                 "field" to JsonVal.Str(r.field),
                 "staticValue" to JsonVal.Str(r.staticValue),
-                "format" to JsonVal.Str(r.format.raw)
+                "format" to JsonVal.Str(r.format.raw),
+                "attachRemark" to JsonVal.Bool(r.attachRemark),
+                "remarkSeparator" to JsonVal.Str(r.remarkSeparator)
             ))
         }
         val r33Map = LinkedHashMap<String, JsonVal>()

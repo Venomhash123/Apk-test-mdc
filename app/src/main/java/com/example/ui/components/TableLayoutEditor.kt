@@ -53,7 +53,7 @@ private val EVENTS_LAYOUT_COLS = listOf(
     "flag" to "C · Flag",
     "tak" to "D · Tak",
     "type" to "E · Type",
-    "side" to "F · Side",
+    "side" to "F · कारण (Reason)",
     "reason" to "G · Remark",
     "jackBusCb" to "H · Jack Bus CB",
     "check" to "I · Check",
@@ -109,7 +109,7 @@ private fun computeBestFitWidths(
             "flag" to fit(events.map { it.flag } + "Flag", 54, 140),
             "tak" to fit(events.map { it.tak } + "Tak", 62, 110),
             "type" to fit(events.map { it.type } + "Type", 54, 110),
-            "side" to fit(events.map { it.side } + "Side", 48, 96),
+            "side" to fit(events.map { it.side } + "कारण (Reason)", 64, 128),
             "jackBusCb" to fit(events.map { it.jackBusCb } + "JB CB", 56, 110),
             "check" to 148,
             "actions" to 64

@@ -241,7 +241,7 @@ fun RemarksTemplatesEditor(
                         OutlinedTextField(
                             value = sampleSide,
                             onValueChange = { sampleSide = it },
-                            label = { Text("Side", fontSize = 10.sp) },
+                            label = { Text("कारण", fontSize = 10.sp) },
                             singleLine = true,
                             modifier = Modifier.weight(0.7f)
                         )

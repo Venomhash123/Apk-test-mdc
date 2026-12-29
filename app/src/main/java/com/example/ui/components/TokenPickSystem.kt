@@ -589,7 +589,7 @@ private fun columnsForSource(source: String): List<Pair<String, String>> = when 
         "tak" to "Tak",
         "flag" to "Flag",
         "type" to "Type",
-        "side" to "Side",
+        "side" to "कारण (Reason / Col F)",
         "evReason" to "Event Remark (Col G)",
         "evRemark" to "Auto Event Remark"
     )

@@ -147,7 +147,7 @@ object DefaultConfig {
         ),
         side = ColumnRuleConfig(
             key = EventColumnKey.SIDE,
-            label = "F · Side (D/T)",
+            label = "F · कारण (Reason)",
             required = false,
             allowedMode = ColumnAllowedMode.DROPDOWN_ONLY,
             minLength = 0,

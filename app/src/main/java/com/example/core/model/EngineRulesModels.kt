@@ -44,8 +44,14 @@ data class RegisterSubColRule(
     val subtractTypes: List<String> = emptyList(),
     val field: String = "",
     val staticValue: String = "",
-    val format: TokenFormat = TokenFormat.RAW
-)
+    val format: TokenFormat = TokenFormat.RAW,
+    val attachRemark: Boolean = false,
+    val remarkSeparator: String = " - "
+) {
+    /** True when the user modified either calculation mode or remark-attachment option. */
+    val isCustomized: Boolean
+        get() = mode != RegisterSubColMode.DEFAULT || attachRemark
+}
 
 /**
  * Calculation mode for a 33 kV Report calculated column.
@@ -99,6 +105,9 @@ data class EngineRulesConfig(
     val report33FieldRules: Map<String, Report33FieldRule> = emptyMap()
 ) {
     companion object {
+        /** Register sub-columns that represent "कारण" and support attaching Events Remark (Col G). */
+        val REASON_SUB_COLUMNS: Set<String> = setOf("bdReason", "sdReason", "roReason")
+
         /** Ordered list of all Register sub-columns exposed in Rules customization. */
         val REGISTER_SUB_COLUMNS: List<Pair<String, String>> = listOf(
             "tripSe" to "ट्रिपिंग · से",
@@ -139,11 +148,86 @@ data class EngineRulesConfig(
             "tak" to "तक (tak)",
             "dur" to "अवधि (dur)",
             "flag" to "फ्लैग (flag)",
-            "reason" to "Remark (reason)",
-            "side" to "Side (D/T)",
+            "side" to "कारण (Reason / Col F)",
+            "reason" to "Remark (Col G)",
+            "side_and_reason" to "कारण + Remark (Col F + G)",
             "type" to "प्रकार (type)",
             "cbNo" to "CB No",
             "jackBusCb" to "Jack Bus CB"
         )
+
+        /**
+         * Returns a live, accurate description of the built-in DEFAULT calculation currently
+         * applied for a Register sub-column, reflecting active [engineRules] settings.
+         */
+        fun defaultRegisterSubColDescription(
+            colKey: String,
+            engineRules: EngineRulesConfig,
+            rule: RegisterSubColRule? = null
+        ): String {
+            val dayMins = engineRules.dayMinutes.coerceAtLeast(60)
+            val nilText = engineRules.nilLabel.ifBlank { "NIL" }
+            val remarkSuffix = if (rule?.attachRemark == true) {
+                val sep = rule.remarkSeparator
+                " + '$sep' + Events Col G 'Remark'"
+            } else {
+                ""
+            }
+            return when (colKey) {
+                "tripSe" -> "TRBD event ka 'se', warna TR event ka 'se' (HHMM)"
+                "tripTak" -> "TRBD event par '-', warna TR event ka 'tak' (HHMM)"
+                "tripDur" -> "TRBD event par '-', warna TR ki avadhi: HHMM(tak - se)"
+                "tripFlag" -> "Events Col C 'Flag' (TRBD ya TR row se)"
+                "bdSe" -> "BD ya TRBD event ka 'se' (HHMM)"
+                "bdTak" -> "BD ya TRBD event ka 'tak' (HHMM)"
+                "bdDur" -> "BD ya TRBD ki avadhi: HHMM(tak - se)"
+                "bdReason" -> "Events Col F 'कारण (Reason)' (BD/TRBD row se)$remarkSuffix"
+                "sdSe" -> "SD event ka 'se' (HHMM)"
+                "sdTak" -> "SD event ka 'tak' (HHMM)"
+                "sdDur" -> "SD ki avadhi: HHMM(tak - se)"
+                "sdReason" -> "Events Col F 'कारण (Reason)' (SD row se)$remarkSuffix"
+                "roSe" -> "RO / OP / FR event ka 'se' (HHMM)"
+                "roTak" -> "RO / OP / FR event ka 'tak' (HHMM)"
+                "roDur" -> "RO / OP / FR ki avadhi: HHMM(tak - se)"
+                "roType" -> "RO / OP / FR event ka Type code (RO / OP / FR)"
+                "roReason" -> "Events Col F 'कारण (Reason)' (RO/OP/FR row se)$remarkSuffix"
+                "totalWithRo" -> "Sabhi own events ke merged intervals ka total samay (HHMM)"
+                "totalWithoutRo" -> "RO/OP/FR chhodkar own events ke merged intervals ka total (HHMM)"
+                "usefulSupply" -> {
+                    val deductSrc = if (engineRules.includeRosterInUsefulSupply) "RO sahit outage" else "RO chhodkar outage"
+                    val jbMode = if (engineRules.jackBusUsesFeedEvents) "ON (feed - own)" else "OFF"
+                    "Normal: ${dayMins}m - $deductSrc · Jack Bus: $jbMode · <=0 par '$nilText' (HHMM)"
+                }
+                else -> "Built-in default substation logic"
+            }
+        }
+
+        /**
+         * Returns a live, accurate description of the built-in DEFAULT calculation currently
+         * applied for a 33 kV Report field, reflecting active [engineRules] settings.
+         */
+        fun defaultReport33FieldDescription(
+            fieldKey: String,
+            engineRules: EngineRulesConfig
+        ): String {
+            val dayMins = engineRules.dayMinutes.coerceAtLeast(60)
+            val sched = engineRules.defaultScheduledSupply.ifBlank { "24" }
+            val minClamp = engineRules.supplyMinClamp.coerceAtLeast(0)
+            val maxClamp = engineRules.supplyMaxClamp.coerceAtLeast(minClamp)
+            val distLbl = engineRules.distReasonLabel.ifBlank { "distribution" }
+            val transLbl = engineRules.transReasonLabel.ifBlank { "transmission" }
+            val bothLbl = engineRules.bothReasonLabel.ifBlank { "distribution/transmission" }
+            return when (fieldKey) {
+                "scheduledSupply" -> "Core Engine setting 'Default Sched (hr)' = \"$sched\""
+                "actualSupply" -> {
+                    val jbLogic = if (engineRules.includeJbEventsIn33Kv) "JB formula: ${dayMins}m - (u1 - u2 + u3)" else "sirf own events: ${dayMins}m - outage"
+                    "$jbLogic · clamp [${minClamp}..${maxClamp}]m · dot format (H.MM)"
+                }
+                "compensated" -> "Khali (\"\") — manual entry ya custom formula/static se set karein"
+                "reason" -> "Non-RO events ke 'कारण (Reason)' se: sirf D → '$distLbl', sirf T → '$transLbl', dono → '$bothLbl', warna khali"
+                "remarks" -> "Remarks tab ke templates/rules se bana text (TR+BD merge: ${if (engineRules.mergeTrBdIn33Kv) "ON" else "OFF"}, JB events: ${if (engineRules.includeJbEventsIn33Kv) "ON" else "OFF"}) + JB feed note"
+                else -> "Built-in 33 kV report logic"
+            }
+        }
     }
 }

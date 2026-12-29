@@ -404,7 +404,7 @@ object TokenEngine {
         "tak" -> "Tak"
         "flag" -> "Flag"
         "type" -> "Type"
-        "side" -> "Side"
+        "side" -> "कारण (Reason / Col F)"
         "evreason" -> "Events Remark (Col G)"
         "remarkreason" -> "Event Remark ({remarkReason})"
         "jackbuscb" -> "Jack Bus CB"

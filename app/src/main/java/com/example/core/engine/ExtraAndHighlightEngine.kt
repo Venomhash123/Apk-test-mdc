@@ -34,7 +34,7 @@ object ExtraAndHighlightEngine {
         FieldOption("flag", "Flag"),
         FieldOption("tak", "Tak (hhmm)"),
         FieldOption("type", "Type"),
-        FieldOption("side", "Side"),
+        FieldOption("side", "कारण (Reason)"),
         FieldOption("reason", "Remark (Col G)"),
         FieldOption("jackBusCb", "Jack Bus CB"),
         FieldOption("checkMessage", "Check message"),

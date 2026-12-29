@@ -63,19 +63,73 @@ class EngineRulesAndReasonTest {
     }
 
     @Test
-    fun `register default mapping puts flag in tripFlag and reason in bdReason and roReason`() {
+    fun `register default mapping puts flag in tripFlag and Events Col F reason in bdReason sdReason roReason`() {
         val config = DefaultConfig.create()
         val rows = listOf(
             EventRow(id = "e1", cbNo = "1", se = "0500", flag = "oc", tak = "0510", type = "TR", side = "D", reason = "fault1"),
             EventRow(id = "e2", cbNo = "1", se = "0600", flag = "ef", tak = "0700", type = "BD", side = "D", reason = "jumper cut"),
-            EventRow(id = "e3", cbNo = "1", se = "0800", flag = "", tak = "0900", type = "RO", side = "D", reason = "grid ro")
+            EventRow(id = "e3", cbNo = "1", se = "0710", flag = "", tak = "0740", type = "SD", side = "T", reason = "line permit"),
+            EventRow(id = "e4", cbNo = "1", se = "0800", flag = "", tak = "0900", type = "RO", side = "D", reason = "grid ro")
         )
         val wb = evaluateWorkbook("R", rows, feeders, config)
         assertEquals(1, wb.registerBlocks.size)
         val r0 = wb.registerBlocks[0].rows[0]
         assertEquals("oc", r0.trip?.flag)
-        assertEquals("jumper cut", r0.bd?.reason)
-        assertEquals("grid ro", r0.ro?.reason)
+        assertEquals("D", r0.bd?.reason)
+        assertEquals("T", r0.sd?.reason)
+        assertEquals("D", r0.ro?.reason)
+    }
+
+    @Test
+    fun `register reason sub-columns can attach Events Remark with custom separator and round trip in backup`() {
+        val engineRules = EngineRulesConfig(
+            registerSubColumnRules = mapOf(
+                "bdReason" to RegisterSubColRule(
+                    key = "bdReason",
+                    mode = RegisterSubColMode.DEFAULT,
+                    attachRemark = true,
+                    remarkSeparator = " - "
+                ),
+                "sdReason" to RegisterSubColRule(
+                    key = "sdReason",
+                    mode = RegisterSubColMode.EVENT_FIELD,
+                    field = "side_and_reason",
+                    remarkSeparator = " / "
+                )
+            )
+        )
+        val config = DefaultConfig.create().copy(engineRules = engineRules)
+        val rows = listOf(
+            EventRow(id = "e1", cbNo = "1", se = "0600", flag = "ef", tak = "0700", type = "BD", side = "D", reason = "jumper cut"),
+            EventRow(id = "e2", cbNo = "1", se = "0710", flag = "", tak = "0740", type = "SD", side = "T", reason = ""),
+            EventRow(id = "e3", cbNo = "1", se = "0800", flag = "", tak = "0900", type = "RO", side = "D", reason = "grid ro")
+        )
+        val wb = evaluateWorkbook("R", rows, feeders, config)
+        val r0 = wb.registerBlocks[0].rows[0]
+        assertEquals("D - jumper cut", r0.bd?.reason)
+        assertEquals("T", r0.sd?.reason)
+        assertEquals("D", r0.ro?.reason)
+
+        // Default rule descriptions should be non-blank and reflect active settings
+        assertTrue(EngineRulesConfig.defaultRegisterSubColDescription("bdReason", engineRules, engineRules.registerSubColumnRules["bdReason"]).contains("Remark"))
+        assertTrue(EngineRulesConfig.defaultRegisterSubColDescription("usefulSupply", engineRules).contains("1440m"))
+        assertTrue(EngineRulesConfig.defaultReport33FieldDescription("actualSupply", engineRules).contains("1440m"))
+
+        // Backup round-trip must preserve DEFAULT-mode rule when attachRemark = true
+        val payload = BackupPayload(
+            exportedAt = "2026-12-29T00:00:00Z",
+            date = "29/12/2026",
+            mode = "R",
+            isDarkTheme = false,
+            events = rows,
+            feeders = feeders,
+            config = config,
+            history = emptyList(),
+            askSaveHistory = true
+        )
+        val imported = BackupCodec.importBackup(BackupCodec.exportBackup(payload, payload.exportedAt)).getOrThrow()
+        assertEquals(true, imported.payload.config.engineRules.registerSubColumnRules["bdReason"]?.attachRemark)
+        assertEquals(" - ", imported.payload.config.engineRules.registerSubColumnRules["bdReason"]?.remarkSeparator)
     }
 
     @Test
@@ -310,8 +364,9 @@ class EngineRulesAndReasonTest {
     }
 
     @Test
-    fun `events reason column defaults to Remark and migrates legacy backup label`() {
+    fun `events reason column defaults to Remark and side column migrates to कारण (Reason)`() {
         assertEquals("G · Remark", DefaultConfig.defaultColumnRules().reason.label)
+        assertEquals("F · कारण (Reason)", DefaultConfig.defaultColumnRules().side.label)
 
         val baseRules = DefaultConfig.defaultColumnRules()
         val legacyPayload = BackupPayload(
@@ -323,7 +378,8 @@ class EngineRulesAndReasonTest {
             feeders = feeders,
             config = DefaultConfig.create().copy(
                 columnRules = baseRules.copy(
-                    reason = baseRules.reason.copy(label = "G · कारण (Reason)")
+                    reason = baseRules.reason.copy(label = "G · कारण (Reason)"),
+                    side = baseRules.side.copy(label = "F · Side (D/T)")
                 )
             ),
             history = emptyList(),
@@ -332,11 +388,13 @@ class EngineRulesAndReasonTest {
         val migratedJson = BackupCodec.exportBackup(legacyPayload, legacyPayload.exportedAt)
         val migrated = BackupCodec.importBackup(migratedJson).getOrThrow()
         assertEquals("G · Remark", migrated.payload.config.columnRules.reason.label)
+        assertEquals("F · कारण (Reason)", migrated.payload.config.columnRules.side.label)
 
         val customPayload = legacyPayload.copy(
             config = legacyPayload.config.copy(
                 columnRules = baseRules.copy(
-                    reason = baseRules.reason.copy(label = "G · Extra Note")
+                    reason = baseRules.reason.copy(label = "G · Extra Note"),
+                    side = baseRules.side.copy(label = "F · My Custom Cause")
                 )
             )
         )
@@ -344,6 +402,7 @@ class EngineRulesAndReasonTest {
             BackupCodec.exportBackup(customPayload, customPayload.exportedAt)
         ).getOrThrow()
         assertEquals("G · Extra Note", customImported.payload.config.columnRules.reason.label)
+        assertEquals("F · My Custom Cause", customImported.payload.config.columnRules.side.label)
     }
 
     @Test

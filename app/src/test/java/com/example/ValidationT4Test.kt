@@ -76,7 +76,7 @@ class ValidationT4Test {
             "ऐसा कोई events नही होता है।",
             "ऐसा कोई flag liist में नही है।",
             "ऐसा कोई flag liist में नही है।",
-            "CHECK: F · Side (D/T) list (D/T) me se chuno",
+            "CHECK: F · कारण (Reason) list (D/T) me se chuno",
             "ऐसा कोई cb no नही है।",
             "केवल टाइम 4 digit में fill करे।",
             "ऐसा कोई events नही होता है।",

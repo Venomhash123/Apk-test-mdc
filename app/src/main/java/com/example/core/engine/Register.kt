@@ -200,7 +200,26 @@ private fun computeCustomRegValue(
     }
 }
 
-private fun pickEventField(ev: ParsedValidEvent?, field: String): String {
+private fun eventReasonColValue(ev: ParsedValidEvent?): String {
+    if (ev == null) return ""
+    return ev.rawSide.trim().ifBlank { if (ev.side != SideCode.NONE) ev.side.code else "" }
+}
+
+private fun combineReasonWithRemark(
+    base: String,
+    remark: String,
+    attachRemark: Boolean,
+    separator: String
+): String {
+    val cleanBase = base.trim()
+    if (!attachRemark) return cleanBase
+    val cleanRemark = remark.trim()
+    if (cleanRemark.isEmpty()) return cleanBase
+    if (cleanBase.isEmpty()) return cleanRemark
+    return "$cleanBase$separator$cleanRemark"
+}
+
+private fun pickEventField(ev: ParsedValidEvent?, field: String, separator: String = " - "): String {
     if (ev == null) return ""
     return when (field.trim().lowercase()) {
         "se" -> ev.seHHMM
@@ -208,7 +227,13 @@ private fun pickEventField(ev: ParsedValidEvent?, field: String): String {
         "dur" -> minutesToHHMM((ev.takMin - ev.seMin).coerceAtLeast(0))
         "flag" -> ev.flag
         "reason" -> ev.reason
-        "side" -> if (ev.side != SideCode.NONE) ev.side.code else ev.rawSide
+        "side" -> eventReasonColValue(ev)
+        "side_and_reason" -> combineReasonWithRemark(
+            base = eventReasonColValue(ev),
+            remark = ev.reason,
+            attachRemark = true,
+            separator = separator
+        )
         "type" -> ev.customTypeCode ?: ev.normalizedType.name
         "cbno", "cb" -> ev.cbNo
         "jackbuscb" -> ev.resolvedJbCb.orEmpty()
@@ -225,29 +250,38 @@ private fun evalRegisterSubColRule(
     vars: Map<String, String>,
     dayMinutes: Int
 ): String {
-    if (rule == null || rule.mode == RegisterSubColMode.DEFAULT) return defaultVal
-    return when (rule.mode) {
-        RegisterSubColMode.DEFAULT -> defaultVal
-        RegisterSubColMode.STATIC -> rule.staticValue
-        RegisterSubColMode.EVENT_FIELD -> {
-            if (rule.field.isBlank()) defaultVal else pickEventField(primaryEvent, rule.field)
-        }
-        RegisterSubColMode.FORMULA -> {
-            if (rule.formula.isBlank()) defaultVal
-            else {
-                val res = FormulaEngine.evaluate(rule.formula, vars)
-                if (res.error != null) defaultVal
-                else if (rule.format != TokenFormat.RAW && res.number != null) {
-                    formatCustomRegMinutes(res.number.toInt(), rule.format)
-                } else res.text
+    val sep = rule?.remarkSeparator ?: " - "
+    val baseResult = if (rule == null || rule.mode == RegisterSubColMode.DEFAULT) {
+        defaultVal
+    } else {
+        when (rule.mode) {
+            RegisterSubColMode.DEFAULT -> defaultVal
+            RegisterSubColMode.STATIC -> rule.staticValue
+            RegisterSubColMode.EVENT_FIELD -> {
+                if (rule.field.isBlank()) defaultVal else pickEventField(primaryEvent, rule.field, sep)
             }
-        }
-        RegisterSubColMode.SUM_TYPES -> {
-            val matched = ownEvents.filter { matchesColTypes(it, rule.types) }
-            val mins = totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
-            formatCustomRegMinutes(mins, if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
-        }
-        RegisterSubColMode.SUBTRACT_TYPES -> {
+            RegisterSubColMode.FORMULA -> {
+                if (rule.formula.isBlank()) defaultVal
+                else {
+                    val evalVars = if (primaryEvent != null) {
+                        vars + mapOf(
+                            "side" to eventReasonColValue(primaryEvent),
+                            "evRemark" to primaryEvent.reason
+                        )
+                    } else vars
+                    val res = FormulaEngine.evaluate(rule.formula, evalVars)
+                    if (res.error != null) defaultVal
+                    else if (rule.format != TokenFormat.RAW && res.number != null) {
+                        formatCustomRegMinutes(res.number.toInt(), rule.format)
+                    } else res.text
+                }
+            }
+            RegisterSubColMode.SUM_TYPES -> {
+                val matched = ownEvents.filter { matchesColTypes(it, rule.types) }
+                val mins = totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
+                formatCustomRegMinutes(mins, if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
+            }
+            RegisterSubColMode.SUBTRACT_TYPES -> {
             val minsA = totalMinutes(mergeIntervals(ownEvents.filter { matchesColTypes(it, rule.types) }.map { Interval(it.seMin, it.takMin) }))
             val minsB = totalMinutes(mergeIntervals(ownEvents.filter { matchesColTypes(it, rule.subtractTypes) }.map { Interval(it.seMin, it.takMin) }))
             formatCustomRegMinutes((minsA - minsB).coerceAtLeast(0), if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
@@ -257,6 +291,15 @@ private fun evalRegisterSubColRule(
             val mins = totalMinutes(mergeIntervals(matched.map { Interval(it.seMin, it.takMin) }))
             formatCustomRegMinutes((dayMinutes - mins).coerceAtLeast(0), if (rule.format == TokenFormat.RAW) TokenFormat.HHMM else rule.format)
         }
+        }
+    }
+    return if (rule?.attachRemark == true && primaryEvent != null &&
+        !(rule.mode == RegisterSubColMode.EVENT_FIELD &&
+            (rule.field.equals("side_and_reason", ignoreCase = true) || rule.field.equals("reason", ignoreCase = true)))
+    ) {
+        combineReasonWithRemark(baseResult, primaryEvent.reason, attachRemark = true, separator = sep)
+    } else {
+        baseResult
     }
 }
 
@@ -426,7 +469,7 @@ fun buildRegisterBlocks(
                 "feederName" to feederName
             )
 
-            // Default mapping: Flag -> tripFlag, Events Remark -> bdReason / sdReason / roReason
+            // Default mapping: Flag -> tripFlag, Events Col F (कारण / Reason) -> bdReason / sdReason / roReason
             val tripSeDef = tripSource?.seHHMM.orEmpty()
             val tripTakDef = when { slot.trbd != null -> "-"; slot.trip != null -> slot.trip!!.takHHMM; else -> "" }
             val tripDurDef = when { slot.trbd != null -> "-"; slot.trip != null -> minutesToHHMM(slot.trip!!.takMin - slot.trip!!.seMin); else -> "" }
@@ -435,18 +478,36 @@ fun buildRegisterBlocks(
             val bdSeDef = bdSource?.seHHMM.orEmpty()
             val bdTakDef = bdSource?.takHHMM.orEmpty()
             val bdDurDef = bdSource?.let { minutesToHHMM(it.takMin - it.seMin) }.orEmpty()
-            val bdReasonDef = bdSource?.reason.orEmpty()
+            val bdReasonDef = eventReasonColValue(bdSource)
 
             val sdSeDef = sdSource?.seHHMM.orEmpty()
             val sdTakDef = sdSource?.takHHMM.orEmpty()
             val sdDurDef = sdSource?.let { minutesToHHMM(it.takMin - it.seMin) }.orEmpty()
-            val sdReasonDef = sdSource?.reason.orEmpty()
+            val sdReasonDef = eventReasonColValue(sdSource)
 
             val roSeDef = roSource?.seHHMM.orEmpty()
             val roTakDef = roSource?.takHHMM.orEmpty()
             val roDurDef = roSource?.let { minutesToHHMM(it.takMin - it.seMin) }.orEmpty()
             val roTypeDef = roSource?.normalizedType?.name.orEmpty()
-            val roReasonDef = roSource?.reason.orEmpty()
+            val roReasonDef = eventReasonColValue(roSource)
+
+            baseVars["tripSe"] = tripSeDef
+            baseVars["tripTak"] = tripTakDef
+            baseVars["tripDur"] = tripDurDef
+            baseVars["tripFlag"] = tripFlagDef
+            baseVars["bdSe"] = bdSeDef
+            baseVars["bdTak"] = bdTakDef
+            baseVars["bdDur"] = bdDurDef
+            baseVars["bdReason"] = bdReasonDef
+            baseVars["sdSe"] = sdSeDef
+            baseVars["sdTak"] = sdTakDef
+            baseVars["sdDur"] = sdDurDef
+            baseVars["sdReason"] = sdReasonDef
+            baseVars["roSe"] = roSeDef
+            baseVars["roTak"] = roTakDef
+            baseVars["roDur"] = roDurDef
+            baseVars["roType"] = roTypeDef
+            baseVars["roReason"] = roReasonDef
 
             val tripSe = evalRegisterSubColRule(subRules["tripSe"], tripSeDef, tripSource, slot.rowEvents, ownEvents, baseVars, dayMins)
             val tripTak = evalRegisterSubColRule(subRules["tripTak"], tripTakDef, tripSource, slot.rowEvents, ownEvents, baseVars, dayMins)

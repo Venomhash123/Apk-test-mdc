@@ -103,7 +103,7 @@ fun DropdownsEditor(
     val groupTitle = when (selectedGroup) {
         DropdownGroup.FLAG -> "Flag"
         DropdownGroup.TYPE -> "Type"
-        DropdownGroup.SIDE -> "Side"
+        DropdownGroup.SIDE -> "कारण (Reason)"
     }
 
     Column(
@@ -129,7 +129,7 @@ fun DropdownsEditor(
             FilterChip(
                 selected = selectedGroup == DropdownGroup.SIDE,
                 onClick = { selectedGroup = DropdownGroup.SIDE },
-                label = { Text("Side (${dropdowns.side.size})", fontSize = 11.5.sp) },
+                label = { Text("कारण (${dropdowns.side.size})", fontSize = 11.5.sp) },
                 modifier = Modifier.testTag("cust_dd_side")
             )
         }

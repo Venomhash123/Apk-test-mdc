@@ -67,7 +67,9 @@ private val FORMULA_QUICK_CHIPS = listOf(
 private val REGISTER_EVENT_TYPES = listOf("TR", "BD", "TRBD", "SD", "RO", "OP", "FR")
 
 private val REGISTER_VAR_HINTS =
-    "Variables: dayMinutes, outageAll, outageNoRo, tripMins, bdMins, sdMins, roMins, feedMins, tripSe, tripTak, tripDur, tripFlag, bdSe, bdTak, bdDur, bdReason, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, roReason, cbNo, feederName, kv"
+    "Variables: dayMinutes, outageAll, outageNoRo, tripMins, bdMins, sdMins, roMins, feedMins, tripSe, tripTak, tripDur, tripFlag, bdSe, bdTak, bdDur, bdReason, sdSe, sdTak, sdDur, sdReason, roSe, roTak, roDur, roType, roReason, side (कारण), evRemark (Col G), cbNo, feederName, kv"
+
+private val REMARK_SEP_CHIPS = listOf(" - ", ", ", " / ", " | ", " · ", " ")
 
 private val REPORT33_VAR_HINTS =
     "Variables: dayMinutes, supplyMins, outageMins, ownMins, feedMins, jackMins, scheduledSupply, actualSupply, compensated, reason, remarks, cbNo, feederName, kv"
@@ -313,7 +315,7 @@ fun RegisterCalcRulesSection(
     ) {
         item {
             Text(
-                text = "Register Sub-Column Calculation Rules (${engineRules.registerSubColumnRules.count { it.value.mode != RegisterSubColMode.DEFAULT }} custom)",
+                text = "Register Sub-Column Calculation Rules (${engineRules.registerSubColumnRules.count { it.value.isCustomized }} custom)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
@@ -329,14 +331,18 @@ fun RegisterCalcRulesSection(
         items(EngineRulesConfig.REGISTER_SUB_COLUMNS, key = { it.first }) { (colKey, colLabel) ->
             val rule = engineRules.registerSubColumnRules[colKey] ?: RegisterSubColRule(key = colKey)
             val isExpanded = expandedKey == colKey
-            val isCustom = rule.mode != RegisterSubColMode.DEFAULT
+            val isCustom = rule.isCustomized
+            val isReasonCol = colKey in EngineRulesConfig.REASON_SUB_COLUMNS
+            val defaultDesc = remember(colKey, engineRules, rule.attachRemark, rule.remarkSeparator) {
+                EngineRulesConfig.defaultRegisterSubColDescription(colKey, engineRules, rule)
+            }
             val formulaErr = remember(rule.mode, rule.formula) {
                 if (rule.mode == RegisterSubColMode.FORMULA) FormulaEngine.validate(rule.formula) else null
             }
 
             fun saveSubRule(updated: RegisterSubColRule) {
                 val map = engineRules.registerSubColumnRules.toMutableMap()
-                if (updated.mode == RegisterSubColMode.DEFAULT) map.remove(colKey) else map[colKey] = updated
+                if (!updated.isCustomized) map.remove(colKey) else map[colKey] = updated
                 onUpdate(engineRules.copy(registerSubColumnRules = map))
             }
 
@@ -354,10 +360,24 @@ fun RegisterCalcRulesSection(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(colLabel, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             Text(
-                                text = "$colKey · ${rule.mode.label}",
+                                text = buildString {
+                                    append("$colKey · ${rule.mode.label}")
+                                    if (rule.attachRemark && isReasonCol) append(" + Remark")
+                                },
                                 fontFamily = JetBrainsMonoFont,
                                 fontSize = 10.sp,
                                 color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (rule.mode == RegisterSubColMode.DEFAULT) {
+                                    "Default: $defaultDesc"
+                                } else {
+                                    "Custom active (Default: $defaultDesc)"
+                                },
+                                fontSize = 9.5.sp,
+                                lineHeight = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
                             )
                         }
                         if (formulaErr != null) {
@@ -391,9 +411,16 @@ fun RegisterCalcRulesSection(
 
                             when (rule.mode) {
                                 RegisterSubColMode.DEFAULT -> {
-                                    Text("Built-in default substation logic active hai.", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    DefaultRuleInfoBox(
+                                        title = "Current Default Rule ($colKey)",
+                                        description = defaultDesc
+                                    )
                                 }
                                 RegisterSubColMode.FORMULA -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($colKey)",
+                                        description = defaultDesc
+                                    )
                                     OutlinedTextField(
                                         value = rule.formula,
                                         onValueChange = { saveSubRule(rule.copy(formula = it)) },
@@ -416,6 +443,10 @@ fun RegisterCalcRulesSection(
                                     FormatPickerRow(rule.format) { saveSubRule(rule.copy(format = it)) }
                                 }
                                 RegisterSubColMode.EVENT_FIELD -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($colKey)",
+                                        description = defaultDesc
+                                    )
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         EngineRulesConfig.EVENT_FIELD_OPTIONS.forEach { (fKey, fLabel) ->
                                             FilterChip(
@@ -428,6 +459,10 @@ fun RegisterCalcRulesSection(
                                     FormatPickerRow(rule.format) { saveSubRule(rule.copy(format = it)) }
                                 }
                                 RegisterSubColMode.STATIC -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($colKey)",
+                                        description = defaultDesc
+                                    )
                                     OutlinedTextField(
                                         value = rule.staticValue,
                                         onValueChange = { saveSubRule(rule.copy(staticValue = it)) },
@@ -437,16 +472,82 @@ fun RegisterCalcRulesSection(
                                     )
                                 }
                                 RegisterSubColMode.SUM_TYPES, RegisterSubColMode.SUBTRACT_FROM_DAY -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($colKey)",
+                                        description = defaultDesc
+                                    )
                                     Text("Include Types:", fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                                     TypeMultiChips(rule.types) { saveSubRule(rule.copy(types = it)) }
                                     FormatPickerRow(rule.format) { saveSubRule(rule.copy(format = it)) }
                                 }
                                 RegisterSubColMode.SUBTRACT_TYPES -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($colKey)",
+                                        description = defaultDesc
+                                    )
                                     Text("Group A Types (Add):", fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                                     TypeMultiChips(rule.types) { saveSubRule(rule.copy(types = it)) }
                                     Text("Group B Types (Subtract):", fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                                     TypeMultiChips(rule.subtractTypes) { saveSubRule(rule.copy(subtractTypes = it)) }
                                     FormatPickerRow(rule.format) { saveSubRule(rule.copy(format = it)) }
+                                }
+                            }
+
+                            if (isReasonCol) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, if (rule.attachRemark) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extra.gridBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        EngineSwitchRow(
+                                            label = "Events Remark (Col G) is 'कारण' ke saath attach karein",
+                                            checked = rule.attachRemark,
+                                            onCheckedChange = { saveSubRule(rule.copy(attachRemark = it)) },
+                                            tag = "reg_calc_attach_remark_$colKey"
+                                        )
+                                        if (rule.attachRemark) {
+                                            OutlinedTextField(
+                                                value = rule.remarkSeparator,
+                                                onValueChange = { saveSubRule(rule.copy(remarkSeparator = it)) },
+                                                label = { Text("Separator (beech ka chinh)") },
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth().testTag("reg_calc_remark_sep_$colKey")
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                REMARK_SEP_CHIPS.forEach { sep ->
+                                                    val label = when (sep) {
+                                                        " " -> "Space"
+                                                        else -> "\"$sep\""
+                                                    }
+                                                    FilterChip(
+                                                        selected = rule.remarkSeparator == sep,
+                                                        onClick = { saveSubRule(rule.copy(remarkSeparator = sep)) },
+                                                        label = { Text(label, fontFamily = JetBrainsMonoFont, fontSize = 10.sp) }
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "Preview: D${rule.remarkSeparator}Jumper cut  (agar Remark khali ho to sirf 'D' dikhega)",
+                                                fontSize = 9.5.sp,
+                                                fontFamily = JetBrainsMonoFont,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Abhi sirf Events Col F 'कारण (Reason)' aa raha hai. Extra jaankari jodne ke liye upar switch ON karein.",
+                                                fontSize = 9.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -491,6 +592,9 @@ fun Report33CalcRulesSection(
             val rule = engineRules.report33FieldRules[fKey] ?: Report33FieldRule(key = fKey)
             val isExpanded = expandedKey == fKey
             val isCustom = rule.mode != Report33FieldMode.DEFAULT
+            val defaultDesc = remember(fKey, engineRules) {
+                EngineRulesConfig.defaultReport33FieldDescription(fKey, engineRules)
+            }
             val formulaErr = remember(rule.mode, rule.formula) {
                 if (rule.mode == Report33FieldMode.FORMULA) FormulaEngine.validate(rule.formula) else null
             }
@@ -516,6 +620,17 @@ fun Report33CalcRulesSection(
                                 fontFamily = JetBrainsMonoFont,
                                 fontSize = 10.sp,
                                 color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (rule.mode == Report33FieldMode.DEFAULT) {
+                                    "Default: $defaultDesc"
+                                } else {
+                                    "Custom active (Default: $defaultDesc)"
+                                },
+                                fontSize = 9.5.sp,
+                                lineHeight = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
                             )
                         }
                         if (formulaErr != null) {
@@ -548,9 +663,16 @@ fun Report33CalcRulesSection(
                             }
                             when (rule.mode) {
                                 Report33FieldMode.DEFAULT -> {
-                                    Text("Built-in 33kV report logic active hai.", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    DefaultRuleInfoBox(
+                                        title = "Current Default Rule ($fKey)",
+                                        description = defaultDesc
+                                    )
                                 }
                                 Report33FieldMode.FORMULA -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($fKey)",
+                                        description = defaultDesc
+                                    )
                                     OutlinedTextField(
                                         value = rule.formula,
                                         onValueChange = { saveFieldRule(rule.copy(formula = it)) },
@@ -573,6 +695,10 @@ fun Report33CalcRulesSection(
                                     FormatPickerRow(rule.format) { saveFieldRule(rule.copy(format = it)) }
                                 }
                                 Report33FieldMode.STATIC -> {
+                                    DefaultRuleInfoBox(
+                                        title = "Built-in Default Reference ($fKey)",
+                                        description = defaultDesc
+                                    )
                                     OutlinedTextField(
                                         value = rule.staticValue,
                                         onValueChange = { saveFieldRule(rule.copy(staticValue = it)) },
@@ -604,6 +730,38 @@ private fun EngineSwitchRow(
     ) {
         Text(label, fontSize = 11.5.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = Modifier.testTag(tag))
+    }
+}
+
+@Composable
+private fun DefaultRuleInfoBox(
+    title: String,
+    description: String
+) {
+    val extra = LocalToolkitColors.current
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extra.gridBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = description,
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
     }
 }
 
