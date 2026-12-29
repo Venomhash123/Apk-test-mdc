@@ -1140,6 +1140,52 @@ object PythonSyntaxChecker {
                     walkExpr(expr.elseExpr, scope, lineNo)
                 }
                 is PyExpr.Call -> {
+                    // Catch accidental template-brace syntax like `{tokens['x']}.replace(...)`
+                    val calleeExpr = expr.callee
+                    if (calleeExpr is PyExpr.Attr && calleeExpr.obj is PyExpr.SetLit) {
+                        val validSetMethods = setOf(
+                            "add", "clear", "copy", "difference", "difference_update", "discard",
+                            "intersection", "intersection_update", "isdisjoint", "issubset",
+                            "issuperset", "pop", "remove", "symmetric_difference",
+                            "symmetric_difference_update", "union", "update"
+                        )
+                        if (calleeExpr.name !in validSetMethods) {
+                            diags.add(
+                                Diagnostic(
+                                    line = lineNo,
+                                    column = findColumnOnLine(lineNo, calleeExpr.name),
+                                    severity = Severity.ERROR,
+                                    message = "'{...}' Python me set hai — '.${calleeExpr.name}()' set par nahi chalta.",
+                                    hint = "Braces '{}' hata kar seedha expression likhein (e.g. tokens['key'].${calleeExpr.name}(...))."
+                                )
+                            )
+                        }
+                    }
+                    // Catch accidental template-brace syntax like `isinstance({tokens['x']}, int)`
+                    if (calleeExpr is PyExpr.Var && calleeExpr.name == "isinstance" && expr.args.size >= 2) {
+                        val firstArg = (expr.args[0] as? PyCallArg.Positional)?.expr
+                        val secondArg = (expr.args[1] as? PyCallArg.Positional)?.expr
+                        if (firstArg is PyExpr.SetLit && firstArg.elements.size == 1 && secondArg != null) {
+                            val checkedTypes = when (secondArg) {
+                                is PyExpr.Var -> listOf(secondArg.name)
+                                is PyExpr.TupleLit -> secondArg.elements.mapNotNull {
+                                    ((it as? SeqElem.Item)?.expr as? PyExpr.Var)?.name
+                                }
+                                else -> emptyList()
+                            }
+                            if (checkedTypes.isNotEmpty() && checkedTypes.none { it == "set" || it == "frozenset" }) {
+                                diags.add(
+                                    Diagnostic(
+                                        line = lineNo,
+                                        column = findColumnOnLine(lineNo, "isinstance"),
+                                        severity = Severity.WARNING,
+                                        message = "'{...}' Python me set banata hai, value nahi — isinstance({x}, ${checkedTypes.joinToString("/")}) False dega.",
+                                        hint = "f-string ke bahar '{}' na lagayein; seedha expression likhein (e.g. isinstance(tokens['key'], ${checkedTypes.first()}))."
+                                    )
+                                )
+                            }
+                        }
+                    }
                     walkExpr(expr.callee, scope, lineNo)
                     val seenKw = HashSet<String>()
                     expr.args.forEach { arg ->

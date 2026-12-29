@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
@@ -85,6 +86,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -155,17 +158,34 @@ object PythonEditorUtils {
      * and unicode/tab normalization on typing or paste.
      */
     fun applyAutoIndentOnEdit(old: TextFieldValue, rawNew: TextFieldValue): TextFieldValue {
-        val normalizedText = normalizeSpaces(rawNew.text)
-        val addedByNorm = normalizedText.length - rawNew.text.length
-        val newVal = if (addedByNorm != 0) {
+        val rawText = rawNew.text
+        val needsNorm = rawText.indexOf('\t') >= 0 || UNICODE_SPACE_RX.containsMatchIn(rawText)
+        val newVal = if (needsNorm) {
+            fun normalizedOffset(origOffset: Int): Int {
+                val safe = origOffset.coerceIn(0, rawText.length)
+                var extra = 0
+                for (i in 0 until safe) {
+                    if (rawText[i] == '\t') extra += TAB.length - 1
+                }
+                return safe + extra
+            }
+            val normalizedText = normalizeSpaces(rawText)
             rawNew.copy(
                 text = normalizedText,
                 selection = TextRange(
-                    (rawNew.selection.start + addedByNorm).coerceIn(0, normalizedText.length),
-                    (rawNew.selection.end + addedByNorm).coerceIn(0, normalizedText.length)
-                )
+                    normalizedOffset(rawNew.selection.start).coerceIn(0, normalizedText.length),
+                    normalizedOffset(rawNew.selection.end).coerceIn(0, normalizedText.length)
+                ),
+                composition = null
             )
-        } else rawNew
+        } else {
+            rawNew
+        }
+
+        // Never rewrite text or drop the composing span while the IME is actively composing a word
+        if (newVal.composition != null) {
+            return newVal
+        }
 
         val oldT = old.text
         val newT = newVal.text
@@ -207,7 +227,8 @@ object PythonEditorUtils {
         }
 
         // Case 2: Smart Backspace inside leading indentation (snaps to 4-space tab stop)
-        if (newVal.selection.collapsed && old.selection.collapsed &&
+        if (old.composition == null &&
+            newVal.selection.collapsed && old.selection.collapsed &&
             newT.length == oldT.length - 1
         ) {
             val delPos = newVal.selection.start
@@ -1087,9 +1108,9 @@ fun PythonCodeEditor(
     val undoStack = remember { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember { mutableStateListOf<TextFieldValue>() }
 
-    fun pushChange(next: TextFieldValue) {
-        if (next.text != value.text) {
-            undoStack.add(value)
+    fun pushChange(prev: TextFieldValue, next: TextFieldValue) {
+        if (next.text != prev.text && (next.composition == null || prev.composition == null)) {
+            undoStack.add(prev.copy(composition = null))
             if (undoStack.size > 100) undoStack.removeAt(0)
             redoStack.clear()
         }
@@ -1194,7 +1215,7 @@ fun PythonCodeEditor(
         PythonDataSourcesDialog(
             sourcePreviews = sourcePreviews,
             onInsertSnippet = { snippet ->
-                pushChange(PythonEditorUtils.insertSmartKeyword(value, snippet))
+                pushChange(value, PythonEditorUtils.insertSmartKeyword(value, snippet))
             },
             onDismiss = { showSourcesDialog = false }
         )
@@ -1215,7 +1236,7 @@ fun PythonCodeEditor(
 private fun PythonCodeEditorSurface(
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
-    pushChange: (TextFieldValue) -> Unit,
+    pushChange: (TextFieldValue, TextFieldValue) -> Unit,
     syntaxError: String?,
     autoCompleteKeys: List<String>,
     autoCompleteSources: List<String>,
@@ -1236,6 +1257,11 @@ private fun PythonCodeEditorSurface(
     onOpenLivePreview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Synchronous local TextFieldValue mirror prevents stale hoisted snapshots from corrupting
+    // active IME composing spans (e.g., deleting underlined words when typing space/comma/letter).
+    var editorValue by remember { mutableStateOf(value) }
+    val pendingEchoes = remember { ArrayDeque<TextFieldValue>() }
+
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val editorBg = if (isDark) Color(0xFF1A1E24) else Color(0xFFF6F8FA)
     val gutterBg = if (isDark) Color(0xFF14171C) else Color(0xFFECEFF4)
@@ -1247,9 +1273,9 @@ private fun PythonCodeEditorSurface(
     val guideColor = if (isDark) Color(0x338B949E) else Color(0x3357606A)
     val warnColor = if (isDark) Color(0xFFE3B341) else Color(0xFFB26A00)
 
-    val bracketHint = remember(syntaxError, value.text) {
-        if (syntaxError == null && value.text.isNotBlank()) {
-            PythonEditorUtils.findBracketOrQuoteHint(value.text)
+    val bracketHint = remember(syntaxError, editorValue.text) {
+        if (syntaxError == null && editorValue.text.isNotBlank()) {
+            PythonEditorUtils.findBracketOrQuoteHint(editorValue.text)
         } else null
     }
     val borderCol = when {
@@ -1263,15 +1289,15 @@ private fun PythonCodeEditorSurface(
         PythonEditorUtils.parseErrorLine(syntaxError)
             ?: PythonEditorUtils.parseErrorLine(bracketHint)
     }
-    val (cursorLine, cursorCol) = remember(value.text, value.selection.start) {
-        PythonEditorUtils.cursorLineCol(value.text, value.selection.start)
+    val (cursorLine, cursorCol) = remember(editorValue.text, editorValue.selection.start) {
+        PythonEditorUtils.cursorLineCol(editorValue.text, editorValue.selection.start)
     }
-    val lines = remember(value.text) { value.text.split('\n') }
-    val suggestions = remember(value.text, value.selection.start, autoCompleteKeys, autoCompleteSources) {
-        if (value.selection.collapsed) {
+    val lines = remember(editorValue.text) { editorValue.text.split('\n') }
+    val suggestions = remember(editorValue.text, editorValue.selection.start, editorValue.selection.collapsed, autoCompleteKeys, autoCompleteSources) {
+        if (editorValue.selection.collapsed) {
             PythonEditorUtils.getAutocompleteSuggestions(
-                text = value.text,
-                cursor = value.selection.start,
+                text = editorValue.text,
+                cursor = editorValue.selection.start,
                 dictKeys = autoCompleteKeys,
                 sourceNames = autoCompleteSources
             )
@@ -1284,7 +1310,6 @@ private fun PythonCodeEditorSurface(
     val textMeasurer = rememberTextMeasurer()
     val focusRequester = remember { FocusRequester() }
     var lastTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var lastSeenInternalValue by remember { mutableStateOf(value) }
     var scrollRequestSeq by remember { mutableIntStateOf(0) }
     var actualViewportHeightPx by remember { mutableFloatStateOf(0f) }
     var actualCodeWidthPx by remember { mutableFloatStateOf(0f) }
@@ -1319,29 +1344,46 @@ private fun PythonCodeEditorSurface(
     val gutterDigits = lines.size.toString().length.coerceAtLeast(2)
     val gutterWidthDp = (14f + gutterDigits * (fontSp * 0.72f)).dp.coerceAtLeast(36.dp)
 
+    fun enqueueEcho(v: TextFieldValue) {
+        if (pendingEchoes.size >= 32) pendingEchoes.removeFirst()
+        pendingEchoes.addLast(v)
+    }
+
     fun commitProgrammaticEdit(next: TextFieldValue) {
-        lastSeenInternalValue = next
-        pushChange(next)
+        val prev = editorValue
+        val clean = next.copy(composition = null)
+        editorValue = clean
+        enqueueEcho(clean)
+        pushChange(prev, clean)
         scrollRequestSeq++
         focusRequester.requestFocus()
     }
 
     fun triggerUndo() {
+        pendingEchoes.clear()
         onUndo()
         scrollRequestSeq++
         focusRequester.requestFocus()
     }
 
     fun triggerRedo() {
+        pendingEchoes.clear()
         onRedo()
         scrollRequestSeq++
         focusRequester.requestFocus()
     }
 
-    // Trigger cursor-visibility scroll only when value changes from outside pointer-only selection (e.g. diagnostic jump / undo / redo)
+    // Apply external value changes (diagnostic jump, undo, redo, quick insert) while ignoring
+    // delayed echoes of edits already applied synchronously to editorValue.
     LaunchedEffect(value) {
-        if (value != lastSeenInternalValue) {
-            lastSeenInternalValue = value
+        val echoIdx = pendingEchoes.indexOfFirst { it == value }
+        if (echoIdx >= 0) {
+            repeat(echoIdx + 1) { pendingEchoes.removeFirst() }
+            return@LaunchedEffect
+        }
+        pendingEchoes.clear()
+        if (value != editorValue) {
+            editorValue = value
             scrollRequestSeq++
         }
     }
@@ -1543,40 +1585,40 @@ private fun PythonCodeEditorSurface(
                             onClick = ::triggerRedo
                         )
                         EditorKeyChip("⇥", "Indent +4", "py_key_indent") {
-                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(value, +4))
+                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(editorValue, +4))
                         }
                         EditorKeyChip("⇤", "Dedent -4", "py_key_dedent") {
-                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(value, -4))
+                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(editorValue, -4))
                         }
                         EditorKeyChip(":", "Colon", "py_key_colon") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, ":"))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, ":"))
                         }
                         EditorKeyChip("()", "Parens", "py_key_parens") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "()", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "()", 1))
                         }
                         EditorKeyChip("[]", "Brackets", "py_key_brackets") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "[]", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "[]", 1))
                         }
                         EditorKeyChip("{}", "Braces", "py_key_braces") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "{}", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "{}", 1))
                         }
                         EditorKeyChip("\"\"", "Double quotes", "py_key_dquote") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "\"\"", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "\"\"", 1))
                         }
                         EditorKeyChip("''", "Single quotes", "py_key_squote") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "''", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "''", 1))
                         }
                         EditorKeyChip("f\"\"", "f-string", "py_key_fstr") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "f\"\"", 2))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, "f\"\"", 2))
                         }
                         EditorKeyChip("==", "Equals", "py_key_eqeq") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, " == "))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, " == "))
                         }
                         EditorKeyChip("!=", "Not equal", "py_key_neq") {
-                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, " != "))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(editorValue, " != "))
                         }
                         EditorKeyChip("#/", "Toggle comment", "py_key_hash") {
-                            commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(value))
+                            commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(editorValue))
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -1584,7 +1626,7 @@ private fun PythonCodeEditorSurface(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
-                                    val formatted = PythonEditorUtils.autoFormatCode(value.text)
+                                    val formatted = PythonEditorUtils.autoFormatCode(editorValue.text)
                                     commitProgrammaticEdit(
                                         TextFieldValue(
                                             formatted,
@@ -1640,7 +1682,7 @@ private fun PythonCodeEditorSurface(
                                 "not " to "not"
                             ).forEach { (ins, lbl) ->
                                 EditorKeyChip(lbl, "Insert $lbl", "py_fs_kw_$lbl") {
-                                    commitProgrammaticEdit(PythonEditorUtils.insertSmartKeyword(value, ins))
+                                    commitProgrammaticEdit(PythonEditorUtils.insertSmartKeyword(editorValue, ins))
                                 }
                             }
                         }
@@ -1676,7 +1718,7 @@ private fun PythonCodeEditorSurface(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
-                                    commitProgrammaticEdit(PythonEditorUtils.applySuggestion(value, item))
+                                    commitProgrammaticEdit(PythonEditorUtils.applySuggestion(editorValue, item))
                                 }
                                 .testTag("py_ac_${item.label}")
                         ) {
@@ -1741,13 +1783,13 @@ private fun PythonCodeEditorSurface(
                     if (scrollRequestSeq == 0) return@LaunchedEffect
                     withFrameNanos { }
                     var layout = lastTextLayout ?: return@LaunchedEffect
-                    if (layout.layoutInput.text.text != value.text) {
+                    if (layout.layoutInput.text.text != editorValue.text) {
                         withFrameNanos { }
                         layout = lastTextLayout ?: return@LaunchedEffect
                     }
                     if (vScroll.isScrollInProgress || hScroll.isScrollInProgress) return@LaunchedEffect
 
-                    val safeEnd = value.selection.end.coerceIn(0, layout.layoutInput.text.length)
+                    val safeEnd = editorValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
                     val rect = layout.getCursorRect(safeEnd)
 
                     val curTop = rect.top + verticalPadPx
@@ -1892,18 +1934,26 @@ private fun PythonCodeEditorSurface(
                                 .padding(vertical = 8.dp)
                         ) {
                             BasicTextField(
-                                value = value,
+                                value = editorValue,
                                 onValueChange = { incoming ->
-                                    if (incoming.text == value.text) {
-                                        lastSeenInternalValue = incoming
+                                    val prev = editorValue
+                                    if (incoming.text == prev.text) {
+                                        editorValue = incoming
+                                        enqueueEcho(incoming)
                                         onValueChange(incoming)
                                     } else {
-                                        val processed = PythonEditorUtils.applyAutoIndentOnEdit(value, incoming)
-                                        lastSeenInternalValue = processed
-                                        pushChange(processed)
+                                        val processed = PythonEditorUtils.applyAutoIndentOnEdit(prev, incoming)
+                                        editorValue = processed
+                                        enqueueEcho(processed)
+                                        pushChange(prev, processed)
                                         scrollRequestSeq++
                                     }
                                 },
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Text
+                                ),
                                 textStyle = monoStyle,
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 visualTransformation = visualTransform,
@@ -1919,11 +1969,11 @@ private fun PythonCodeEditorSurface(
                                         when {
                                             event.key == Key.Tab && !isCtrlOrCmd && !event.isAltPressed -> {
                                                 val delta = if (event.isShiftPressed) -4 else +4
-                                                commitProgrammaticEdit(PythonEditorUtils.indentSelection(value, delta))
+                                                commitProgrammaticEdit(PythonEditorUtils.indentSelection(editorValue, delta))
                                                 true
                                             }
                                             isCtrlOrCmd && !event.isAltPressed && event.key == Key.Slash -> {
-                                                commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(value))
+                                                commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(editorValue))
                                                 true
                                             }
                                             isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && event.isShiftPressed -> {
@@ -1968,9 +2018,10 @@ private fun PythonCodeEditorSurface(
                     .background(gutterBg)
                     .clickable(enabled = errorLine != null) {
                         errorLine?.let { ln ->
-                            val off = PythonEditorUtils.lineStartOffset(value.text, ln)
-                            val next = value.copy(selection = TextRange(off))
-                            lastSeenInternalValue = next
+                            val off = PythonEditorUtils.lineStartOffset(editorValue.text, ln)
+                            val next = editorValue.copy(selection = TextRange(off), composition = null)
+                            editorValue = next
+                            enqueueEcho(next)
                             onValueChange(next)
                             scrollRequestSeq++
                             focusRequester.requestFocus()

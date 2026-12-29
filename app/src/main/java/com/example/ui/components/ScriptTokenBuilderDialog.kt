@@ -82,9 +82,6 @@ fun ScriptTokenBuilderDialog(
         mutableStateOf(TextFieldValue(initSpec.code, TextRange(initSpec.code.length)))
     }
     val codeText = codeField.text
-    val liveSyntaxError = remember(codeText) {
-        if (codeText.isBlank()) null else PythonMiniScriptEngine.validateSyntax(codeText)
-    }
     var maxStepsText by remember { mutableStateOf(initSpec.maxSteps.toString()) }
     var selectedSources by remember {
         mutableStateOf(initSpec.selectedSources.ifEmpty { listOf("register") })
@@ -97,9 +94,23 @@ fun ScriptTokenBuilderDialog(
     val parsedParams = remember(paramsRaw) {
         paramsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
-    val liveDiagnostics = remember(codeText, selectedSources, parsedParams) {
-        if (codeText.isBlank()) emptyList()
-        else PythonSyntaxChecker.check(codeText, selectedSources, parsedParams)
+    var liveDiagnostics by remember {
+        mutableStateOf<List<PythonSyntaxChecker.Diagnostic>>(emptyList())
+    }
+    LaunchedEffect(codeText, selectedSources, parsedParams) {
+        if (codeText.isBlank()) {
+            liveDiagnostics = emptyList()
+            return@LaunchedEffect
+        }
+        delay(80L)
+        liveDiagnostics = withContext(Dispatchers.Default) {
+            PythonSyntaxChecker.check(codeText, selectedSources, parsedParams)
+        }
+    }
+    val liveSyntaxError = remember(liveDiagnostics) {
+        liveDiagnostics
+            .firstOrNull { it.severity == PythonSyntaxChecker.Severity.ERROR }
+            ?.let { "Line ${it.line}: ${it.message}" }
     }
     val liveErrorCount = liveDiagnostics.count { it.severity == PythonSyntaxChecker.Severity.ERROR }
     val liveWarnCount = liveDiagnostics.count { it.severity == PythonSyntaxChecker.Severity.WARNING }
@@ -536,7 +547,7 @@ fun ScriptTokenBuilderDialog(
                                                     }
                                                     val colOffset = (d.column - 1).coerceIn(0, linesArr.getOrNull(targetLineIdx)?.length ?: 0)
                                                     val pos = (offset + colOffset).coerceIn(0, codeText.length)
-                                                    codeField = codeField.copy(selection = TextRange(pos))
+                                                    codeField = codeField.copy(selection = TextRange(pos), composition = null)
                                                 }
                                                 .padding(vertical = 4.dp, horizontal = 2.dp)
                                                 .testTag("python_diag_item_${d.line}_${d.column}")

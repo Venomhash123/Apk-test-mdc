@@ -211,4 +211,62 @@ class PythonCodeEditorTest {
         )
         assertEquals("35", out)
     }
+
+    @Test
+    fun applyAutoIndentPreservesImeCompositionAndComputesAccurateTabShift() {
+        // Active IME composing span on 'Amp' must NOT be cleared or rewritten
+        val old = TextFieldValue(
+            text = "x = 'Am')",
+            selection = TextRange(7),
+            composition = TextRange(5, 7)
+        )
+        val rawNew = TextFieldValue(
+            text = "x = 'Amp')",
+            selection = TextRange(8),
+            composition = TextRange(5, 8)
+        )
+        val processed = PythonEditorUtils.applyAutoIndentOnEdit(old, rawNew)
+        assertEquals("x = 'Amp')", processed.text)
+        assertEquals(TextRange(8), processed.selection)
+        assertEquals(TextRange(5, 8), processed.composition)
+
+        // Backspace while composing must NOT trigger smart 4-space dedent
+        val oldInd = TextFieldValue("    ", TextRange(4), composition = TextRange(0, 4))
+        val newInd = TextFieldValue("   ", TextRange(3), composition = TextRange(0, 3))
+        val keepComp = PythonEditorUtils.applyAutoIndentOnEdit(oldInd, newInd)
+        assertEquals("   ", keepComp.text)
+        assertEquals(TextRange(3), keepComp.selection)
+        assertEquals(TextRange(0, 3), keepComp.composition)
+
+        // Tab AFTER cursor must NOT shift cursor forward
+        val beforeTab = TextFieldValue("a = 1", TextRange(2))
+        val withTrailingTab = TextFieldValue("a = 1\t", TextRange(2))
+        val normRes = PythonEditorUtils.applyAutoIndentOnEdit(beforeTab, withTrailingTab)
+        assertEquals("a = 1    ", normRes.text)
+        assertEquals(TextRange(2), normRes.selection)
+    }
+
+    @Test
+    fun syntaxCheckerFlagsAccidentalBraceSetLiteralsInCode() {
+        val code = """
+            if isinstance({tokens['mLoad74']}, int):
+                Mload74 = {tokens['mLoad74']}
+            if isinstance({tokens['mLoad74']}, str):
+                Mload74 = {tokens['mLoad74']}.replace('Amp', '')
+        """.trimIndent()
+        val diags = com.example.core.engine.PythonSyntaxChecker.check(
+            code,
+            selectedSources = listOf("tokens")
+        )
+        val warnings = diags.filter { it.severity == com.example.core.engine.PythonSyntaxChecker.Severity.WARNING }
+        val errors = diags.filter { it.severity == com.example.core.engine.PythonSyntaxChecker.Severity.ERROR }
+        assertTrue("Expected isinstance set-literal warning, got: $diags", warnings.any { it.line == 1 && it.message.contains("set") })
+        assertTrue("Expected isinstance set-literal warning on line 3, got: $diags", warnings.any { it.line == 3 && it.message.contains("set") })
+        assertTrue("Expected .replace on set error on line 4, got: $diags", errors.any { it.line == 4 && it.message.contains("replace") })
+
+        // Valid set usage must NOT be flagged
+        val valid = "s = {1, 2}\nif isinstance(s, set):\n    {1, 2}.add(3)"
+        val validDiags = com.example.core.engine.PythonSyntaxChecker.check(valid)
+        assertTrue("Expected no set-literal false positives, got: $validDiags", validDiags.isEmpty())
+    }
 }
