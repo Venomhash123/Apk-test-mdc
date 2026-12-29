@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -246,8 +247,14 @@ private fun ManualTokenInputCard(
 ) {
     val extra = LocalToolkitColors.current
     val spec = token.manualSpec ?: return
+    var userCleared by remember(token.id, spec.defaultValue) { mutableStateOf(false) }
+    LaunchedEffect(token.id, spec.defaultValue) {
+        if (!userCleared && token.value.isBlank() && spec.defaultValue.isNotBlank()) {
+            onUpdateValue(spec.defaultValue)
+        }
+    }
     val effective = token.value.trim().ifBlank { spec.defaultValue.trim() }
-    val validation = remember(token.value, spec) { ManualTokenValidator.validate(effective, spec) }
+    val validation = remember(effective, spec) { ManualTokenValidator.validate(effective, spec) }
     val title = token.description.ifBlank { token.key }
 
     Surface(
@@ -380,7 +387,14 @@ private fun ManualTokenInputCard(
                     }
                     OutlinedTextField(
                         value = token.value,
-                        onValueChange = onUpdateValue,
+                        onValueChange = { incoming ->
+                            if (incoming.isEmpty() && token.value.isNotEmpty()) {
+                                userCleared = true
+                            } else if (incoming.isNotEmpty()) {
+                                userCleared = false
+                            }
+                            onUpdateValue(incoming)
+                        },
                         singleLine = spec.inputType != ManualInputType.MULTILINE_TEXT,
                         minLines = if (spec.inputType == ManualInputType.MULTILINE_TEXT) 2 else 1,
                         maxLines = if (spec.inputType == ManualInputType.MULTILINE_TEXT) 5 else 1,
@@ -416,7 +430,10 @@ private fun ManualTokenInputCard(
                 )
                 if (spec.defaultValue.isNotBlank() && token.value != spec.defaultValue) {
                     OutlinedButton(
-                        onClick = { onUpdateValue(spec.defaultValue) },
+                        onClick = {
+                            userCleared = false
+                            onUpdateValue(spec.defaultValue)
+                        },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.heightIn(min = 36.dp)
                     ) {

@@ -276,10 +276,16 @@ fun ManualTokenBuilderDialog(
                         customErrorMsg = customErr.trim(),
                         unit = unit.trim()
                     )
+                    val resolvedValue = when {
+                        existingToken == null -> defaultValue
+                        existingToken.value.isBlank() -> defaultValue
+                        existingToken.value == initSpec.defaultValue -> defaultValue
+                        else -> existingToken.value
+                    }
                     val tok = CustomTokenConfig(
                         id = existingToken?.id ?: "mtok-${System.nanoTime()}",
                         key = cleanKey,
-                        value = existingToken?.value ?: defaultValue,
+                        value = resolvedValue,
                         description = label.trim().ifBlank { cleanKey },
                         manualSpec = spec
                     )

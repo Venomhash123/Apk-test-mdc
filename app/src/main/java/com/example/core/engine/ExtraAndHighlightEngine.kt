@@ -222,7 +222,8 @@ object ExtraAndHighlightEngine {
         val cleanKey = tokenKey.trim().removePrefix("{").removeSuffix("}")
         if (cleanKey.isEmpty() || customTokens.isEmpty()) return ""
         if (tokenContext == null) {
-            return customTokens.firstOrNull { it.key.equals(cleanKey, ignoreCase = true) }?.value.orEmpty()
+            val tok = customTokens.firstOrNull { it.key.equals(cleanKey, ignoreCase = true) }
+            return tok?.value?.ifBlank { tok.manualSpec?.defaultValue.orEmpty() }.orEmpty()
         }
         return TokenEngine.interpolateWithTokens(
             template = "{$cleanKey}",

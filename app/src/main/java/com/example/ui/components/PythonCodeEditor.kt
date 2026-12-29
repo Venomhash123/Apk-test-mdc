@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -48,17 +47,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -155,15 +169,25 @@ object PythonEditorUtils {
         val oldT = old.text
         val newT = newVal.text
 
-        // Case 1: Single newline inserted (Enter pressed)
-        if (newVal.selection.collapsed && old.selection.collapsed &&
-            newT.length == oldT.length + 1
-        ) {
+        // Case 1: Single newline inserted (Enter pressed, including replacing active selection)
+        if (newVal.selection.collapsed && newVal.selection.start > 0) {
             val insPos = newVal.selection.start - 1
-            if (insPos in newT.indices && newT[insPos] == '\n') {
-                val prevLineStart = oldT.lastIndexOf('\n', (insPos - 1).coerceAtLeast(0))
-                    .let { if (insPos == 0) 0 else if (it < 0) 0 else it + 1 }
-                val prevLineBeforeCursor = oldT.substring(prevLineStart, insPos.coerceAtMost(oldT.length))
+            val oldSelMin = old.selection.min.coerceIn(0, oldT.length)
+            val oldSelMax = old.selection.max.coerceIn(oldSelMin, oldT.length)
+            val replacedSelectionWithNewline = insPos == oldSelMin &&
+                newT.length - newVal.selection.start == oldT.length - oldSelMax &&
+                newT[insPos] == '\n' &&
+                oldT.regionMatches(0, newT, 0, oldSelMin) &&
+                oldT.regionMatches(oldSelMax, newT, newVal.selection.start, oldT.length - oldSelMax)
+            val simpleSingleInsert = old.selection.collapsed &&
+                newT.length == oldT.length + 1 &&
+                newT[insPos] == '\n'
+            if (replacedSelectionWithNewline || simpleSingleInsert) {
+                val prevLineStart = if (insPos == 0) 0 else {
+                    val idx = newT.lastIndexOf('\n', insPos - 1)
+                    if (idx < 0) 0 else idx + 1
+                }
+                val prevLineBeforeCursor = newT.substring(prevLineStart, insPos)
                 val baseIndent = prevLineBeforeCursor.takeWhile { it == ' ' }
                 val codeOnly = stripTrailingComment(prevLineBeforeCursor).trim()
 
@@ -257,9 +281,10 @@ object PythonEditorUtils {
             return insertAtCursor(value, " ".repeat(deltaSpaces))
         }
 
+        val effectiveEnd = if (selEnd > selStart && text[selEnd - 1] == '\n') selEnd - 1 else selEnd
         val blockStart = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0))
             .let { if (selStart == 0) 0 else if (it < 0) 0 else it + 1 }
-        val blockEnd = text.indexOf('\n', selEnd).let { if (it < 0) text.length else it }
+        val blockEnd = text.indexOf('\n', effectiveEnd).let { if (it < 0) text.length else it }
         val segment = text.substring(blockStart, blockEnd)
         val lines = segment.split('\n')
 
@@ -280,7 +305,84 @@ object PythonEditorUtils {
         val replaced = newLines.joinToString("\n")
         val updatedText = text.substring(0, blockStart) + replaced + text.substring(blockEnd)
         val newStart = (selStart + firstDelta).coerceIn(blockStart, updatedText.length)
-        val newEnd = (selEnd + deltaTotal).coerceIn(newStart, updatedText.length)
+        val newEnd = if (selStart == selEnd) {
+            newStart
+        } else {
+            (selEnd + deltaTotal).coerceIn(newStart, updatedText.length)
+        }
+        return TextFieldValue(updatedText, TextRange(newStart, newEnd))
+    }
+
+    /**
+     * Toggles `# ` line comments on the active line or all lines spanned by selection (Ctrl/Cmd + /).
+     */
+    fun toggleLineComments(value: TextFieldValue): TextFieldValue {
+        val text = value.text
+        val selStart = value.selection.min.coerceIn(0, text.length)
+        val selEnd = value.selection.max.coerceIn(0, text.length)
+        val effectiveEnd = if (selEnd > selStart && text[selEnd - 1] == '\n') selEnd - 1 else selEnd
+        val blockStart = text.lastIndexOf('\n', (selStart - 1).coerceAtLeast(0))
+            .let { if (selStart == 0) 0 else if (it < 0) 0 else it + 1 }
+        val blockEnd = text.indexOf('\n', effectiveEnd).let { if (it < 0) text.length else it }
+        val segment = text.substring(blockStart, blockEnd)
+        val lines = segment.split('\n')
+        val nonBlank = lines.filter { it.isNotBlank() }
+
+        var firstDelta = 0
+        var totalDelta = 0
+        val newLines = if (nonBlank.isEmpty()) {
+            lines.mapIndexed { idx, line ->
+                val updated = if (idx == 0 || lines.size == 1) "$line# " else line
+                val d = updated.length - line.length
+                if (idx == 0) firstDelta = d
+                totalDelta += d
+                updated
+            }
+        } else {
+            val allCommented = nonBlank.all { it.trimStart().startsWith("#") }
+            if (allCommented) {
+                lines.mapIndexed { idx, line ->
+                    val updated = if (line.isBlank()) {
+                        line
+                    } else {
+                        val hashPos = line.indexOfFirst { it != ' ' }
+                        when {
+                            hashPos >= 0 && line.startsWith("# ", hashPos) ->
+                                line.removeRange(hashPos, hashPos + 2)
+                            hashPos >= 0 && line[hashPos] == '#' ->
+                                line.removeRange(hashPos, hashPos + 1)
+                            else -> line
+                        }
+                    }
+                    val d = updated.length - line.length
+                    if (idx == 0) firstDelta = d
+                    totalDelta += d
+                    updated
+                }
+            } else {
+                val minIndent = nonBlank.minOf { it.takeWhile { ch -> ch == ' ' }.length }
+                lines.mapIndexed { idx, line ->
+                    val updated = if (line.isBlank()) {
+                        line
+                    } else {
+                        line.substring(0, minIndent) + "# " + line.substring(minIndent)
+                    }
+                    val d = updated.length - line.length
+                    if (idx == 0) firstDelta = d
+                    totalDelta += d
+                    updated
+                }
+            }
+        }
+
+        val replaced = newLines.joinToString("\n")
+        val updatedText = text.substring(0, blockStart) + replaced + text.substring(blockEnd)
+        val newStart = (selStart + firstDelta).coerceIn(blockStart, updatedText.length)
+        val newEnd = if (selStart == selEnd) {
+            newStart
+        } else {
+            (selEnd + totalDelta).coerceIn(newStart, updatedText.length)
+        }
         return TextFieldValue(updatedText, TextRange(newStart, newEnd))
     }
 
@@ -983,7 +1085,7 @@ fun PythonCodeEditor(
     fun pushChange(next: TextFieldValue) {
         if (next.text != value.text) {
             undoStack.add(value)
-            if (undoStack.size > 50) undoStack.removeAt(0)
+            if (undoStack.size > 100) undoStack.removeAt(0)
             redoStack.clear()
         }
         onValueChange(next)
@@ -1159,7 +1261,12 @@ private fun PythonCodeEditorSurface(
     val hScroll = rememberScrollState()
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
+    val focusRequester = remember { FocusRequester() }
     var lastTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var lastSeenInternalValue by remember { mutableStateOf(value) }
+    var scrollRequestSeq by remember { mutableIntStateOf(0) }
+    var actualViewportHeightPx by remember { mutableFloatStateOf(0f) }
+    var actualCodeWidthPx by remember { mutableFloatStateOf(0f) }
 
     val lineHeightSp = (fontSp * 1.5f).sp
     val lineHeightDp = with(density) { lineHeightSp.toDp() }
@@ -1172,21 +1279,51 @@ private fun PythonCodeEditorSurface(
     val fourSpacePx = remember(fontSp, density) {
         textMeasurer.measure("    ", style = monoStyle).size.width.toFloat().coerceAtLeast(1f)
     }
+    val lineWidthCache = remember(fontSp, density) { HashMap<String, Float>() }
     val longestLinePx = remember(lines, fontSp, density) {
+        if (lineWidthCache.size > 2000) lineWidthCache.clear()
         var maxW = 0f
         for (ln in lines) {
-            if (ln.isNotEmpty()) {
-                val w = textMeasurer.measure(ln, style = monoStyle).size.width.toFloat()
-                if (w > maxW) maxW = w
+            if (ln.isEmpty()) continue
+            val w = lineWidthCache[ln] ?: textMeasurer.measure(ln, style = monoStyle).size.width.toFloat().also {
+                lineWidthCache[ln] = it
             }
+            if (w > maxW) maxW = w
         }
         maxW
     }
     val horizontalPadPx = with(density) { 8.dp.toPx() }
     val verticalPadPx = with(density) { 8.dp.toPx() }
     val lineHeightPx = with(density) { lineHeightSp.toPx() }
-    val gutterWidthDp = 40.dp
-    val gutterWidthPx = with(density) { gutterWidthDp.toPx() }
+    val gutterDigits = lines.size.toString().length.coerceAtLeast(2)
+    val gutterWidthDp = (14f + gutterDigits * (fontSp * 0.72f)).dp.coerceAtLeast(36.dp)
+
+    fun commitProgrammaticEdit(next: TextFieldValue) {
+        lastSeenInternalValue = next
+        pushChange(next)
+        scrollRequestSeq++
+        focusRequester.requestFocus()
+    }
+
+    fun triggerUndo() {
+        onUndo()
+        scrollRequestSeq++
+        focusRequester.requestFocus()
+    }
+
+    fun triggerRedo() {
+        onRedo()
+        scrollRequestSeq++
+        focusRequester.requestFocus()
+    }
+
+    // Trigger cursor-visibility scroll only when value changes from outside pointer-only selection (e.g. diagnostic jump / undo / redo)
+    LaunchedEffect(value) {
+        if (value != lastSeenInternalValue) {
+            lastSeenInternalValue = value
+            scrollRequestSeq++
+        }
+    }
 
     Surface(
         shape = if (isFullscreen) RoundedCornerShape(0.dp) else RoundedCornerShape(10.dp),
@@ -1333,50 +1470,50 @@ private fun PythonCodeEditorSurface(
                             contentDesc = "Undo",
                             tag = "py_key_undo",
                             enabled = undoEnabled,
-                            onClick = onUndo
+                            onClick = ::triggerUndo
                         )
                         EditorIconKey(
                             icon = Icons.AutoMirrored.Rounded.Redo,
                             contentDesc = "Redo",
                             tag = "py_key_redo",
                             enabled = redoEnabled,
-                            onClick = onRedo
+                            onClick = ::triggerRedo
                         )
                         EditorKeyChip("⇥", "Indent +4", "py_key_indent") {
-                            pushChange(PythonEditorUtils.indentSelection(value, +4))
+                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(value, +4))
                         }
                         EditorKeyChip("⇤", "Dedent -4", "py_key_dedent") {
-                            pushChange(PythonEditorUtils.indentSelection(value, -4))
+                            commitProgrammaticEdit(PythonEditorUtils.indentSelection(value, -4))
                         }
                         EditorKeyChip(":", "Colon", "py_key_colon") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, ":"))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, ":"))
                         }
                         EditorKeyChip("()", "Parens", "py_key_parens") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "()", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "()", 1))
                         }
                         EditorKeyChip("[]", "Brackets", "py_key_brackets") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "[]", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "[]", 1))
                         }
                         EditorKeyChip("{}", "Braces", "py_key_braces") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "{}", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "{}", 1))
                         }
                         EditorKeyChip("\"\"", "Double quotes", "py_key_dquote") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "\"\"", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "\"\"", 1))
                         }
                         EditorKeyChip("''", "Single quotes", "py_key_squote") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "''", 1))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "''", 1))
                         }
                         EditorKeyChip("f\"\"", "f-string", "py_key_fstr") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "f\"\"", 2))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, "f\"\"", 2))
                         }
                         EditorKeyChip("==", "Equals", "py_key_eqeq") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, " == "))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, " == "))
                         }
                         EditorKeyChip("!=", "Not equal", "py_key_neq") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, " != "))
+                            commitProgrammaticEdit(PythonEditorUtils.insertAtCursor(value, " != "))
                         }
-                        EditorKeyChip("#", "Comment", "py_key_hash") {
-                            pushChange(PythonEditorUtils.insertAtCursor(value, "# "))
+                        EditorKeyChip("#/", "Toggle comment", "py_key_hash") {
+                            commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(value))
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -1385,7 +1522,7 @@ private fun PythonCodeEditorSurface(
                                 .minimumInteractiveComponentSize()
                                 .clickable {
                                     val formatted = PythonEditorUtils.autoFormatCode(value.text)
-                                    pushChange(
+                                    commitProgrammaticEdit(
                                         TextFieldValue(
                                             formatted,
                                             TextRange(formatted.length)
@@ -1440,7 +1577,7 @@ private fun PythonCodeEditorSurface(
                                 "not " to "not"
                             ).forEach { (ins, lbl) ->
                                 EditorKeyChip(lbl, "Insert $lbl", "py_fs_kw_$lbl") {
-                                    pushChange(PythonEditorUtils.insertSmartKeyword(value, ins))
+                                    commitProgrammaticEdit(PythonEditorUtils.insertSmartKeyword(value, ins))
                                 }
                             }
                         }
@@ -1476,7 +1613,7 @@ private fun PythonCodeEditorSurface(
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
-                                    pushChange(PythonEditorUtils.applySuggestion(value, item))
+                                    commitProgrammaticEdit(PythonEditorUtils.applySuggestion(value, item))
                                 }
                                 .testTag("py_ac_${item.label}")
                         ) {
@@ -1506,29 +1643,51 @@ private fun PythonCodeEditorSurface(
 
             HorizontalDivider(color = borderCol.copy(alpha = 0.6f))
 
-            // Code body with exact horizontal scrolling (no wrapping) & auto cursor-above-keyboard scrolling
+            // Code body with exact horizontal scrolling (no wrapping), synchronized gutter, and non-locking cursor scroll
             BoxWithConstraints(
-                modifier = if (isFullscreen) {
+                modifier = (if (isFullscreen) {
                     Modifier.fillMaxWidth().weight(1f)
                 } else {
                     Modifier.fillMaxWidth().heightIn(min = 170.dp, max = 320.dp)
-                }
+                }).onSizeChanged { actualViewportHeightPx = it.height.toFloat() }
             ) {
-                val viewportHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(lineHeightPx * 2f)
+                val viewportHeightPx = if (actualViewportHeightPx > 0f) {
+                    actualViewportHeightPx
+                } else {
+                    constraints.maxHeight.toFloat().coerceAtLeast(lineHeightPx * 2f)
+                }
+                val viewportMinHeightDp = with(density) {
+                    if (isFullscreen) constraints.maxHeight.toDp() else constraints.minHeight.toDp()
+                }.coerceAtLeast(170.dp)
                 val codeMinWidthDp = (maxWidth - gutterWidthDp).coerceAtLeast(160.dp)
-                val codeViewportWidthPx = with(density) { codeMinWidthDp.toPx() }.coerceAtLeast(100f)
-                val longestLineDp = with(density) { longestLinePx.toDp() } + 36.dp
+                val codeViewportWidthPx = if (actualCodeWidthPx > 0f) {
+                    actualCodeWidthPx
+                } else {
+                    with(density) { codeMinWidthDp.toPx() }.coerceAtLeast(100f)
+                }
+                val longestLineDp = with(density) { longestLinePx.toDp() } + 40.dp
                 val canvasWidthDp = maxOf(codeMinWidthDp, longestLineDp)
+                val contentHeightDp = 16.dp + lineHeightDp * lines.size.coerceAtLeast(1)
+                val minEditorHeightDp = maxOf(viewportMinHeightDp, contentHeightDp)
 
-                // Automatically scroll vertically & horizontally so the active cursor stays visible above the keyboard
-                LaunchedEffect(value.selection, value.text, viewportHeightPx, codeViewportWidthPx, lastTextLayout) {
-                    val layout = lastTextLayout ?: return@LaunchedEffect
+                // Scroll viewport ONLY when cursorScrollSeq increments (edits, shortcuts, nav keys, error jump).
+                // Never triggers on manual scroll or layout changes.
+                LaunchedEffect(scrollRequestSeq) {
+                    if (scrollRequestSeq == 0) return@LaunchedEffect
+                    withFrameNanos { }
+                    var layout = lastTextLayout ?: return@LaunchedEffect
+                    if (layout.layoutInput.text.text != value.text) {
+                        withFrameNanos { }
+                        layout = lastTextLayout ?: return@LaunchedEffect
+                    }
+                    if (vScroll.isScrollInProgress || hScroll.isScrollInProgress) return@LaunchedEffect
+
                     val safeEnd = value.selection.end.coerceIn(0, layout.layoutInput.text.length)
                     val rect = layout.getCursorRect(safeEnd)
 
                     val curTop = rect.top + verticalPadPx
                     val curBottom = rect.bottom + verticalPadPx
-                    val bottomPad = lineHeightPx * 1.5f
+                    val bottomPad = lineHeightPx * 1.25f
                     val topPad = lineHeightPx * 0.5f
 
                     val visibleTop = vScroll.value.toFloat()
@@ -1574,13 +1733,12 @@ private fun PythonCodeEditorSurface(
                         .fillMaxWidth()
                         .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
                         .verticalScroll(vScroll)
-                        .height(IntrinsicSize.Min)
                 ) {
-                    // Fixed-width line number gutter
+                    // Fixed-width line number gutter synced lockstep with vertical scroll
                     Column(
                         modifier = Modifier
                             .width(gutterWidthDp)
-                            .fillMaxHeight()
+                            .heightIn(min = minEditorHeightDp)
                             .background(gutterBg)
                             .padding(vertical = 8.dp, horizontal = 6.dp),
                         horizontalAlignment = Alignment.End
@@ -1589,22 +1747,30 @@ private fun PythonCodeEditorSurface(
                             val ln = idx + 1
                             val isErr = errorLine == ln
                             val isCur = cursorLine == ln
-                            Text(
-                                text = ln.toString(),
-                                style = TextStyle(
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontSize = (fontSp - 1f).coerceAtLeast(9f).sp,
-                                    lineHeight = lineHeightSp,
-                                    fontWeight = if (isErr || isCur) FontWeight.Bold else FontWeight.Normal,
-                                    color = when {
-                                        isErr -> if (syntaxError != null) MaterialTheme.colorScheme.error else warnColor
-                                        isCur -> MaterialTheme.colorScheme.primary
-                                        else -> gutterText
-                                    },
-                                    textAlign = TextAlign.End
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(lineHeightDp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = ln.toString(),
+                                    style = TextStyle(
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontSize = (fontSp - 1f).coerceAtLeast(9f).sp,
+                                        lineHeight = lineHeightSp,
+                                        fontWeight = if (isErr || isCur) FontWeight.Bold else FontWeight.Normal,
+                                        color = when {
+                                            isErr -> if (syntaxError != null) MaterialTheme.colorScheme.error else warnColor
+                                            isCur -> MaterialTheme.colorScheme.primary
+                                            else -> gutterText
+                                        },
+                                        textAlign = TextAlign.End
+                                    ),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
 
@@ -1612,14 +1778,34 @@ private fun PythonCodeEditorSurface(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
+                            .heightIn(min = minEditorHeightDp)
+                            .onSizeChanged { actualCodeWidthPx = it.width.toFloat() }
                             .horizontalScroll(hScroll)
                     ) {
                         Box(
                             modifier = Modifier
                                 .width(canvasWidthDp)
-                                .fillMaxHeight()
+                                .heightIn(min = minEditorHeightDp)
                                 .drawBehind {
+                                    // Draw active cursor & error line highlights directly on canvas
+                                    val errIdx = errorLine?.let { it - 1 }
+                                    if (errIdx != null && errIdx in lines.indices && syntaxError != null) {
+                                        drawRect(
+                                            color = errorLineBg,
+                                            topLeft = Offset(0f, verticalPadPx + errIdx * lineHeightPx),
+                                            size = Size(size.width, lineHeightPx)
+                                        )
+                                    }
+                                    val curIdx = (cursorLine - 1).coerceIn(0, (lines.size - 1).coerceAtLeast(0))
+                                    if (curIdx in lines.indices && !(errIdx == curIdx && syntaxError != null)) {
+                                        drawRect(
+                                            color = activeLineBg,
+                                            topLeft = Offset(0f, verticalPadPx + curIdx * lineHeightPx),
+                                            size = Size(size.width, lineHeightPx)
+                                        )
+                                    }
+                                    // Draw 4-space indent guide lines
+                                    val guideStroke = 1.dp.toPx()
                                     lines.forEachIndexed { idx, lineText ->
                                         val leadingSpaces = lineText.takeWhile { it == ' ' }.length
                                         val levels = leadingSpaces / 4
@@ -1632,7 +1818,7 @@ private fun PythonCodeEditorSurface(
                                                     color = guideColor,
                                                     start = Offset(x, yTop),
                                                     end = Offset(x, yBot),
-                                                    strokeWidth = 1.dp.toPx()
+                                                    strokeWidth = guideStroke
                                                 )
                                             }
                                         }
@@ -1640,27 +1826,18 @@ private fun PythonCodeEditorSurface(
                                 }
                                 .padding(vertical = 8.dp)
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                for (idx in lines.indices) {
-                                    val ln = idx + 1
-                                    val bg = when {
-                                        errorLine == ln && syntaxError != null -> errorLineBg
-                                        cursorLine == ln -> activeLineBg
-                                        else -> Color.Transparent
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(lineHeightDp)
-                                            .background(bg)
-                                    )
-                                }
-                            }
-
                             BasicTextField(
                                 value = value,
                                 onValueChange = { incoming ->
-                                    pushChange(PythonEditorUtils.applyAutoIndentOnEdit(value, incoming))
+                                    if (incoming.text == value.text) {
+                                        lastSeenInternalValue = incoming
+                                        onValueChange(incoming)
+                                    } else {
+                                        val processed = PythonEditorUtils.applyAutoIndentOnEdit(value, incoming)
+                                        lastSeenInternalValue = processed
+                                        pushChange(processed)
+                                        scrollRequestSeq++
+                                    }
                                 },
                                 textStyle = monoStyle,
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -1668,7 +1845,48 @@ private fun PythonCodeEditorSurface(
                                 onTextLayout = { lastTextLayout = it },
                                 modifier = Modifier
                                     .width(canvasWidthDp)
+                                    .heightIn(min = (minEditorHeightDp - 16.dp).coerceAtLeast(lineHeightDp))
                                     .padding(horizontal = 8.dp)
+                                    .focusRequester(focusRequester)
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        val isCtrlOrCmd = event.isCtrlPressed || event.isMetaPressed
+                                        when {
+                                            event.key == Key.Tab && !isCtrlOrCmd && !event.isAltPressed -> {
+                                                val delta = if (event.isShiftPressed) -4 else +4
+                                                commitProgrammaticEdit(PythonEditorUtils.indentSelection(value, delta))
+                                                true
+                                            }
+                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Slash -> {
+                                                commitProgrammaticEdit(PythonEditorUtils.toggleLineComments(value))
+                                                true
+                                            }
+                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && event.isShiftPressed -> {
+                                                triggerRedo()
+                                                true
+                                            }
+                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Z && !event.isShiftPressed -> {
+                                                triggerUndo()
+                                                true
+                                            }
+                                            isCtrlOrCmd && !event.isAltPressed && event.key == Key.Y -> {
+                                                triggerRedo()
+                                                true
+                                            }
+                                            event.key == Key.DirectionUp ||
+                                                event.key == Key.DirectionDown ||
+                                                event.key == Key.DirectionLeft ||
+                                                event.key == Key.DirectionRight ||
+                                                event.key == Key.MoveHome ||
+                                                event.key == Key.MoveEnd ||
+                                                event.key == Key.PageUp ||
+                                                event.key == Key.PageDown -> {
+                                                scrollRequestSeq++
+                                                false
+                                            }
+                                            else -> false
+                                        }
+                                    }
                                     .testTag("script_token_code_input")
                             )
                         }
@@ -1686,7 +1904,11 @@ private fun PythonCodeEditorSurface(
                     .clickable(enabled = errorLine != null) {
                         errorLine?.let { ln ->
                             val off = PythonEditorUtils.lineStartOffset(value.text, ln)
-                            onValueChange(value.copy(selection = TextRange(off)))
+                            val next = value.copy(selection = TextRange(off))
+                            lastSeenInternalValue = next
+                            onValueChange(next)
+                            scrollRequestSeq++
+                            focusRequester.requestFocus()
                         }
                     }
                     .padding(horizontal = 8.dp, vertical = 4.dp),

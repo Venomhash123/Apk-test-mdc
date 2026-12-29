@@ -1097,7 +1097,12 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
         if (cycle != null) {
             return "Circular reference mila: ${cycle.joinToString(" -> ")}"
         }
-        val saved = token.copy(key = cleanKey)
+        val mSpec = token.manualSpec
+        val saved = if (mSpec != null && token.value.isBlank() && mSpec.defaultValue.isNotBlank()) {
+            token.copy(key = cleanKey, value = mSpec.defaultValue)
+        } else {
+            token.copy(key = cleanKey)
+        }
         _uiState.update { s ->
             val list = s.config.customTokens.toMutableList()
             val idx = list.indexOfFirst { it.id == saved.id }

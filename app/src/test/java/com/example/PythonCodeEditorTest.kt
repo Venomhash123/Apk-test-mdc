@@ -126,4 +126,89 @@ class PythonCodeEditorTest {
 
         assertNull(PythonEditorUtils.findBracketOrQuoteHint("# only comment (\nreturn \"ok\""))
     }
+
+    @Test
+    fun toggleLineCommentsWorksForSingleAndMultiLineSelections() {
+        // Single collapsed line comment -> uncomment
+        val single = TextFieldValue("    x = 1\n    y = 2", TextRange(6))
+        val commentedSingle = PythonEditorUtils.toggleLineComments(single)
+        assertEquals("    # x = 1\n    y = 2", commentedSingle.text)
+        val uncommentedSingle = PythonEditorUtils.toggleLineComments(commentedSingle)
+        assertEquals("    x = 1\n    y = 2", uncommentedSingle.text)
+
+        // Multi-line selection with uneven indents & blank line uses common min indent
+        val multi = TextFieldValue("if a:\n    x = 1\n\n    y = 2\nz = 3", TextRange(0, 26))
+        val commentedMulti = PythonEditorUtils.toggleLineComments(multi)
+        assertEquals("# if a:\n#     x = 1\n\n#     y = 2\nz = 3", commentedMulti.text)
+        val uncommentedMulti = PythonEditorUtils.toggleLineComments(commentedMulti)
+        assertEquals("if a:\n    x = 1\n\n    y = 2\nz = 3", uncommentedMulti.text)
+    }
+
+    @Test
+    fun selectionReplacingEnterAndTrailingNewlineIndentWorkProperly() {
+        // Replacing selected text with Enter after colon still auto-indents +4
+        val oldSel = TextFieldValue("if x > 0: # note\n    abc", TextRange(16, 24))
+        val afterEnter = TextFieldValue("if x > 0: # note\n", TextRange(17))
+        // Here '\n' was at index 16 (replacing "\n    abc"), previous line ends with ":" (ignoring "# note")
+        val res = PythonEditorUtils.applyAutoIndentOnEdit(oldSel, afterEnter)
+        assertEquals("if x > 0: # note\n    ", res.text)
+        assertEquals(TextRange(21), res.selection)
+
+        // Multi-line selection ending right at '\n' must NOT indent the next untouched line
+        val doc = TextFieldValue("a = 1\nb = 2\nc = 3", TextRange(0, 12))
+        val indented = PythonEditorUtils.indentSelection(doc, +4)
+        assertEquals("    a = 1\n    b = 2\nc = 3", indented.text)
+        val dedented = PythonEditorUtils.indentSelection(indented, -4)
+        assertEquals("a = 1\nb = 2\nc = 3", dedented.text)
+
+        // Single-line Shift+Tab with cursor inside leading spaces clamps cleanly
+        val singleCursor = TextFieldValue("    val = 1", TextRange(2))
+        val singleDedent = PythonEditorUtils.indentSelection(singleCursor, -4)
+        assertEquals("val = 1", singleDedent.text)
+        assertEquals(TextRange(0), singleDedent.selection)
+    }
+
+    @Test
+    fun manualTokenDefaultValueResolvesWithoutManualTabClick() {
+        val tok = com.example.core.model.CustomTokenConfig(
+            id = "m_op",
+            key = "load_mw",
+            value = "",
+            manualSpec = com.example.core.model.ManualTokenSpec(defaultValue = "25")
+        )
+        val evaluated = com.example.core.engine.TokenEngine.evaluateToken(
+            token = tok,
+            context = com.example.core.engine.TokenEvalContext(
+                date = "28/12/2026",
+                mode = "R",
+                feeders = emptyList(),
+                validatedEvents = emptyList(),
+                registerBlocks = emptyList(),
+                report33Rows = emptyList()
+            ),
+            allTokens = listOf(tok)
+        )
+        assertEquals("25", evaluated.resolvedValue)
+        assertEquals("25", evaluated.displayValue)
+
+        // Also verify ExtraAndHighlightEngine.evaluateCalculatedColumn with null tokenContext resolves manualSpec.defaultValue
+        val calcCol = com.example.core.model.ExtraColumnConfig(
+            id = "total_mw",
+            label = "Total MW",
+            kind = com.example.core.model.ExtraColKind.CALCULATED,
+            calc = com.example.core.model.ExtraColCalcSpec(
+                op = com.example.core.model.CalcOp.ADD,
+                colA = "base",
+                operandBMode = com.example.core.model.CalcOperandMode.TOKEN,
+                tokenKeyB = "load_mw"
+            )
+        )
+        val out = com.example.core.engine.ExtraAndHighlightEngine.evaluateCalculatedColumn(
+            col = calcCol,
+            fields = mapOf("base" to "10"),
+            customTokens = listOf(tok),
+            tokenContext = null
+        )
+        assertEquals("35", out)
+    }
 }
