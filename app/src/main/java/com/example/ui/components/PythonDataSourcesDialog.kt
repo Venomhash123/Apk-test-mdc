@@ -128,11 +128,13 @@ fun PythonDataSourcesDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Body
+                val bodyVScroll = rememberScrollState()
                 Column(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .drawScrollIndicators(vScroll = bodyVScroll)
+                        .verticalScroll(bodyVScroll)
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -417,43 +419,25 @@ internal fun DataSourceValueTabs(
         )
 
         // Scrollable code/value display box
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = if (isActual) {
+        UniversalMonospaceBox(
+            text = if (isActual) {
+                sourcePreview.sampleText
+            } else {
+                sourcePreview.previewText.ifBlank { sourcePreview.sampleText }
+            },
+            minHeight = 40.dp,
+            maxHeight = maxHeightDp.dp,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+            textColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = if (isActual) {
                 extra.validBadgeBg.copy(alpha = 0.4f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHighest
             },
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isActual) extra.excelBtnBorder else MaterialTheme.colorScheme.outlineVariant
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = maxHeightDp.dp)
-                    .verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState())
-                    .padding(8.dp)
-            ) {
-                SelectionContainer {
-                    Text(
-                        text = if (isActual) {
-                            sourcePreview.sampleText
-                        } else {
-                            sourcePreview.previewText.ifBlank { sourcePreview.sampleText }
-                        },
-                        fontFamily = JetBrainsMonoFont,
-                        fontSize = 10.5.sp,
-                        lineHeight = 15.sp,
-                        softWrap = false,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
+            borderColor = if (isActual) extra.excelBtnBorder else MaterialTheme.colorScheme.outlineVariant,
+            cornerRadius = 8.dp
+        )
     }
 }
 
@@ -548,47 +532,31 @@ fun PythonLiveOutputDialog(
                 HorizontalDivider()
 
                 // Bi-directionally scrollable live output viewer (up/down & left/right, no wrapping)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (preview.ok) {
+                UniversalMonospaceBox(
+                    text = displayText,
+                    minHeight = 140.dp,
+                    maxHeight = 420.dp,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    textColor = if (preview.ok) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    containerColor = if (preview.ok) {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     } else {
                         extra.errorRowBg
                     },
-                    border = BorderStroke(
-                        1.dp,
-                        if (preview.ok) extra.gridBorder else MaterialTheme.colorScheme.error
-                    ),
+                    borderColor = if (preview.ok) extra.gridBorder else MaterialTheme.colorScheme.error,
+                    cornerRadius = 10.dp,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
                         .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 140.dp, max = 420.dp)
-                            .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp)
-                            .testTag("py_live_output_scroll_box")
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = displayText,
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                softWrap = false,
-                                color = if (preview.ok) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                }
-                            )
-                        }
-                    }
-                }
+                        .testTag("py_live_output_scroll_box")
+                )
 
                 HorizontalDivider()
                 Row(

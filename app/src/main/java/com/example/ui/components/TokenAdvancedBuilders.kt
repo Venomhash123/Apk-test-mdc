@@ -108,10 +108,12 @@ fun ManualTokenBuilderDialog(
             )
         },
         text = {
+            val manualVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .drawScrollIndicators(vScroll = manualVScroll)
+                    .verticalScroll(manualVScroll)
                     .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -375,10 +377,12 @@ fun ConditionalTokenBuilderDialog(
             )
         },
         text = {
+            val condVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .drawScrollIndicators(vScroll = condVScroll)
+                    .verticalScroll(condVScroll)
                     .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -387,19 +391,17 @@ fun ConditionalTokenBuilderDialog(
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = extra.validBadgeBg.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Live Preview: $livePreview",
-                        fontFamily = JetBrainsMonoFont,
-                        fontSize = 11.sp,
-                        color = extra.validBadgeText,
-                        modifier = Modifier.padding(8.dp)
-                    )
-                }
+                UniversalMonospaceBox(
+                    text = "Live Preview: $livePreview",
+                    minHeight = 32.dp,
+                    maxHeight = 140.dp,
+                    fontSize = 11.sp,
+                    lineHeight = 15.5.sp,
+                    textColor = extra.validBadgeText,
+                    containerColor = extra.validBadgeBg.copy(alpha = 0.7f),
+                    borderColor = extra.validBadgeText.copy(alpha = 0.25f),
+                    cornerRadius = 8.dp
+                )
                 OutlinedTextField(
                     value = key,
                     onValueChange = { key = it.trim().replace(" ", "_") },

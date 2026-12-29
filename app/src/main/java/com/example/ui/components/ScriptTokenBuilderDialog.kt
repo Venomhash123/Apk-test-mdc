@@ -206,10 +206,12 @@ fun ScriptTokenBuilderDialog(
             }
         },
         text = {
+            val dialogVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .drawScrollIndicators(vScroll = dialogVScroll)
+                    .verticalScroll(dialogVScroll),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Live output preview
@@ -245,33 +247,18 @@ fun ScriptTokenBuilderDialog(
                                 )
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("script_preview_scroll_box")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 36.dp, max = 140.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(8.dp)
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        text = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error,
-                                        fontFamily = JetBrainsMonoFont,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 16.sp,
-                                        softWrap = false,
-                                        color = if (preview.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                        }
+                        UniversalMonospaceBox(
+                            text = if (preview.ok) preview.output.ifBlank { "(khali output)" } else preview.error,
+                            minHeight = 36.dp,
+                            maxHeight = 160.dp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            textColor = if (preview.ok) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            borderColor = null,
+                            cornerRadius = 6.dp,
+                            modifier = Modifier.testTag("script_preview_scroll_box")
+                        )
                     }
                 }
 
@@ -526,48 +513,59 @@ fun ScriptTokenBuilderDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = if (liveErrorCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                             )
-                            liveDiagnostics.take(12).forEach { d ->
-                                val isErr = d.severity == PythonSyntaxChecker.Severity.ERROR
-                                val tagLabel = if (isErr) "ERR" else "WARN"
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val linesArr = codeText.split("\n")
-                                            val targetLineIdx = (d.line - 1).coerceIn(0, (linesArr.size - 1).coerceAtLeast(0))
-                                            var offset = 0
-                                            for (li in 0 until targetLineIdx) {
-                                                offset += linesArr[li].length + 1
+                            UniversalScrollBox(
+                                maxHeight = 190.dp,
+                                enableVertical = true,
+                                enableHorizontal = true,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    liveDiagnostics.take(50).forEach { d ->
+                                        val isErr = d.severity == PythonSyntaxChecker.Severity.ERROR
+                                        val tagLabel = if (isErr) "ERR" else "WARN"
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    val linesArr = codeText.split("\n")
+                                                    val targetLineIdx = (d.line - 1).coerceIn(0, (linesArr.size - 1).coerceAtLeast(0))
+                                                    var offset = 0
+                                                    for (li in 0 until targetLineIdx) {
+                                                        offset += linesArr[li].length + 1
+                                                    }
+                                                    val colOffset = (d.column - 1).coerceIn(0, linesArr.getOrNull(targetLineIdx)?.length ?: 0)
+                                                    val pos = (offset + colOffset).coerceIn(0, codeText.length)
+                                                    codeField = codeField.copy(selection = TextRange(pos))
+                                                }
+                                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                                                .testTag("python_diag_item_${d.line}_${d.column}")
+                                        ) {
+                                            Text(
+                                                text = "[$tagLabel · Line ${d.line}, Col ${d.column}] ${d.message}",
+                                                fontFamily = JetBrainsMonoFont,
+                                                fontSize = 9.5.sp,
+                                                softWrap = false,
+                                                color = if (isErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (d.hint.isNotBlank()) {
+                                                Text(
+                                                    text = "  Hint: ${d.hint}",
+                                                    fontSize = 9.sp,
+                                                    softWrap = false,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
-                                            val colOffset = (d.column - 1).coerceIn(0, linesArr.getOrNull(targetLineIdx)?.length ?: 0)
-                                            val pos = (offset + colOffset).coerceIn(0, codeText.length)
-                                            codeField = codeField.copy(selection = TextRange(pos))
                                         }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("python_diag_item_${d.line}_${d.column}")
-                                ) {
-                                    Text(
-                                        text = "[$tagLabel · Line ${d.line}, Col ${d.column}] ${d.message}",
-                                        fontFamily = JetBrainsMonoFont,
-                                        fontSize = 9.5.sp,
-                                        color = if (isErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (d.hint.isNotBlank()) {
+                                    }
+                                    if (liveDiagnostics.size > 50) {
                                         Text(
-                                            text = "  Hint: ${d.hint}",
+                                            text = "+${liveDiagnostics.size - 50} more diagnostics...",
                                             fontSize = 9.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
-                            }
-                            if (liveDiagnostics.size > 12) {
-                                Text(
-                                    text = "+${liveDiagnostics.size - 12} more diagnostics...",
-                                    fontSize = 9.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
                     }

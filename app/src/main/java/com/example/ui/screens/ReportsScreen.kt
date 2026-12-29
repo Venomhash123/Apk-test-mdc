@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -60,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +105,8 @@ import com.example.ui.components.PdfExportDialog
 import com.example.ui.components.PickableValue
 import com.example.ui.components.PreExportWarningDialog
 import com.example.ui.components.TokenDataAddress
+import com.example.ui.components.UniversalMonospaceBox
+import com.example.ui.components.drawScrollIndicators
 import com.example.ui.components.pinchToZoom
 import com.example.ui.components.ExtraColumnTableCell
 import com.example.ui.components.highlightAccentColor
@@ -1872,10 +1876,13 @@ internal fun TextReportDialog(
             )
         },
         text = {
+            val reportDialogVScroll = rememberScrollState()
+            var scroll4WayView by remember { mutableStateOf(false) }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .drawScrollIndicators(vScroll = reportDialogVScroll)
+                    .verticalScroll(reportDialogVScroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (templates.size > 1) {
@@ -1909,21 +1916,77 @@ internal fun TextReportDialog(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = editableText,
-                    onValueChange = { editableText = it },
-                    textStyle = TextStyle(
-                        fontFamily = JetBrainsMonoFont,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompactActionButton(
+                        onClick = { scroll4WayView = false },
+                        bgColor = if (!scroll4WayView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = null,
+                        height = 28.dp,
+                        cornerRadius = 6.dp,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = "Edit Mode",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (!scroll4WayView) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    CompactActionButton(
+                        onClick = { scroll4WayView = true },
+                        bgColor = if (scroll4WayView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        borderColor = null,
+                        height = 28.dp,
+                        cornerRadius = 6.dp,
+                        horizontalPadding = 10.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("text_report_scroll_toggle")
+                    ) {
+                        Text(
+                            text = "4-Way Scroll View",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (scroll4WayView) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (scroll4WayView) {
+                    UniversalMonospaceBox(
+                        text = editableText.ifBlank { "(khali report)" },
+                        minHeight = 160.dp,
+                        maxHeight = 320.dp,
                         fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 12,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 160.dp)
-                        .testTag("text_report_editor")
-                )
+                        lineHeight = 16.sp,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        borderColor = MaterialTheme.colorScheme.outlineVariant,
+                        cornerRadius = 8.dp,
+                        contentPadding = PaddingValues(10.dp),
+                        modifier = Modifier.testTag("text_report_4way_box")
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = editableText,
+                        onValueChange = { editableText = it },
+                        textStyle = TextStyle(
+                            fontFamily = JetBrainsMonoFont,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 12,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp)
+                            .testTag("text_report_editor")
+                    )
+                }
 
                 Row(
                     modifier = Modifier

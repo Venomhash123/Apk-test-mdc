@@ -180,18 +180,18 @@ fun EngineWorkingAndRangeSection(
                         onCheckedChange = { onUpdate(engineRules.copy(rangeFormat = rf.copy(showDuration = it))) },
                         tag = "range_show_dur_switch"
                     )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Live {range} Preview:", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                            Text("05:00→06:30: \"$previewBoth\"", fontFamily = JetBrainsMonoFont, fontSize = 11.sp)
-                            Text("Only Se: \"$previewOnlySe\"  |  Only Tak: \"$previewOnlyTak\"", fontFamily = JetBrainsMonoFont, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                    Text("Live {range} Preview:", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    UniversalMonospaceBox(
+                        text = "05:00→06:30: \"$previewBoth\"\nOnly Se: \"$previewOnlySe\"  |  Only Tak: \"$previewOnlyTak\"",
+                        minHeight = 36.dp,
+                        maxHeight = 120.dp,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        cornerRadius = 8.dp
+                    )
                 }
             }
         }

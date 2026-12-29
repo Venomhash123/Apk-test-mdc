@@ -82,31 +82,49 @@ fun LivePreviewFeedbackCard(
                 }
             }
             if (feedback.previewText.isNotBlank()) {
-                Text(
+                UniversalMonospaceBox(
                     text = feedback.previewText,
-                    fontFamily = JetBrainsMonoFont,
+                    minHeight = 28.dp,
+                    maxHeight = 200.dp,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface
+                    lineHeight = 16.sp,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    borderColor = extra.gridBorder.copy(alpha = 0.65f),
+                    cornerRadius = 6.dp
                 )
             }
-            feedback.errors.forEach { err ->
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+            if (feedback.errors.isNotEmpty()) {
+                UniversalScrollBox(
+                    maxHeight = 140.dp,
+                    enableVertical = true,
+                    enableHorizontal = true,
+                    selectable = true,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(13.dp)
-                    )
-                    Text(
-                        text = err,
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        feedback.errors.forEach { err ->
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(13.dp)
+                                )
+                                Text(
+                                    text = err,
+                                    fontSize = 10.5.sp,
+                                    softWrap = false,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -191,12 +209,13 @@ fun HealthInspectorTab(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = accent.copy(alpha = 0.14f)
+                                    color = accent.copy(alpha = 0.14f),
+                                    modifier = Modifier.weight(1f, fill = false)
                                 ) {
                                     Text(
                                         text = "${if (isErr) "ERROR" else "WARN"} · ${issue.category}",

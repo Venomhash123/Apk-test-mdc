@@ -1712,7 +1712,9 @@ private fun PythonCodeEditorSurface(
                     Modifier.fillMaxWidth().weight(1f)
                 } else {
                     Modifier.fillMaxWidth().heightIn(min = 170.dp, max = 320.dp)
-                }).onSizeChanged { actualViewportHeightPx = it.height.toFloat() }
+                })
+                    .onSizeChanged { actualViewportHeightPx = it.height.toFloat() }
+                    .drawScrollIndicators(vScroll = vScroll, hScroll = hScroll)
             ) {
                 val viewportHeightPx = if (actualViewportHeightPx > 0f) {
                     actualViewportHeightPx

@@ -290,10 +290,12 @@ fun PdfExportDialog(
             }
         },
         text = {
+            val pdfVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .drawScrollIndicators(vScroll = pdfVScroll)
+                    .verticalScroll(pdfVScroll)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

@@ -211,25 +211,30 @@ fun FullFormsDialog(
             )
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            UniversalScrollBox(
+                maxHeight = 420.dp,
+                enableVertical = true,
+                enableHorizontal = false,
+                selectable = true,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                CodeSection(
-                    title = stringResource(R.string.section_type),
-                    items = dropdowns.type
-                )
-                CodeSection(
-                    title = stringResource(R.string.section_flag),
-                    items = dropdowns.flag
-                )
-                CodeSection(
-                    title = stringResource(R.string.section_side),
-                    items = dropdowns.side
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CodeSection(
+                        title = stringResource(R.string.section_type),
+                        items = dropdowns.type
+                    )
+                    CodeSection(
+                        title = stringResource(R.string.section_flag),
+                        items = dropdowns.flag
+                    )
+                    CodeSection(
+                        title = stringResource(R.string.section_side),
+                        items = dropdowns.side
+                    )
+                }
             }
         },
         confirmButton = {

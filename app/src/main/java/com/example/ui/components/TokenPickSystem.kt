@@ -358,8 +358,10 @@ fun TokenInsertPickerDialog(
                     )
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 380.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(tokens, key = { it.id }) { tok ->
@@ -376,42 +378,45 @@ fun TokenInsertPickerDialog(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val fnParams = tok.scriptSpec?.params.orEmpty()
-                                        val displayKey = if (fnParams.isNotEmpty()) {
-                                            "{${tok.key}(${fnParams.joinToString(", ")})}"
-                                        } else {
-                                            "{${tok.key}}"
-                                        }
-                                        Text(
-                                            text = displayKey,
-                                            fontFamily = JetBrainsMonoFont,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = eval?.displayValue.orEmpty(),
-                                            fontFamily = JetBrainsMonoFont,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = if (isBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                                        )
+                                    val fnParams = tok.scriptSpec?.params.orEmpty()
+                                    val displayKey = if (fnParams.isNotEmpty()) {
+                                        "{${tok.key}(${fnParams.joinToString(", ")})}"
+                                    } else {
+                                        "{${tok.key}}"
                                     }
                                     Text(
-                                        text = eval?.sourceLabel ?: tok.description,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = displayKey,
+                                        fontFamily = JetBrainsMonoFont,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
+                                    val liveVal = eval?.displayValue.orEmpty()
+                                    if (liveVal.isNotBlank()) {
+                                        UniversalMonospaceBox(
+                                            text = liveVal,
+                                            minHeight = 24.dp,
+                                            maxHeight = 76.dp,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            textColor = if (isBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                                            borderColor = extra.gridBorder.copy(alpha = 0.5f),
+                                            cornerRadius = 6.dp,
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                            selectable = false
+                                        )
+                                    }
+                                    val srcText = eval?.sourceLabel ?: tok.description
+                                    if (srcText.isNotBlank()) {
+                                        Text(
+                                            text = srcText,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -452,18 +457,22 @@ fun PreExportWarningDialog(
             }
         },
         text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            UniversalScrollBox(
+                maxHeight = 360.dp,
+                enableVertical = true,
+                enableHorizontal = true,
+                selectable = true,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                issues.forEach { issue ->
-                    Text(
-                        text = "• ${issue.message}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    issues.forEach { issue ->
+                        Text(
+                            text = "• ${issue.message}",
+                            fontSize = 12.sp,
+                            softWrap = false,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         },
@@ -740,10 +749,12 @@ fun TokenCreateDialog(
             }
         },
         text = {
+            val createVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .drawScrollIndicators(vScroll = createVScroll)
+                    .verticalScroll(createVScroll)
                     .padding(bottom = 48.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -760,35 +771,33 @@ fun TokenCreateDialog(
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
                             text = pickedAddress?.displayLabel ?: previewResult.sourceLabel,
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Aaj ki value:",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = previewResult.displayValue,
-                                fontFamily = JetBrainsMonoFont,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (!hasPreviewIssue && previewResult.status == TokenStatus.OK) {
-                                    extra.validBadgeText
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                }
-                            )
-                        }
+                        Text(
+                            text = "Aaj ki value:",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        UniversalMonospaceBox(
+                            text = previewResult.displayValue.ifBlank { "(khali)" },
+                            minHeight = 28.dp,
+                            maxHeight = 120.dp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            textColor = if (!hasPreviewIssue && previewResult.status == TokenStatus.OK) {
+                                extra.validBadgeText
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            borderColor = extra.gridBorder.copy(alpha = 0.6f),
+                            cornerRadius = 6.dp
+                        )
                         if (previewResult.reason.isNotBlank()) {
                             Text(
                                 text = previewResult.reason,

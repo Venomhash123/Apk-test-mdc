@@ -354,10 +354,12 @@ private fun Report33ColumnEditDialog(
             .padding(vertical = 8.dp),
         title = { Text("Edit 33 kV Col: ${initial.label.ifBlank { initial.id }} (${initial.id})", fontSize = 14.5.sp, fontWeight = FontWeight.Bold) },
         text = {
+            val r33EditVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .drawScrollIndicators(vScroll = r33EditVScroll)
+                    .verticalScroll(r33EditVScroll)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

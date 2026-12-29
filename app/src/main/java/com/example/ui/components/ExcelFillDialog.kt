@@ -868,16 +868,12 @@ fun ExcelFillDialog(
                                             text = row.templateFeederText.ifBlank { "—" },
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1.45f)
                                         )
                                         Text(
                                             text = row.appFeederName.ifBlank { "—" },
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1.45f)
                                         )
                                     }
@@ -887,13 +883,20 @@ fun ExcelFillDialog(
                                         if (row.remarks.isNotBlank()) add("Remarks: ${row.remarks}")
                                     }
                                     if (detailParts.isNotEmpty()) {
-                                        Text(
-                                            text = detailParts.joinToString(" · "),
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        UniversalScrollBox(
+                                            maxHeight = 64.dp,
+                                            enableVertical = true,
+                                            enableHorizontal = true,
+                                            selectable = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = detailParts.joinToString(" · "),
+                                                fontSize = 10.sp,
+                                                softWrap = false,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }

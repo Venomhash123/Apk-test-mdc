@@ -264,10 +264,12 @@ private fun BuiltInRegisterColEditDialog(
             .padding(vertical = 8.dp),
         title = { Text("Edit Register Col: ${initial.id}", fontSize = 15.sp, fontWeight = FontWeight.Bold) },
         text = {
+            val editVScroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .drawScrollIndicators(vScroll = editVScroll)
+                    .verticalScroll(editVScroll)
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

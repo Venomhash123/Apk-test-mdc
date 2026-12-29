@@ -414,20 +414,19 @@ fun UniversalRemarksSettingsSection(
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, extra.gridBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = previewText.ifBlank { "(Abhi selected kV me koi remark nahi hai — Events enter karein ya No-event fallback set karein)" },
-                        fontFamily = JetBrainsMonoFont,
-                        fontSize = 10.sp,
-                        color = if (previewText.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(8.dp)
-                    )
-                }
+                val hasPreviewText = previewText.isNotBlank()
+                UniversalMonospaceBox(
+                    text = previewText.ifBlank { "(Abhi selected kV me koi remark nahi hai — Events enter karein ya No-event fallback set karein)" },
+                    minHeight = 40.dp,
+                    maxHeight = 180.dp,
+                    fontSize = 10.sp,
+                    lineHeight = 14.5.sp,
+                    textColor = if (hasPreviewText) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    borderColor = extra.gridBorder,
+                    cornerRadius = 8.dp,
+                    softWrap = !hasPreviewText
+                )
             }
         }
     }

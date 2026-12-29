@@ -337,29 +337,62 @@ fun TokensEditor(
                                     fontFamily = JetBrainsMonoFont,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isBroken) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                                    color = if (isBroken) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = eval?.displayValue.orEmpty(),
-                                    fontFamily = JetBrainsMonoFont,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                val statusLabel = when {
+                                    isBroken -> "ERR"
+                                    isModeE -> "WARN"
+                                    else -> "OK"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
                                     color = when {
+                                        isBroken -> MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                                        isModeE -> extra.jackBusBadgeBg
+                                        else -> extra.validBadgeBg
+                                    }
+                                ) {
+                                    Text(
+                                        text = statusLabel,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            isBroken -> MaterialTheme.colorScheme.error
+                                            isModeE -> extra.jackBusBadgeText
+                                            else -> extra.validBadgeText
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            val displayVal = eval?.displayValue.orEmpty()
+                            if (displayVal.isNotBlank()) {
+                                UniversalMonospaceBox(
+                                    text = displayVal,
+                                    minHeight = 24.dp,
+                                    maxHeight = 84.dp,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    textColor = when {
                                         isBroken -> MaterialTheme.colorScheme.error
                                         isModeE -> extra.jackBusBadgeText
                                         else -> extra.validBadgeText
-                                    }
+                                    },
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    borderColor = extra.gridBorder.copy(alpha = 0.6f),
+                                    cornerRadius = 6.dp,
+                                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 5.dp)
                                 )
                             }
-                            Text(
-                                text = eval?.sourceLabel ?: tok.description,
-                                fontSize = 10.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val labelText = eval?.sourceLabel ?: tok.description
+                            if (labelText.isNotBlank()) {
+                                Text(
+                                    text = labelText,
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             if (eval != null && eval.reason.isNotBlank()) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

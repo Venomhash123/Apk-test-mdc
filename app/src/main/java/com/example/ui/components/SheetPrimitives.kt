@@ -9,13 +9,27 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -23,18 +37,189 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.JetBrainsMonoFont
+import com.example.ui.theme.LocalToolkitColors
 import kotlin.math.abs
 
 /** Returns exactly 1 physical pixel in Dp for crisp Excel-like grid borders. */
 @Composable
 fun rememberHairlineDp(): Dp = with(LocalDensity.current) { 1f.toDp() }
+
+/**
+ * Draws subtle proportional scrollbar thumbs on the right (vertical) and bottom (horizontal)
+ * viewport edges whenever content overflows in that axis. Must be placed BEFORE `.verticalScroll`
+ * / `.horizontalScroll` (or on an outer wrapper) so `size` reflects the viewport bounds.
+ */
+fun Modifier.drawScrollIndicators(
+    vScroll: ScrollState? = null,
+    hScroll: ScrollState? = null,
+    indicatorColor: Color? = null
+): Modifier = composed {
+    val thumbColor = indicatorColor ?: MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+    drawWithContent {
+        drawContent()
+        val thicknessPx = 3.dp.toPx()
+        val marginPx = 2.dp.toPx()
+        val hasV = vScroll != null && vScroll.maxValue > 0 && size.height > 12f
+        val hasH = hScroll != null && hScroll.maxValue > 0 && size.width > 12f
+        val cornerGap = if (hasV && hasH) thicknessPx + marginPx * 2f else marginPx * 2f
+
+        if (hasV && vScroll != null) {
+            val usableH = (size.height - cornerGap).coerceAtLeast(12f)
+            val totalH = usableH + vScroll.maxValue.toFloat()
+            val thumbH = ((usableH / totalH) * usableH).coerceIn(18.dp.toPx().coerceAtMost(usableH), usableH * 0.78f)
+            val trackRange = (usableH - thumbH).coerceAtLeast(1f)
+            val thumbY = marginPx + (vScroll.value.toFloat() / vScroll.maxValue.toFloat()) * trackRange
+            drawRoundRect(
+                color = thumbColor,
+                topLeft = Offset(size.width - thicknessPx - marginPx, thumbY),
+                size = Size(thicknessPx, thumbH),
+                cornerRadius = CornerRadius(thicknessPx / 2f, thicknessPx / 2f)
+            )
+        }
+        if (hasH && hScroll != null) {
+            val usableW = (size.width - cornerGap).coerceAtLeast(12f)
+            val totalW = usableW + hScroll.maxValue.toFloat()
+            val thumbW = ((usableW / totalW) * usableW).coerceIn(22.dp.toPx().coerceAtMost(usableW), usableW * 0.78f)
+            val trackRange = (usableW - thumbW).coerceAtLeast(1f)
+            val thumbX = marginPx + (hScroll.value.toFloat() / hScroll.maxValue.toFloat()) * trackRange
+            drawRoundRect(
+                color = thumbColor,
+                topLeft = Offset(thumbX, size.height - thicknessPx - marginPx),
+                size = Size(thumbW, thicknessPx),
+                cornerRadius = CornerRadius(thicknessPx / 2f, thicknessPx / 2f)
+            )
+        }
+    }
+}
+
+/**
+ * Universal 4-way scrollable container (up, down, left, right) that keeps children aligned to at
+ * least the viewport width when bounded, automatically activates vertical and/or horizontal
+ * scrolling whenever content overflows, and renders clean edge scroll thumbs so hidden content
+ * is always discoverable.
+ */
+@Composable
+fun UniversalScrollBox(
+    modifier: Modifier = Modifier,
+    minHeight: Dp = Dp.Unspecified,
+    maxHeight: Dp = Dp.Unspecified,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    enableVertical: Boolean = true,
+    enableHorizontal: Boolean = true,
+    selectable: Boolean = false,
+    showScrollBars: Boolean = true,
+    vScrollState: ScrollState = rememberScrollState(),
+    hScrollState: ScrollState = rememberScrollState(),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val heightModifier = if (minHeight != Dp.Unspecified || maxHeight != Dp.Unspecified) {
+        Modifier.heightIn(min = minHeight, max = maxHeight)
+    } else {
+        Modifier
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .then(heightModifier)
+            .then(
+                if (showScrollBars) {
+                    Modifier.drawScrollIndicators(
+                        vScroll = if (enableVertical) vScrollState else null,
+                        hScroll = if (enableHorizontal) hScrollState else null
+                    )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val outerMinWidth = if (enableHorizontal && constraints.hasBoundedWidth) maxWidth else Dp.Unspecified
+        val scrollChain = Modifier
+            .fillMaxWidth()
+            .then(if (minHeight != Dp.Unspecified) Modifier.heightIn(min = minHeight) else Modifier)
+            .then(if (enableVertical) Modifier.verticalScroll(vScrollState) else Modifier)
+            .then(if (enableHorizontal) Modifier.horizontalScroll(hScrollState) else Modifier)
+
+        Box(modifier = scrollChain) {
+            val innerWidthMod = when {
+                enableHorizontal && outerMinWidth != Dp.Unspecified -> Modifier.widthIn(min = outerMinWidth)
+                !enableHorizontal -> Modifier.fillMaxWidth()
+                else -> Modifier
+            }
+            Box(
+                modifier = innerWidthMod.padding(contentPadding)
+            ) {
+                if (selectable) {
+                    SelectionContainer {
+                        Box(content = content)
+                    }
+                } else {
+                    Box(content = content)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Recessed, selectable, 4-way scrollable monospace box for live previews, script outputs,
+ * data source samples, diagnostics, warnings, and formatted reports.
+ */
+@Composable
+fun UniversalMonospaceBox(
+    text: String,
+    modifier: Modifier = Modifier,
+    minHeight: Dp = 36.dp,
+    maxHeight: Dp = 180.dp,
+    fontSize: TextUnit = 11.sp,
+    lineHeight: TextUnit = 16.sp,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    containerColor: Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+    borderColor: Color? = LocalToolkitColors.current.gridBorder,
+    cornerRadius: Dp = 8.dp,
+    contentPadding: PaddingValues = PaddingValues(8.dp),
+    selectable: Boolean = true,
+    softWrap: Boolean = false
+) {
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = borderColor?.let { BorderStroke(1.dp, it) },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        UniversalScrollBox(
+            minHeight = minHeight,
+            maxHeight = maxHeight,
+            contentPadding = contentPadding,
+            enableVertical = true,
+            enableHorizontal = !softWrap,
+            selectable = selectable,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = text,
+                fontFamily = JetBrainsMonoFont,
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                softWrap = softWrap,
+                color = textColor
+            )
+        }
+    }
+}
 
 /**
  * Compact 26dp-scaled toolbar button matching the web app screenshots.
@@ -218,5 +403,6 @@ fun SheetKeyboardAutoScroller(
             }
     }
 }
+
 
 
