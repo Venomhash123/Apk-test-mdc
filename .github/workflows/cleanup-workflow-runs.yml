@@ -1,0 +1,262 @@
+name: Cleanup Old Workflow Runs
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action: preview_only (date/time list dekhein) ya delete'
+        required: true
+        type: choice
+        default: preview_only
+        options:
+          - preview_only
+          - delete
+      workflow_selection:
+        description: 'Workflow select karein (ALL_WORKFLOWS = sabhi workflows)'
+        required: true
+        type: choice
+        default: ALL_WORKFLOWS
+        options:
+          - ALL_WORKFLOWS
+          - build-apk.yml
+          - cleanup-workflow-runs.yml
+      status_filter:
+        description: 'Kaun se finished runs select karein'
+        required: true
+        type: choice
+        default: all_finished
+        options:
+          - all_finished
+          - failure_and_cancelled
+          - failure
+          - cancelled
+          - success
+      keep_latest:
+        description: 'Har workflow ke kitne latest runs bachane hain (0 = sab delete)'
+        required: true
+        type: string
+        default: '0'
+      older_than_days:
+        description: 'Sirf itne din se purane runs select karein (0 = koi limit nahi)'
+        required: true
+        type: string
+        default: '0'
+      specific_run_ids:
+        description: 'Optional: sirf selected Run IDs (comma se alag, e.g. 12345,67890)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup-runs:
+    name: List / Delete Old Workflow Runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Fetch, list (with date & time), and optionally delete workflow runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_WORKFLOW: ${{ inputs.workflow_selection }}
+          INPUT_STATUS: ${{ inputs.status_filter }}
+          INPUT_KEEP_LATEST: ${{ inputs.keep_latest }}
+          INPUT_OLDER_DAYS: ${{ inputs.older_than_days }}
+          INPUT_RUN_IDS: ${{ inputs.specific_run_ids }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          from collections import defaultdict
+
+          repo = os.environ["REPO"]
+          current_run_id = int(os.environ["CURRENT_RUN_ID"])
+          action = os.environ["INPUT_ACTION"].strip()
+          wf_selection = os.environ["INPUT_WORKFLOW"].strip()
+          status_filter = os.environ["INPUT_STATUS"].strip()
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
+
+          try:
+              keep_latest = int(os.environ["INPUT_KEEP_LATEST"].strip())
+              if keep_latest < 0:
+                  raise ValueError()
+          except ValueError:
+              print("::error::keep_latest 0 ya usse bada integer hona chahiye.")
+              sys.exit(1)
+
+          try:
+              older_days = int(os.environ["INPUT_OLDER_DAYS"].strip())
+              if older_days < 0:
+                  raise ValueError()
+          except ValueError:
+              print("::error::older_than_days 0 ya usse bada integer hona chahiye.")
+              sys.exit(1)
+
+          raw_ids = os.environ.get("INPUT_RUN_IDS", "").strip()
+          explicit_ids = set()
+          if raw_ids:
+              for token in re.split(r"[\s,;]+", raw_ids):
+                  if not token:
+                      continue
+                  if not token.isdigit():
+                      print(f"::error::Invalid Run ID '{token}' — sirf numbers likhein.")
+                      sys.exit(1)
+                  explicit_ids.add(int(token))
+
+          ist_tz = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+          now_utc = datetime.datetime.now(datetime.timezone.utc)
+          cutoff_utc = now_utc - datetime.timedelta(days=older_days) if older_days > 0 else None
+
+          def parse_dt(iso_str: str):
+              return datetime.datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+
+          def fmt_dt(iso_str: str) -> str:
+              dt = parse_dt(iso_str)
+              return f"{dt.astimezone(ist_tz).strftime('%Y-%m-%d %H:%M:%S IST')} ({dt.strftime('%Y-%m-%d %H:%M UTC')})"
+
+          def md_cell(text: str, max_len: int = 45) -> str:
+              clean = " ".join(str(text or "").replace("|", "/").splitlines()).strip()
+              if len(clean) > max_len:
+                  clean = clean[: max_len - 1] + "…"
+              return clean or "-"
+
+          def gh_list_runs():
+              proc = subprocess.run(
+                  ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/actions/runs?per_page=100"],
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  print(f"::error::Failed to fetch workflow runs: {proc.stderr.strip()}")
+                  sys.exit(1)
+              pages = json.loads(proc.stdout)
+              runs = []
+              for page in pages:
+                  runs.extend(page.get("workflow_runs", []))
+              return runs
+
+          all_runs = gh_list_runs()
+          # Sort newest first
+          all_runs.sort(key=lambda r: parse_dt(r["created_at"]), reverse=True)
+
+          # Only completed runs (and never the currently running cleanup job)
+          finished_runs = [
+              r for r in all_runs
+              if r.get("status") == "completed" and int(r.get("id", 0)) != current_run_id
+          ]
+
+          # Group by workflow file for keep_latest calculation
+          by_wf = defaultdict(list)
+          for r in finished_runs:
+              wf_file = os.path.basename(r.get("path", "") or "unknown")
+              by_wf[wf_file].append(r)
+
+          # Build protected set (latest N per workflow)
+          protected_ids = set()
+          if keep_latest > 0 and not explicit_ids:
+              for wf_file, wf_runs in by_wf.items():
+                  for r in wf_runs[:keep_latest]:
+                      protected_ids.add(int(r["id"]))
+
+          def matches_status(conclusion: str) -> bool:
+              c = (conclusion or "").lower()
+              if status_filter == "all_finished":
+                  return True
+              if status_filter == "failure_and_cancelled":
+                  return c in {"failure", "cancelled", "timed_out"}
+              return c == status_filter
+
+          selected = []
+          for r in finished_runs:
+              rid = int(r["id"])
+              wf_file = os.path.basename(r.get("path", "") or "unknown")
+              if explicit_ids:
+                  if rid in explicit_ids:
+                      selected.append(r)
+                  continue
+              if wf_selection != "ALL_WORKFLOWS" and wf_file != wf_selection:
+                  continue
+              if not matches_status(r.get("conclusion", "")):
+                  continue
+              if cutoff_utc is not None and parse_dt(r["created_at"]) >= cutoff_utc:
+                  continue
+              if rid in protected_ids:
+                  continue
+              selected.append(r)
+
+          lines = []
+          lines.append(f"## Workflow Runs Cleanup — `{action}`")
+          lines.append("")
+          lines.append(
+              f"- **Workflow filter:** `{wf_selection}` | **Status:** `{status_filter}` | "
+              f"**Keep latest:** `{keep_latest}` | **Older than days:** `{older_days}`"
+          )
+          if explicit_ids:
+              lines.append(f"- **Specific Run IDs:** `{', '.join(str(i) for i in sorted(explicit_ids))}`")
+          lines.append(f"- **Total finished runs found:** {len(finished_runs)} (current run `#{current_run_id}` excluded)")
+          lines.append(f"- **Matched runs:** {len(selected)}")
+          lines.append("")
+
+          if not selected:
+              lines.append("Koi matching old workflow run nahi mila.")
+          else:
+              lines.append("| Run ID | Date & Time (IST / UTC) | Workflow | Run # | Result | Branch | Title |")
+              lines.append("| --- | --- | --- | --- | --- | --- | --- |")
+              for r in selected:
+                  wf_file = os.path.basename(r.get("path", "") or "unknown")
+                  wf_name = r.get("name") or wf_file
+                  lines.append(
+                      f"| `{r['id']}` | {fmt_dt(r['created_at'])} | {md_cell(wf_name, 36)} (`{wf_file}`) | "
+                      f"#{r.get('run_number', '?')} | `{r.get('conclusion') or r.get('status')}` | "
+                      f"`{md_cell(r.get('head_branch', ''), 20)}` | {md_cell(r.get('display_title', ''), 40)} |"
+                  )
+
+          deleted_count = 0
+          failed_count = 0
+          if action == "delete" and selected:
+              lines.append("")
+              lines.append("### Delete Results")
+              for r in selected:
+                  rid = int(r["id"])
+                  dt_text = fmt_dt(r["created_at"])
+                  wf_name = r.get("name") or os.path.basename(r.get("path", "") or "unknown")
+                  del_proc = subprocess.run(
+                      ["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/runs/{rid}"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if del_proc.returncode == 0:
+                      deleted_count += 1
+                      msg = f"Deleted run {rid} | {dt_text} | {wf_name} #{r.get('run_number', '?')}"
+                      print(msg)
+                  else:
+                      failed_count += 1
+                      err_txt = (del_proc.stderr or del_proc.stdout).strip()
+                      msg = f"::warning::Failed to delete run {rid} ({dt_text}): {err_txt}"
+                      print(msg)
+              lines.append(f"- **Deleted:** {deleted_count}")
+              lines.append(f"- **Failed:** {failed_count}")
+          elif action == "preview_only":
+              lines.append("")
+              lines.append("> **Preview only:** Kuch delete nahi hua. Delete karne ke liye workflow ko `action: delete` ke saath dobara chalayein.")
+
+          output_md = "\n".join(lines) + "\n"
+          print(output_md)
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write(output_md)
+
+          if action == "delete" and failed_count > 0 and deleted_count == 0:
+              sys.exit(1)
+          PY
