@@ -92,7 +92,16 @@ class PythonFullScopeTest {
 
         val emptyFExpr = "x = f\"\"\"hi {}\"\"\""
         val d3 = PythonSyntaxChecker.check(emptyFExpr)
-        assertTrue(d3.any { it.severity == PythonSyntaxChecker.Severity.ERROR && it.message.contains("khali", ignoreCase = true) || it.message.contains("empty", ignoreCase = true) })
+        assertTrue(
+            "Expected empty f-string error, got: $d3",
+            d3.any {
+                it.severity == PythonSyntaxChecker.Severity.ERROR && (
+                    it.message.contains("khali", ignoreCase = true) ||
+                        it.message.contains("empty", ignoreCase = true) ||
+                        it.message.contains("valid expression required", ignoreCase = true)
+                    )
+            }
+        )
 
         val singleCloseBrace = "x = f\"\"\"hi } there\"\"\""
         val d4 = PythonSyntaxChecker.check(singleCloseBrace)

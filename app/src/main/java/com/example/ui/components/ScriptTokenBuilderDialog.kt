@@ -509,7 +509,7 @@ fun ScriptTokenBuilderDialog(
 
                 // Python Code Editor (syntax highlight + line numbers + auto-indent + Fix Indent)
                 Text(
-                    text = "Python-Style Code (return value = token output):",
+                    text = "Python 3.11 Code (return value = token output):",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

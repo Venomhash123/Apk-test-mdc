@@ -455,6 +455,8 @@ def _translate_syntax_error(exc: SyntaxError, total_lines: int) -> tuple[int, in
             msg = f"IndentationError: {msg}"
             hint = "4 spaces indentation aur block alignment check karein."
     else:
+        if "valid expression required before '}'" in msg:
+            msg = "f-string: empty expression '{}' not allowed"
         msg = f"{ename}: {msg}"
     return line, col, msg, hint
 
