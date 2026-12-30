@@ -6,7 +6,6 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
-  id("com.chaquo.python")
 }
 
 android {
@@ -21,10 +20,6 @@ android {
     versionName = "1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-    ndk {
-      abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")
-    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -73,12 +68,6 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
-  }
-}
-
-chaquopy {
-  defaultConfig {
-    version = "3.11"
   }
 }
 

@@ -151,7 +151,7 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                 tip = "जब भी 'A me hai, B me NAHI' जैसा नियम चुनें तो Source B का 'Col B / Token' बॉक्स खाली न छोड़ें — नीचे चिप्स से एक कॉलम ज़रूर चुनें!"
             ),
             DevTopicBlock(
-                title = "5. Python 3.11 Script Token (Simple + Function Token) — दो टैब, Unique Keys व Editor",
+                title = "5. Python-Style Script Token (Simple + Function Token) — दो टैब, Unique Keys व Editor",
                 badge = "+ New Token → 5वाँ ऑप्शन (0 प्री-सेव्ड Default Tokens)",
                 options = listOf(
                     DevOptionDetail(
@@ -230,24 +230,24 @@ internal fun DevanagariTokensManual() = DevanagariManualView(
                 tip = "कोड लिखते समय 'Preview Value' टैब से exact unique keys देखें और लाइव आउटपुट हमेशा हरे 'Actual Value' टैब व 'Aaj ka Live Output' बॉक्स में जाँचें!"
             ),
             DevTopicBlock(
-                title = "6. Real Python 3.11 Engine: Full Grammar, Stdlib & maxSteps",
-                badge = "Real CPython 3.11 Runtime",
+                title = "6. Python-Style Mini-Script Engine: Full Syntax & maxSteps",
+                badge = "Pure Kotlin Sandbox",
                 options = listOf(
-                    DevOptionDetail("Data Types, Strings और Operators", "असली CPython 3.11 का हर डेटा टाइप व सिंटैक्स चलता है: string, int, float, bool (True/False), None, list, tuple, set, frozenset, dict, f-strings, triple quotes, match/case, operators, comprehensions व generators।", "f\"{val=:.2f}\" और -7 % 3 == 2।"),
-                    DevOptionDetail("Control Flow, Functions, Classes, Generators & Try/Except", "if/elif/else, for/while + else, match/case, try/except/else/finally, raise, assert, del, global/nonlocal, def (*args, **kwargs), lambda, generators (yield), classes और decorators सब असली Python 3.11 में चलते हैं।", "sorted(items, key=lambda r: r['dur'], reverse=True)।"),
-                    DevOptionDetail("Built-in Modules (Offline Safe Stdlib)", "असली Python के सुरक्षित ऑफ़लाइन मॉड्यूल इस्तेमाल कर सकते हैं: math, re, datetime, time, calendar, json, collections, itertools, functools, statistics, decimal, fractions, random, string, bisect, heapq, copy, enum, dataclasses, typing, operator, textwrap, unicodedata।", "import math, datetime → 100% असली Python।"),
-                    DevOptionDetail("Built-ins, Regex और Time Helpers", "Python के सभी built-ins (len, str, int, float, round, sum, min, max, sorted, zip, map, filter, print आदि) के साथ सबस्टेशन हेल्पर्स: hhmm_to_min, min_to_hhmm, time_diff, hhmm, minutes, fmt_dur, dot_fmt, safe_int, safe_float, join_non_empty, unique, contains, to_dict, re_find, re_sub, re_match।", "time_diff('1230', '1300') → '0030'।"),
-                    DevOptionDetail("असली Python 3.11 Syntax & Compiler Diagnostic Checker", "असली CPython ast.parse + compile से हर syntax/indentation/f-string गलती Save से पहले exact L:C और समाधान के साथ दिखती है। एडिटर में `.` लिखने पर autocomplete भी मिलता है।", "गलती मिलते ही Save से पहले exact लाइन और समाधान दिखता है।"),
-                    DevOptionDetail("while Loop के लिए maxSteps Safety लिमिट", "हर Script Token में 'Max steps' बॉक्स (डिफ़ॉल्ट 50000, सीमा 100–200000) होता है। यह सीमा पार होने पर स्क्रिप्ट सुरक्षित रूप से रुक जाती है।", "गलत while True: → 'Max steps limit (50000) exceed ho gayi' दिखेगा।")
+                    DevOptionDetail("Data Types, Strings और Operators", "string, int, float, bool (True/False), None, list, tuple, set, frozenset, dict, triple-quoted strings (\"\"\"/'''), r/f/u/rf strings, nested f-strings ({val:.2f}, {s!r}, {s=}), slicing, unpacking, bitwise व arithmetic operators (+, -, *, /, //, %, **) सब चलते हैं।", "f\"{val=:.2f}\" और -7 % 3 == 2।"),
+                    DevOptionDetail("Control Flow, Functions & Try/Except", "if/elif/else, for/while (+ else), break/continue/pass, try/except/else/finally, raise, assert, del, global/nonlocal, def (*args, **kwargs, defaults), lambda, closures, list/set/dict comprehensions व generator expressions सब चलते हैं।", "sorted(items, key=lambda r: r['dur'], reverse=True)।"),
+                    DevOptionDetail("Built-in Functions & Collection Methods", "len, str, int, float, bool, list, tuple, set, frozenset, dict, sum, min, max, abs, round (half-to-even), sorted, reversed, enumerate, zip, range, any, all, map, filter, isinstance, type, print, format, repr, ascii, ord, chr, bin, oct, hex, callable, id, pow, divmod — और सभी प्रमुख string/list/tuple/dict/set methods।", "sorted([1, 2, 3], reverse=True) और 'a-b'.split('-')।"),
+                    DevOptionDetail("Substation Time & Regex Helpers", "ऑफ़लाइन हेल्पर्स सीधे उपलब्ध हैं: hhmm_to_min, min_to_hhmm, time_diff, hhmm, minutes, fmt_dur, dot_fmt, safe_int, safe_float, join_non_empty, unique, contains, to_dict, re_find, re_sub, re_match।", "time_diff('1230', '1300') → '0030'।"),
+                    DevOptionDetail("Strict Syntax & Semantic Diagnostic Checker", "Pure-Kotlin Lexer/Parser Save से पहले exact लाइन पर हर syntax/indentation/f-string/missing-'+' गलती (जैसे return '\\n'fdre) और warnings (duplicate key, unselected Data Source, conditional-only variable, zero division) दिखाता है। एडिटर में `.` लिखने पर autocomplete भी मिलता है।", "गलती मिलते ही Save से पहले exact लाइन और समाधान दिखता है।"),
+                    DevOptionDetail("while Loop के लिए maxSteps Safety लिमिट", "हर Script Token में 'Max steps' बॉक्स (डिफ़ॉल्ट 50000, सीमा 100–200000) होता है। यह सीमा पार होने पर स्क्रिप्ट सुरक्षित रूप से रुक जाती है।", "गलत while True: → 'Max steps limit (50000) cross ho gaya' दिखेगा।")
                 )
             ),
             DevTopicBlock(
-                title = "7. Offline Sandbox Safety (क्या बंद है और क्यों सुरक्षित है)",
-                badge = "100% सुरक्षित व ऑफलाइन",
+                title = "7. Offline Sandbox Limits (क्या नहीं चलता और क्यों सुरक्षित है)",
+                badge = "100% सुरक्षित व हल्का APK",
                 options = listOf(
-                    DevOptionDetail("No Internet / File System / OS Access", "os, sys, subprocess, socket, open() और इंटरनेट कॉल सुरक्षा के लिए बंद हैं। ऐप 100% ऑफ़लाइन और Play Store सुरक्षित रहता है।", "कोई अनजान कोड सिस्टम को नुकसान नहीं पहुँचा सकता।"),
+                    DevOptionDetail("No import / class / yield / Internet / File Access", "ऐप का APK साइज़ छोटा और 100% सुरक्षित रखने के लिए यह pure-Kotlin sandbox है — इसमें import, class, yield (generator def), file open() और इंटरनेट कॉल नहीं चलते।", "बिना भारी native library के तुरंत तेज़ और ऑफ़लाइन चलता है।"),
                     DevOptionDetail("Read-Only शीट डेटा", "register, report33, events, feeders, tabs, tokens की कॉपी स्क्रिप्ट को दी जाती है। स्क्रिप्ट आपकी असली एंट्री को मिटा या ओवरराइट नहीं कर सकती।", "भूल से clear() करने पर भी असली लॉगबुक सुरक्षित रहेगी।"),
-                    DevOptionDetail("Recursion, Circular Token & Unique Key Guard", "Recursion लिमिट और Circular Token (A→B→A) guard हमेशा सक्रिय रहते हैं, ताकि कोई अनंत लूप ऐप को हैंग न कर सके।", "Health Check और inline errors गलतियाँ पहले ही दिखा देते हैं।"),
+                    DevOptionDetail("Recursion, Circular Token & Unique Key Guard", "Recursion लिमिट (64) और Circular Token (A→B→A) guard हमेशा सक्रिय रहते हैं, ताकि कोई अनंत लूप ऐप को हैंग न कर सके।", "Health Check और inline errors गलतियाँ पहले ही दिखा देते हैं।"),
                     DevOptionDetail("History Rows लिमिट", "अभी लाइव स्क्रिप्ट केवल आज की शीट पढ़ती है। पुरानी सेव की गई तारीख़ों का पूरा डेटा (History rows) अभी meta में नहीं आता — केवल 'meta[\"historyCount\"]' मिलता है।", "पुरानी तारीख़ की रिपोर्ट के लिए पहले History टैब से उस दिन को लोड करें।")
                 ),
                 tip = "Save करने से पहले हमेशा ऊपर 'Aaj ka Live Output', हरे 'Actual Value' टैब की len संख्या और used steps ज़रूर देख लें।"

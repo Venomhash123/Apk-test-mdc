@@ -617,7 +617,7 @@ fun TokensEditor(
                     ) {
                         Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Python 3.11 Script Token")
+                        Text("Python-Style Script Token")
                     }
                 }
             },

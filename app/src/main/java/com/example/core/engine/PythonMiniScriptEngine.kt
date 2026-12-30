@@ -4,11 +4,11 @@ import com.example.core.model.CustomTokenConfig
 import com.example.core.model.ScriptTokenSpec
 
 /**
- * Offline Real Python 3.11 Script Engine powered by embedded CPython 3.11 ([RealPythonBridge]).
+ * Pure-Kotlin offline Python-style Mini-Script Engine.
  *
  * Prepares Substation Toolkit data sources (`register`, `report33`, `events`, `feeders`,
- * `tabs`, `tokens`, `remarks`, `meta`) and executes scripts in a genuine Python 3.11 sandbox
- * with step-count and recursion-depth guards.
+ * `tabs`, `tokens`, `remarks`, `meta`) and executes scripts inside a lightweight,
+ * zero-native-binary sandbox with step-count and recursion-depth guards.
  */
 object PythonMiniScriptEngine {
     const val DEFAULT_MAX_STEPS = 50_000
@@ -58,7 +58,7 @@ object PythonMiniScriptEngine {
 
     internal data class EvalOutcome(
         val runResult: RunResult,
-        val typedValueJson: JsonVal? = null
+        val rawValue: PyVal? = null
     )
 
     fun evaluate(
@@ -89,108 +89,122 @@ object PythonMiniScriptEngine {
             return EvalOutcome(RunResult(ok = false, output = "", error = "Script code khali hai"))
         }
         val maxSteps = clampMaxSteps(spec.maxSteps)
+        val interpreter = PyInterpreter(maxSteps)
         return try {
-            val sourcesJson = if (context != null) {
+            val lexTokens = PyLexer(spec.code).tokenize()
+            val stmts = PyParser(lexTokens).parseProgram()
+
+            val envVars = HashMap<String, PyVal>()
+            if (context != null) {
                 val needed = detectReferencedSources(spec.code)
-                buildContextSourcesJson(context, allTokensByKey, visiting, selfKeyLower, needed)
+                populateContextSources(envVars, context, allTokensByKey, visiting, selfKeyLower, needed)
             } else {
-                emptySourcesJson()
+                envVars["register"] = PyVal.ListVal(ArrayList())
+                envVars["report33"] = PyVal.ListVal(ArrayList())
+                envVars["events"] = PyVal.ListVal(ArrayList())
+                envVars["feeders"] = PyVal.ListVal(ArrayList())
+                envVars["tabs"] = PyVal.DictVal(LinkedHashMap())
+                envVars["tokens"] = PyVal.DictVal(LinkedHashMap())
+                envVars["remarks"] = PyVal.DictVal(LinkedHashMap())
+                envVars["meta"] = PyVal.DictVal(LinkedHashMap())
             }
 
             val cleanParams = spec.params.map { it.trim() }.filter { it.isNotEmpty() }
-            val resolvedArgs = cleanParams.mapIndexed { idx, _ ->
-                callArgs?.getOrNull(idx) ?: spec.testArgs.getOrNull(idx).orEmpty()
+            cleanParams.forEachIndexed { idx, pName ->
+                val v = callArgs?.getOrNull(idx) ?: spec.testArgs.getOrNull(idx).orEmpty()
+                envVars[pName] = PyVal.StrVal(v)
             }
 
-            val outcome = RealPythonBridge.runScript(
-                code = spec.code,
-                maxSteps = maxSteps,
-                params = cleanParams,
-                args = resolvedArgs,
-                sourcesJson = sourcesJson
+            val (outStr, rawVal) = interpreter.execute(stmts, envVars)
+            EvalOutcome(
+                runResult = RunResult(ok = true, output = outStr, stepsUsed = interpreter.stepsUsed),
+                rawValue = rawVal
             )
-            EvalOutcome(runResult = outcome.runResult, typedValueJson = outcome.typedValueJson)
+        } catch (se: ScriptError) {
+            val locPrefix = if (se.line > 0) "Line ${se.line}: " else ""
+            val typePrefix = if (se.errorType == "SyntaxError" || se.errorType == "IndentationError") {
+                "${se.errorType}: "
+            } else ""
+            val msg = if (se.message?.startsWith(se.errorType) == true) {
+                "$locPrefix${se.message}"
+            } else {
+                "$locPrefix$typePrefix${se.message ?: se.errorType}"
+            }
+            EvalOutcome(RunResult(ok = false, output = "", error = msg, stepsUsed = interpreter.stepsUsed))
         } catch (e: Exception) {
-            EvalOutcome(RunResult(ok = false, output = "", error = e.message ?: "Runtime error"))
+            EvalOutcome(
+                RunResult(
+                    ok = false,
+                    output = "",
+                    error = e.message ?: "Runtime error",
+                    stepsUsed = interpreter.stepsUsed
+                )
+            )
         }
     }
 
-    private fun emptySourcesJson(): JsonVal.Obj = JsonVal.Obj(
-        linkedMapOf(
-            "register" to JsonVal.Arr(arrayListOf()),
-            "report33" to JsonVal.Arr(arrayListOf()),
-            "events" to JsonVal.Arr(arrayListOf()),
-            "feeders" to JsonVal.Arr(arrayListOf()),
-            "tabs" to JsonVal.Obj(linkedMapOf()),
-            "tokens" to JsonVal.Obj(linkedMapOf()),
-            "remarks" to JsonVal.Obj(linkedMapOf()),
-            "meta" to JsonVal.Obj(linkedMapOf())
-        )
-    )
-
-    private fun buildContextSourcesJson(
+    private fun populateContextSources(
+        target: MutableMap<String, PyVal>,
         context: TokenEvalContext,
         allTokensByKey: Map<String, CustomTokenConfig>,
         visiting: MutableSet<String>,
         selfKeyLower: String?,
         neededSources: Set<String>
-    ): JsonVal.Obj {
-        val root = linkedMapOf<String, JsonVal>()
-
-        root["register"] = if ("register" in neededSources) {
-            val arr = ArrayList<JsonVal>()
+    ) {
+        target["register"] = if ("register" in neededSources) {
+            val arr = ArrayList<PyVal>()
             for (block in context.registerBlocks) {
                 for ((_, map) in buildRegisterBlockRowMaps(block)) {
-                    arr.add(strMapToJsonObj(map))
+                    arr.add(strMapToPyDict(map))
                 }
             }
-            JsonVal.Arr(arr)
-        } else JsonVal.Arr(arrayListOf())
+            PyVal.ListVal(arr)
+        } else PyVal.ListVal(ArrayList())
 
-        root["report33"] = if ("report33" in neededSources) {
-            JsonVal.Arr(context.report33Rows.mapTo(ArrayList()) { strMapToJsonObj(buildReport33RowMap(it)) })
-        } else JsonVal.Arr(arrayListOf())
+        target["report33"] = if ("report33" in neededSources) {
+            PyVal.ListVal(context.report33Rows.mapTo(ArrayList()) { strMapToPyDict(buildReport33RowMap(it)) })
+        } else PyVal.ListVal(ArrayList())
 
-        root["events"] = if ("events" in neededSources) {
-            JsonVal.Arr(context.parsedValidEvents.mapTo(ArrayList()) { strMapToJsonObj(buildEventRowMap(it, context = context)) })
-        } else JsonVal.Arr(arrayListOf())
+        target["events"] = if ("events" in neededSources) {
+            PyVal.ListVal(context.parsedValidEvents.mapTo(ArrayList()) { strMapToPyDict(buildEventRowMap(it, context = context)) })
+        } else PyVal.ListVal(ArrayList())
 
-        root["feeders"] = if ("feeders" in neededSources) {
-            JsonVal.Arr(
+        target["feeders"] = if ("feeders" in neededSources) {
+            PyVal.ListVal(
                 context.feeders.filter { it.cbNo.isNotBlank() }
-                    .mapTo(ArrayList()) { strMapToJsonObj(buildFeederRowMap(it, context = context)) }
+                    .mapTo(ArrayList()) { strMapToPyDict(buildFeederRowMap(it, context = context)) }
             )
-        } else JsonVal.Arr(arrayListOf())
+        } else PyVal.ListVal(ArrayList())
 
-        root["tabs"] = if ("tabs" in neededSources) {
+        target["tabs"] = if ("tabs" in neededSources) {
             val allTokensList = allTokensByKey.values.toList()
-            val tabsMap = linkedMapOf<String, JsonVal>()
+            val tabsMap = LinkedHashMap<PyDictKey, PyVal>()
             for (tab in context.customTabs) {
                 val rows = buildCustomTabRowMaps(tab.id, context, allTokensList)
-                    .mapTo(ArrayList<JsonVal>()) { (_, m) -> strMapToJsonObj(m) }
-                tabsMap[tab.id] = JsonVal.Arr(rows)
+                    .mapTo(ArrayList<PyVal>()) { (_, m) -> strMapToPyDict(m) }
+                tabsMap[PyDictKey(PyVal.StrVal(tab.id))] = PyVal.ListVal(rows)
             }
-            JsonVal.Obj(tabsMap)
-        } else JsonVal.Obj(linkedMapOf())
+            PyVal.DictVal(tabsMap)
+        } else PyVal.DictVal(LinkedHashMap())
 
-        root["remarks"] = if ("remarks" in neededSources) {
+        target["remarks"] = if ("remarks" in neededSources) {
             val summary = context.universalSummaryTokens
-            JsonVal.Obj(
+            PyVal.DictVal(
                 linkedMapOf(
-                    "allRemarks" to JsonVal.Str(summary["allRemarks"].orEmpty()),
-                    "kv132Remarks" to JsonVal.Str(summary["kv132Remarks"].orEmpty()),
-                    "kv33Remarks" to JsonVal.Str(summary["kv33Remarks"].orEmpty()),
-                    "otherKvRemarks" to JsonVal.Str(summary["otherKvRemarks"].orEmpty())
+                    PyDictKey(PyVal.StrVal("allRemarks")) to PyVal.StrVal(summary["allRemarks"].orEmpty()),
+                    PyDictKey(PyVal.StrVal("kv132Remarks")) to PyVal.StrVal(summary["kv132Remarks"].orEmpty()),
+                    PyDictKey(PyVal.StrVal("kv33Remarks")) to PyVal.StrVal(summary["kv33Remarks"].orEmpty()),
+                    PyDictKey(PyVal.StrVal("otherKvRemarks")) to PyVal.StrVal(summary["otherKvRemarks"].orEmpty())
                 )
             )
-        } else JsonVal.Obj(linkedMapOf())
+        } else PyVal.DictVal(LinkedHashMap())
 
-        root["meta"] = if ("meta" in neededSources) {
-            strMapToJsonObj(buildMetaMap(context.date, context, context.report33Rows.size))
-        } else JsonVal.Obj(linkedMapOf())
+        target["meta"] = if ("meta" in neededSources) {
+            strMapToPyDict(buildMetaMap(context.date, context, context.report33Rows.size))
+        } else PyVal.DictVal(LinkedHashMap())
 
-        root["tokens"] = if ("tokens" in neededSources) {
-            val tokMap = linkedMapOf<String, JsonVal>()
+        target["tokens"] = if ("tokens" in neededSources) {
+            val tokMap = LinkedHashMap<PyDictKey, PyVal>()
             for ((kLower, tok) in allTokensByKey) {
                 if (selfKeyLower != null && kLower == selfKeyLower) continue
                 if (kLower in visiting) continue
@@ -210,33 +224,24 @@ object PythonMiniScriptEngine {
                     } finally {
                         visiting.remove(kLower)
                     }
-                    tokMap[tok.key] = if (outcome.runResult.ok && outcome.typedValueJson != null) {
-                        outcome.typedValueJson
+                    tokMap[PyDictKey(PyVal.StrVal(tok.key))] = if (outcome.runResult.ok && outcome.rawValue != null) {
+                        outcome.rawValue
                     } else {
-                        typedStrJson("")
+                        PyVal.StrVal("")
                     }
                 } else {
                     val res = TokenEngine.evaluateToken(tok, context, allTokensByKey, null, null, visiting)
-                    tokMap[tok.key] = typedStrJson(res.resolvedValue)
+                    tokMap[PyDictKey(PyVal.StrVal(tok.key))] = PyVal.StrVal(res.resolvedValue)
                 }
             }
-            JsonVal.Obj(tokMap)
-        } else JsonVal.Obj(linkedMapOf())
-
-        return JsonVal.Obj(root)
+            PyVal.DictVal(tokMap)
+        } else PyVal.DictVal(LinkedHashMap())
     }
 
-    private fun typedStrJson(value: String): JsonVal.Obj = JsonVal.Obj(
-        linkedMapOf(
-            "__kind__" to JsonVal.Str("str"),
-            "value" to JsonVal.Str(value)
-        )
-    )
-
-    private fun strMapToJsonObj(m: Map<String, String>): JsonVal.Obj {
-        val entries = linkedMapOf<String, JsonVal>()
-        for ((k, v) in m) entries[k] = JsonVal.Str(v)
-        return JsonVal.Obj(entries)
+    private fun strMapToPyDict(m: Map<String, String>): PyVal.DictVal {
+        val entries = LinkedHashMap<PyDictKey, PyVal>()
+        for ((k, v) in m) entries[PyDictKey(PyVal.StrVal(k))] = PyVal.StrVal(v)
+        return PyVal.DictVal(entries)
     }
 
     // -----------------------------------------------------------------------

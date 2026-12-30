@@ -528,7 +528,7 @@ class PythonFullScopeTest {
 
     @Test
     fun pythonOutputAndCrossTokenTypePreservation_work() {
-        // Direct script returns preserve true Python 3.11 representation for every type
+        // Direct script returns preserve true Python-style representation for every type
         assertEquals("[]", eval("return []"))
         assertEquals("[1, 'a', True, None]", eval("return [1, 'a', True, None]"))
         assertEquals("{}", eval("return {}"))
@@ -629,46 +629,6 @@ class PythonFullScopeTest {
         val tokSpacesOut = com.example.core.engine.TokenEngine.evaluateToken(tSpaces, ctx, allList)
         assertEquals("   ", tokSpacesOut.resolvedValue)
         assertEquals("   ", tokSpacesOut.displayValue)
-    }
-
-    @Test
-    fun realPython311FeaturesStdlibClassesGeneratorsMatchCaseAndSandboxWork() {
-        val code = """
-            import math
-            import datetime
-            import statistics
-
-            class FeederStats:
-                def __init__(self, loads):
-                    self.loads = loads
-                def peak(self):
-                    return max(self.loads)
-
-            def gen_sq(n):
-                for i in range(1, n + 1):
-                    yield i * i
-
-            fs = FeederStats([10, 30, 20])
-            avg = statistics.mean(fs.loads)
-            root = int(math.sqrt(144))
-            d = datetime.date(2026, 12, 30).strftime("%d/%m")
-            sqs = list(gen_sq(3))
-
-            status = "other"
-            match fs.peak():
-                case 30:
-                    status = "peak30"
-                case _:
-                    status = "miss"
-
-            return f"{fs.peak()}|{avg}|{root}|{d}|{sqs}|{status}"
-        """.trimIndent()
-        assertCleanSyntax(code)
-        assertEquals("30|20|12|30/12|[1, 4, 9]|peak30", eval(code))
-
-        // Blocked system module fails cleanly with ImportError in sandbox
-        val blocked = evalError("import os\nreturn os.getcwd()")
-        assertTrue("Expected sandbox restriction error, got: $blocked", blocked.contains("ImportError") || blocked.contains("restricted"))
     }
 }
 
