@@ -951,6 +951,8 @@ internal class PyInterpreter(private val maxSteps: Int) {
                 "isupper" -> PyVal.BoolVal(s.any { it.isLetter() } && s.none { it.isLowerCase() })
                 "islower" -> PyVal.BoolVal(s.any { it.isLetter() } && s.none { it.isUpperCase() })
                 "istitle" -> PyVal.BoolVal(isTitleCase(s))
+                "isascii" -> PyVal.BoolVal(s.all { it.code < 128 })
+                "isidentifier" -> PyVal.BoolVal(s.isNotEmpty() && (s[0].isLetter() || s[0] == '_') && s.all { it.isLetterOrDigit() || it == '_' })
                 "expandtabs" -> {
                     val tabSize = args.getOrNull(0)?.let { asLong(it).toInt() } ?: 8
                     pyExpandTabs(s, tabSize)
@@ -1104,7 +1106,10 @@ internal class PyInterpreter(private val maxSteps: Int) {
     private fun setMethod(obj: PyVal.SetVal, name: String): PyVal? {
         val mutAllowed = !obj.frozen
         val readMethods = setOf("copy", "union", "intersection", "difference", "symmetric_difference", "issubset", "issuperset", "isdisjoint")
-        val mutMethods = setOf("add", "remove", "discard", "pop", "clear", "update")
+        val mutMethods = setOf(
+            "add", "remove", "discard", "pop", "clear", "update",
+            "intersection_update", "difference_update", "symmetric_difference_update"
+        )
         if (name !in readMethods && (!mutAllowed || name !in mutMethods)) return null
         return PyVal.BoundMethod(name) { args, _ ->
             when (name) {
@@ -1122,6 +1127,25 @@ internal class PyInterpreter(private val maxSteps: Int) {
                 "clear" -> { obj.items.clear(); PyVal.NoneVal }
                 "update" -> {
                     for (a in args) toPyIterable(a).forEach { obj.items.add(tryDictKey(it, 0)) }
+                    PyVal.NoneVal
+                }
+                "intersection_update" -> {
+                    for (a in args) {
+                        val other = toPyIterable(a).mapTo(HashSet()) { tryDictKey(it, 0) }
+                        obj.items.retainAll(other)
+                    }
+                    PyVal.NoneVal
+                }
+                "difference_update" -> {
+                    for (a in args) toPyIterable(a).forEach { obj.items.remove(tryDictKey(it, 0)) }
+                    PyVal.NoneVal
+                }
+                "symmetric_difference_update" -> {
+                    val other = toPyIterable(args[0]).mapTo(LinkedHashSet()) { tryDictKey(it, 0) }
+                    val res = LinkedHashSet<PyDictKey>()
+                    for (x in obj.items) if (x !in other) res.add(x)
+                    for (x in other) if (x !in obj.items) res.add(x)
+                    obj.items.clear(); obj.items.addAll(res)
                     PyVal.NoneVal
                 }
                 "copy" -> PyVal.SetVal(LinkedHashSet(obj.items), obj.frozen)
@@ -1327,7 +1351,7 @@ internal class PyInterpreter(private val maxSteps: Int) {
         val excNames = listOf(
             "BaseException", "Exception", "ValueError", "TypeError", "KeyError",
             "IndexError", "AttributeError", "ZeroDivisionError", "NameError",
-            "AssertionError", "RuntimeError", "SyntaxError", "IndentationError"
+            "AssertionError", "RuntimeError", "SyntaxError", "IndentationError", "RecursionError"
         )
         for (en in excNames) {
             builtins[en] = PyVal.TypeVal(en, { args, _ ->
@@ -1384,7 +1408,9 @@ internal class PyInterpreter(private val maxSteps: Int) {
         }
         builtins["min"] = PyVal.BuiltinFunc("min") { args, kw ->
             val items = if (args.size == 1) toPyIterable(args[0]) else args
-            if (items.isEmpty()) throw RaiseSignal(PyVal.ExceptionVal("ValueError", "min() arg is an empty sequence"))
+            if (items.isEmpty()) {
+                return@BuiltinFunc kw["default"] ?: throw RaiseSignal(PyVal.ExceptionVal("ValueError", "min() arg is an empty sequence"))
+            }
             val keyFn = kw["key"]?.takeUnless { it is PyVal.NoneVal }
             var best = items[0]
             var bestKey = if (keyFn != null) invokeCallable(keyFn, listOf(best), emptyMap(), 0) else best
@@ -1397,7 +1423,9 @@ internal class PyInterpreter(private val maxSteps: Int) {
         }
         builtins["max"] = PyVal.BuiltinFunc("max") { args, kw ->
             val items = if (args.size == 1) toPyIterable(args[0]) else args
-            if (items.isEmpty()) throw RaiseSignal(PyVal.ExceptionVal("ValueError", "max() arg is an empty sequence"))
+            if (items.isEmpty()) {
+                return@BuiltinFunc kw["default"] ?: throw RaiseSignal(PyVal.ExceptionVal("ValueError", "max() arg is an empty sequence"))
+            }
             val keyFn = kw["key"]?.takeUnless { it is PyVal.NoneVal }
             var best = items[0]
             var bestKey = if (keyFn != null) invokeCallable(keyFn, listOf(best), emptyMap(), 0) else best
@@ -1602,7 +1630,7 @@ private val STR_METHODS = setOf(
     "find", "rfind", "index", "rindex", "count",
     "startswith", "endswith",
     "isdigit", "isnumeric", "isdecimal", "isalpha", "isalnum", "isspace",
-    "isupper", "islower", "istitle",
+    "isupper", "islower", "istitle", "isascii", "isidentifier",
     "expandtabs", "partition", "rpartition", "center", "ljust", "rjust", "format"
 )
 private val LIST_METHODS = setOf("append", "extend", "insert", "pop", "remove", "clear", "copy", "reverse", "index", "count", "sort")

@@ -191,8 +191,10 @@ internal class EnvScope(val parent: EnvScope? = null) {
 
     fun root(): EnvScope {
         var cur = this
-        while (cur.parent != null) cur = cur.parent!!
-        return cur
+        while (true) {
+            val p = cur.parent ?: return cur
+            cur = p
+        }
     }
 
     fun get(name: String): PyVal? {
@@ -422,11 +424,15 @@ internal fun sliceIndices(len: Int, start: Int?, stop: Int?, step: Int): List<In
     return res
 }
 
+internal val PY_FORMAT_SPEC_REGEX = Regex("""^(?:(.)?([<>=^]))?([+\- ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?$""")
+
+internal fun isValidPyFormatSpec(spec: String): Boolean =
+    spec.isEmpty() || PY_FORMAT_SPEC_REGEX.matches(spec)
+
 internal fun formatPySpec(value: PyVal, spec: String): String {
     if (spec.isEmpty()) return value.toDisplayString()
     // [[fill]align][sign][#][0][width][grouping][.precision][type]
-    val rx = Regex("""^(?:(.)?([<>=^]))?([+\- ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([bcdeEfFgGnosxX%])?$""")
-    val m = rx.matchEntire(spec)
+    val m = PY_FORMAT_SPEC_REGEX.matchEntire(spec)
         ?: throw ScriptError("Invalid format specifier '$spec'", errorType = "ValueError")
     val fillGroup = m.groupValues[1]
     val alignGroup = m.groupValues[2]

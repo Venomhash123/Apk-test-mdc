@@ -344,6 +344,7 @@ internal class PyLexer(rawSource: String, private val lineOffset: Int = 0) {
         var innerQuote: Char? = null
         var innerTriple = false
         var inFormatSpec = false
+        var fBracketDepth = 0
 
         while (pos < n) {
             val ch = src[pos]
@@ -371,13 +372,15 @@ internal class PyLexer(rawSource: String, private val lineOffset: Int = 0) {
                     }
                     continue
                 }
+                if (ch == '(' || ch == '[') { fBracketDepth++; sb.append(advance()); continue }
+                if (ch == ')' || ch == ']') { if (fBracketDepth > 0) fBracketDepth--; sb.append(advance()); continue }
                 if (ch == '{') { fStack.addLast(0); sb.append(advance()); continue }
                 if (ch == '}') {
                     fStack.removeLast()
-                    if (fStack.isEmpty()) inFormatSpec = false
+                    if (fStack.isEmpty()) { inFormatSpec = false; fBracketDepth = 0 }
                     sb.append(advance()); continue
                 }
-                if (ch == ':' && fStack.size == 1 && !(pos + 1 < n && src[pos + 1] == '=')) {
+                if (ch == ':' && fStack.size == 1 && fBracketDepth == 0 && !(pos + 1 < n && src[pos + 1] == '=')) {
                     inFormatSpec = true
                 }
                 if (ch == '\n' && !isTriple) {
@@ -509,6 +512,18 @@ internal class PyLexer(rawSource: String, private val lineOffset: Int = 0) {
             while (pos < n && (src[pos].isDigit() || src[pos] == '_')) sb.append(advance())
         }
         val clean = sb.toString().replace("_", "")
+        if (!isFloat && clean.length > 1 && clean[0] == '0' && clean.any { it != '0' }) {
+            throw ScriptError(
+                "Leading zero integer '$sb' Python me allowed nahi hai — time/code ke liye string '\"$sb\"' likhein",
+                startLine, startCol, "SyntaxError"
+            )
+        }
+        if (pos < n && (src[pos].isLetter() || src[pos] == '_')) {
+            val badTail = buildString {
+                while (pos < n && (src[pos].isLetterOrDigit() || src[pos] == '_')) append(advance())
+            }
+            throw ScriptError("Invalid number literal '$sb$badTail'", startLine, startCol, "SyntaxError")
+        }
         val num = clean.toDoubleOrNull()
             ?: throw ScriptError("Invalid number literal '$sb'", startLine, startCol, "SyntaxError")
         out.add(PyToken(PyTokType.NUMBER, sb.toString(), startLine, startCol, num, isInt = !isFloat))
@@ -532,8 +547,16 @@ internal class PyLexer(rawSource: String, private val lineOffset: Int = 0) {
             return false
         }
         val tok = when (c) {
-            '+' -> if (matchCh('=')) PyTokType.PLUSEQ to "+=" else PyTokType.PLUS to "+"
-            '-' -> if (matchCh('=')) PyTokType.MINUSEQ to "-=" else PyTokType.MINUS to "-"
+            '+' -> when {
+                matchCh('+') -> throw ScriptError("'++' Python me nahi hota — '+= 1' use karein", startLine, startCol, "SyntaxError")
+                matchCh('=') -> PyTokType.PLUSEQ to "+="
+                else -> PyTokType.PLUS to "+"
+            }
+            '-' -> when {
+                matchCh('-') -> throw ScriptError("'--' Python me nahi hota — '-= 1' use karein", startLine, startCol, "SyntaxError")
+                matchCh('=') -> PyTokType.MINUSEQ to "-="
+                else -> PyTokType.MINUS to "-"
+            }
             '*' -> when {
                 matchCh('*') -> if (matchCh('=')) PyTokType.DSTAREQ to "**=" else PyTokType.DSTAR to "**"
                 matchCh('=') -> PyTokType.STAREQ to "*="
@@ -545,8 +568,16 @@ internal class PyLexer(rawSource: String, private val lineOffset: Int = 0) {
                 else -> PyTokType.SLASH to "/"
             }
             '%' -> if (matchCh('=')) PyTokType.PERCENTEQ to "%=" else PyTokType.PERCENT to "%"
-            '&' -> if (matchCh('=')) PyTokType.AMPEQ to "&=" else PyTokType.AMP to "&"
-            '|' -> if (matchCh('=')) PyTokType.PIPEEQ to "|=" else PyTokType.PIPE to "|"
+            '&' -> when {
+                matchCh('&') -> throw ScriptError("'&&' Python me invalid hai — 'and' use karein", startLine, startCol, "SyntaxError")
+                matchCh('=') -> PyTokType.AMPEQ to "&="
+                else -> PyTokType.AMP to "&"
+            }
+            '|' -> when {
+                matchCh('|') -> throw ScriptError("'||' Python me invalid hai — 'or' use karein", startLine, startCol, "SyntaxError")
+                matchCh('=') -> PyTokType.PIPEEQ to "|="
+                else -> PyTokType.PIPE to "|"
+            }
             '^' -> if (matchCh('=')) PyTokType.CARETEQ to "^=" else PyTokType.CARET to "^"
             '~' -> PyTokType.TILDE to "~"
             '<' -> when {
@@ -559,8 +590,20 @@ internal class PyLexer(rawSource: String, private val lineOffset: Int = 0) {
                 matchCh('=') -> PyTokType.GTE to ">="
                 else -> PyTokType.GT to ">"
             }
-            '=' -> if (matchCh('=')) PyTokType.EQ to "==" else PyTokType.ASSIGN to "="
-            '!' -> if (matchCh('=')) PyTokType.NEQ to "!=" else throw ScriptError("Unexpected '!'", startLine, startCol, "SyntaxError")
+            '=' -> when {
+                matchCh('=') -> {
+                    if (matchCh('=')) throw ScriptError("'===' Python me invalid hai — '==' use karein", startLine, startCol, "SyntaxError")
+                    PyTokType.EQ to "=="
+                }
+                else -> PyTokType.ASSIGN to "="
+            }
+            '!' -> when {
+                matchCh('=') -> {
+                    if (matchCh('=')) throw ScriptError("'!==' Python me invalid hai — '!=' use karein", startLine, startCol, "SyntaxError")
+                    PyTokType.NEQ to "!="
+                }
+                else -> throw ScriptError("'!' Python me invalid hai — 'not' use karein", startLine, startCol, "SyntaxError")
+            }
             '(' -> { parenDepth++; PyTokType.LPAREN to "(" }
             ')' -> { if (parenDepth > 0) parenDepth--; PyTokType.RPAREN to ")" }
             '[' -> { parenDepth++; PyTokType.LBRACKET to "[" }
@@ -623,13 +666,30 @@ internal class PyParser(private val tokens: List<PyToken>) {
         return e
     }
 
+    private fun expectClose(type: PyTokType, openTok: PyToken, expectedSymbol: String): PyToken {
+        if (check(type)) return tokens[pos++]
+        val t = peek()
+        if (t.type == PyTokType.EOF || t.type == PyTokType.NEWLINE) {
+            throw ScriptError(
+                "Bracket '${openTok.lexeme}' (line ${openTok.line}) band nahi hua — '$expectedSymbol' expected",
+                openTok.line, openTok.col, "SyntaxError"
+            )
+        }
+        throw ScriptError("'$expectedSymbol' expected (got '${t.lexeme}')", t.line, t.col, "SyntaxError")
+    }
+
     private fun parseStmt(): List<PyStmt> {
-        return when (peek().type) {
+        val t = peek()
+        return when (t.type) {
             PyTokType.IF -> listOf(parseIf())
             PyTokType.FOR -> listOf(parseFor())
             PyTokType.WHILE -> listOf(parseWhile())
             PyTokType.TRY -> listOf(parseTry())
             PyTokType.DEF -> listOf(parseDef())
+            PyTokType.ELIF -> throw ScriptError("'elif' se pehle 'if' hona chahiye", t.line, t.col, "SyntaxError")
+            PyTokType.ELSE -> throw ScriptError("'else:' se pehle 'if'/'for'/'while'/'try' hona chahiye", t.line, t.col, "SyntaxError")
+            PyTokType.EXCEPT -> throw ScriptError("'except:' se pehle 'try:' hona chahiye", t.line, t.col, "SyntaxError")
+            PyTokType.FINALLY -> throw ScriptError("'finally:' se pehle 'try:' hona chahiye", t.line, t.col, "SyntaxError")
             else -> parseSimpleStmtList()
         }
     }
@@ -721,9 +781,16 @@ internal class PyParser(private val tokens: List<PyToken>) {
                     PyStmt.Assign(targets, "=", rhs, t.line)
                 } else if (op in AUG_ASSIGN_OPS) {
                     val opStr = tokens[pos++].lexeme
+                    val augTarget = exprToTarget(firstExpr, t.line)
+                    if (augTarget is PyTarget.TupleTarget) {
+                        throw ScriptError("'$opStr' multiple targets (tuple/list unpacking) par allowed nahi hai", t.line, t.col, "SyntaxError")
+                    }
                     val rhs = parseTupleOrExpr()
-                    PyStmt.Assign(listOf(exprToTarget(firstExpr, t.line)), opStr, rhs, t.line)
+                    PyStmt.Assign(listOf(augTarget), opStr, rhs, t.line)
                 } else {
+                    if (firstExpr is PyExpr.TupleLit && firstExpr.elements.any { it is SeqElem.Star }) {
+                        throw ScriptError("'*x' sirf unpacking assignment ya list/tuple/call ke andar use kar sakte hain", t.line, t.col, "SyntaxError")
+                    }
                     PyStmt.ExprStmt(firstExpr, t.line)
                 }
             }
@@ -750,14 +817,26 @@ internal class PyParser(private val tokens: List<PyToken>) {
         return body
     }
 
+    private fun parseCondExpr(keyword: String): PyExpr {
+        val cond = parseExpr()
+        if (check(PyTokType.ASSIGN)) {
+            val eq = peek()
+            throw ScriptError(
+                "'$keyword' condition me single '=' nahi, comparison ke liye '==' use karein",
+                eq.line, eq.col, "SyntaxError"
+            )
+        }
+        return cond
+    }
+
     private fun parseIf(): PyStmt.IfStmt {
         val startLine = tokens[pos++].line
         val branches = ArrayList<Pair<PyExpr, List<PyStmt>>>()
-        val cond = parseExpr()
+        val cond = parseCondExpr("if")
         branches.add(cond to parseSuite())
         skipNewlines()
         while (match(PyTokType.ELIF)) {
-            val eCond = parseExpr()
+            val eCond = parseCondExpr("elif")
             branches.add(eCond to parseSuite())
             skipNewlines()
         }
@@ -798,7 +877,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
 
     private fun parseWhile(): PyStmt.WhileStmt {
         val startLine = tokens[pos++].line
-        val cond = parseExpr()
+        val cond = parseCondExpr("while")
         val body = parseSuite()
         skipNewlines()
         val elseBody = if (match(PyTokType.ELSE)) parseSuite() else emptyList()
@@ -820,12 +899,13 @@ internal class PyParser(private val tokens: List<PyToken>) {
             var alias: String? = null
             if (!check(PyTokType.COLON)) {
                 if (match(PyTokType.LPAREN)) {
+                    val openTok = peek(-1)
                     types.add(expect(PyTokType.IDENT, "Exception type naam chahiye").lexeme)
                     while (match(PyTokType.COMMA)) {
                         if (check(PyTokType.RPAREN)) break
                         types.add(expect(PyTokType.IDENT, "Exception type naam chahiye").lexeme)
                     }
-                    expect(PyTokType.RPAREN, "')' expected")
+                    expectClose(PyTokType.RPAREN, openTok, ")")
                 } else {
                     types.add(expect(PyTokType.IDENT, "Exception type naam chahiye").lexeme)
                 }
@@ -853,9 +933,9 @@ internal class PyParser(private val tokens: List<PyToken>) {
     private fun parseDef(): PyStmt.DefStmt {
         val startLine = tokens[pos++].line
         val name = expect(PyTokType.IDENT, "Function naam chahiye").lexeme
-        expect(PyTokType.LPAREN, "'(' expected")
+        val openTok = expect(PyTokType.LPAREN, "'(' expected")
         val params = parseParamList(PyTokType.RPAREN, startLine)
-        expect(PyTokType.RPAREN, "')' expected")
+        expectClose(PyTokType.RPAREN, openTok, ")")
         val body = parseSuite()
         return PyStmt.DefStmt(name, params, body, startLine)
     }
@@ -1106,24 +1186,34 @@ internal class PyParser(private val tokens: List<PyToken>) {
                     expr = PyExpr.Attr(expr, name)
                 }
                 match(PyTokType.LPAREN) -> {
-                    val args = parseCallArgs()
+                    val openTok = peek(-1)
+                    val args = parseCallArgs(openTok)
                     expr = PyExpr.Call(expr, args)
                 }
                 match(PyTokType.LBRACKET) -> {
+                    val openTok = peek(-1)
                     if (match(PyTokType.COLON)) {
                         val stop = if (!check(PyTokType.COLON) && !check(PyTokType.RBRACKET)) parseExpr() else null
                         val step = if (match(PyTokType.COLON) && !check(PyTokType.RBRACKET)) parseExpr() else null
-                        expect(PyTokType.RBRACKET, "']' expected")
+                        if (check(PyTokType.COLON)) {
+                            val bad = peek()
+                            throw ScriptError("Slice me maximum 2 ':' (start:stop:step) allowed hain", bad.line, bad.col, "SyntaxError")
+                        }
+                        expectClose(PyTokType.RBRACKET, openTok, "]")
                         expr = PyExpr.Slice(expr, null, stop, step)
                     } else {
                         val first = parseExpr()
                         if (match(PyTokType.COLON)) {
                             val stop = if (!check(PyTokType.COLON) && !check(PyTokType.RBRACKET)) parseExpr() else null
                             val step = if (match(PyTokType.COLON) && !check(PyTokType.RBRACKET)) parseExpr() else null
-                            expect(PyTokType.RBRACKET, "']' expected")
+                            if (check(PyTokType.COLON)) {
+                                val bad = peek()
+                                throw ScriptError("Slice me maximum 2 ':' (start:stop:step) allowed hain", bad.line, bad.col, "SyntaxError")
+                            }
+                            expectClose(PyTokType.RBRACKET, openTok, "]")
                             expr = PyExpr.Slice(expr, first, stop, step)
                         } else {
-                            expect(PyTokType.RBRACKET, "']' expected")
+                            expectClose(PyTokType.RBRACKET, openTok, "]")
                             expr = PyExpr.Index(expr, first)
                         }
                     }
@@ -1134,7 +1224,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
         return expr
     }
 
-    private fun parseCallArgs(): List<PyCallArg> {
+    private fun parseCallArgs(openTok: PyToken): List<PyCallArg> {
         val args = ArrayList<PyCallArg>()
         var seenKw = false
         var seenDoubleStar = false
@@ -1180,7 +1270,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
             }
             if (!match(PyTokType.COMMA)) break
         }
-        expect(PyTokType.RPAREN, "')' expected")
+        expectClose(PyTokType.RPAREN, openTok, ")")
         return args
     }
 
@@ -1225,12 +1315,12 @@ internal class PyParser(private val tokens: List<PyToken>) {
     }
 
     private fun parseParenOrTupleOrGen(): PyExpr {
-        pos++ // '('
+        val openTok = tokens[pos++] // '('
         if (match(PyTokType.RPAREN)) return PyExpr.TupleLit(emptyList())
         val first = if (match(PyTokType.STAR)) SeqElem.Star(parseExpr()) else SeqElem.Item(parseExpr())
         if (first is SeqElem.Item && check(PyTokType.FOR)) {
             val clauses = parseCompClauses()
-            expect(PyTokType.RPAREN, "')' expected")
+            expectClose(PyTokType.RPAREN, openTok, ")")
             return PyExpr.ListComp(first.expr, clauses)
         }
         if (match(PyTokType.COMMA)) {
@@ -1239,10 +1329,10 @@ internal class PyParser(private val tokens: List<PyToken>) {
                 items.add(if (match(PyTokType.STAR)) SeqElem.Star(parseExpr()) else SeqElem.Item(parseExpr()))
                 if (!match(PyTokType.COMMA)) break
             }
-            expect(PyTokType.RPAREN, "')' expected")
+            expectClose(PyTokType.RPAREN, openTok, ")")
             return PyExpr.TupleLit(items)
         }
-        expect(PyTokType.RPAREN, "')' expected")
+        expectClose(PyTokType.RPAREN, openTok, ")")
         return when (first) {
             is SeqElem.Item -> first.expr
             is SeqElem.Star -> throw ScriptError("'*x' ke baad ',' chahiye tuple me", peek().line, peek().col, "SyntaxError")
@@ -1266,12 +1356,12 @@ internal class PyParser(private val tokens: List<PyToken>) {
     }
 
     private fun parseListOrComp(): PyExpr {
-        pos++ // '['
+        val openTok = tokens[pos++] // '['
         if (match(PyTokType.RBRACKET)) return PyExpr.ListLit(emptyList())
         val first = if (match(PyTokType.STAR)) SeqElem.Star(parseExpr()) else SeqElem.Item(parseExpr())
         if (first is SeqElem.Item && check(PyTokType.FOR)) {
             val clauses = parseCompClauses()
-            expect(PyTokType.RBRACKET, "']' expected")
+            expectClose(PyTokType.RBRACKET, openTok, "]")
             return PyExpr.ListComp(first.expr, clauses)
         }
         val items = mutableListOf(first)
@@ -1279,12 +1369,12 @@ internal class PyParser(private val tokens: List<PyToken>) {
             if (check(PyTokType.RBRACKET)) break
             items.add(if (match(PyTokType.STAR)) SeqElem.Star(parseExpr()) else SeqElem.Item(parseExpr()))
         }
-        expect(PyTokType.RBRACKET, "']' expected")
+        expectClose(PyTokType.RBRACKET, openTok, "]")
         return PyExpr.ListLit(items)
     }
 
     private fun parseDictOrSetOrComp(): PyExpr {
-        pos++ // '{'
+        val openTok = tokens[pos++] // '{'
         if (match(PyTokType.RBRACE)) return PyExpr.DictLit(emptyList())
         if (match(PyTokType.DSTAR)) {
             val entries = mutableListOf<DictElem>(DictElem.Unpack(parseExpr()))
@@ -1297,7 +1387,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
                     entries.add(DictElem.Entry(k, parseExpr()))
                 }
             }
-            expect(PyTokType.RBRACE, "'}' expected")
+            expectClose(PyTokType.RBRACE, openTok, "}")
             return PyExpr.DictLit(entries)
         }
         if (match(PyTokType.STAR)) {
@@ -1306,7 +1396,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
                 if (check(PyTokType.RBRACE)) break
                 elems.add(if (match(PyTokType.STAR)) SeqElem.Star(parseExpr()) else SeqElem.Item(parseExpr()))
             }
-            expect(PyTokType.RBRACE, "'}' expected")
+            expectClose(PyTokType.RBRACE, openTok, "}")
             return PyExpr.SetLit(elems)
         }
         val first = parseExpr()
@@ -1314,7 +1404,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
             val firstVal = parseExpr()
             if (check(PyTokType.FOR)) {
                 val clauses = parseCompClauses()
-                expect(PyTokType.RBRACE, "'}' expected")
+                expectClose(PyTokType.RBRACE, openTok, "}")
                 return PyExpr.DictComp(first, firstVal, clauses)
             }
             val entries = mutableListOf<DictElem>(DictElem.Entry(first, firstVal))
@@ -1327,12 +1417,12 @@ internal class PyParser(private val tokens: List<PyToken>) {
                     entries.add(DictElem.Entry(k, parseExpr()))
                 }
             }
-            expect(PyTokType.RBRACE, "'}' expected")
+            expectClose(PyTokType.RBRACE, openTok, "}")
             return PyExpr.DictLit(entries)
         }
         if (check(PyTokType.FOR)) {
             val clauses = parseCompClauses()
-            expect(PyTokType.RBRACE, "'}' expected")
+            expectClose(PyTokType.RBRACE, openTok, "}")
             return PyExpr.SetComp(first, clauses)
         }
         val setElems = mutableListOf<SeqElem>(SeqElem.Item(first))
@@ -1340,7 +1430,7 @@ internal class PyParser(private val tokens: List<PyToken>) {
             if (check(PyTokType.RBRACE)) break
             setElems.add(if (match(PyTokType.STAR)) SeqElem.Star(parseExpr()) else SeqElem.Item(parseExpr()))
         }
-        expect(PyTokType.RBRACE, "'}' expected")
+        expectClose(PyTokType.RBRACE, openTok, "}")
         return PyExpr.SetLit(setElems)
     }
 
