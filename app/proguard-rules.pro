@@ -28,3 +28,7 @@
 }
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
+# Keep Chaquopy Python bridge classes intact under R8
+-keep class com.chaquo.python.** { *; }
+-dontwarn com.chaquo.python.**
+

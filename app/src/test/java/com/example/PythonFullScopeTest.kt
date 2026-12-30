@@ -76,7 +76,7 @@ class PythonFullScopeTest {
         """.trimIndent()
 
         assertCleanSyntax(code)
-        assertEquals("1,234.50|0042|0x2a|101010|  hi|hi  | hi |25.0%|\"hi\"", eval(code))
+        assertEquals("1,234.50|0042|0x2a|101010|  hi|hi  | hi |25.0%|'hi'", eval(code))
     }
 
     @Test
@@ -156,8 +156,8 @@ class PythonFullScopeTest {
         val code = """
             def dbl(n):
                 return n * 2
-            m = map(dbl, [1, 2, 3])
-            f = filter(lambda_none_ok, []) if False else filter(None, [0, 1, "", "ok"])
+            m = list(map(dbl, [1, 2, 3]))
+            f = list(filter(lambda_none_ok, [])) if False else list(filter(None, [0, 1, "", "ok"]))
             r = list(reversed([1, 2, 3]))
             t = tuple([4, 5])
             dm = divmod(7, 3)
@@ -175,10 +175,10 @@ class PythonFullScopeTest {
         """.trimIndent()
 
         // Replace dummy symbol for clean syntax check
-        val cleanCode = code.replace("filter(lambda_none_ok, []) if False else ", "")
+        val cleanCode = code.replace("list(filter(lambda_none_ok, [])) if False else ", "")
         assertCleanSyntax(cleanCode)
         assertEquals(
-            "[2, 4, 6]|[1, \"ok\"]|[3, 2, 1]|(4, 5)|(2, 1)|32|0130|1.30|12|2.5|A-B|[\"x\", \"y\"]|True|2|0001|65|B|int|True",
+            "[2, 4, 6]|[1, 'ok']|[3, 2, 1]|(4, 5)|(2, 1)|32|0130|1.30|12|2.5|A-B|['x', 'y']|True|2|0001|65|B|<class 'int'>|True",
             eval(cleanCode)
         )
     }
@@ -193,7 +193,7 @@ class PythonFullScopeTest {
         """.trimIndent()
         assertCleanSyntax(code)
         val out = eval(code)
-        assertEquals("Item: TF-1 | Map: {\"k\": \"0030\"}", out)
+        assertEquals("Item: TF-1 | Map: {'k': '0030'}", out)
         assertFalse(PythonEditorUtils.findBracketOrQuoteHint(code) != null)
     }
 
@@ -224,7 +224,7 @@ class PythonFullScopeTest {
             return f"{str(t0)}|{str(t1)}|{len(t1)}|{t2.count(1)}|{t2.index(3)}|{type(t1)}|{isinstance(t1, tuple)}|{imm}|{cmp1}|{cmp2}|{str(rep)}|{str(concat)}"
         """.trimIndent()
         assertCleanSyntax(code)
-        assertEquals("()|(42,)|1|2|3|tuple|True|True|False|True|(1, 2, 1, 2)|(1, 2, 3)", eval(code))
+        assertEquals("()|(42,)|1|2|3|<class 'tuple'>|True|True|False|True|(1, 2, 1, 2)|(1, 2, 3)", eval(code))
     }
 
     @Test
@@ -332,7 +332,7 @@ class PythonFullScopeTest {
             return f"{r1}|{r2}|{names}|{g}"
         """.trimIndent()
         assertCleanSyntax(code)
-        assertEquals("15|34|[\"A\", \"C\", \"B\"]|5", eval(code))
+        assertEquals("15|34|['A', 'C', 'B']|5", eval(code))
     }
 
     @Test
@@ -395,7 +395,7 @@ class PythonFullScopeTest {
         """.trimIndent()
         assertCleanSyntax(code)
         assertEquals(
-            "hello |a:b-c|3:1,2,3|3|4:1|True|Hello World|True|strasse|a   b|(\"a\", \"=\", \"b=c\")|(\"a=b\", \"=\", \"c\")|2.4:\"X\"|  3.14|0x1a|'hi'|s=\"hi\"",
+            "hello |a:b-c|3:1,2,3|3|4:1|True|Hello World|True|strasse|a   b|('a', '=', 'b=c')|('a=b', '=', 'c')|2.4:'X'|  3.14|0x1a|'hi'|s='hi'",
             eval(code)
         )
     }
@@ -420,7 +420,7 @@ class PythonFullScopeTest {
         """.trimIndent()
         assertCleanSyntax(code)
         assertEquals(
-            "2|-3|ababab|[1, 2, 1, 2]|-6:2:7:5:16:4|True:True:False|2:4:1200:int|255|0b1010:0o12:0xff:\"A\":True|[11, 22]|0|(1,)|True",
+            "2|-3|ababab|[1, 2, 1, 2]|-6:2:7:5:16:4|True:True:False|2:4:1200:<class 'int'>|255|0b1010:0o12:0xff:'A':True|[11, 22]|0|(1,)|True",
             eval(code)
         )
     }
@@ -519,14 +519,14 @@ class PythonFullScopeTest {
 
     @Test
     fun pythonOutputAndCrossTokenTypePreservation_work() {
-        // Direct script returns preserve true Python representation for every type
+        // Direct script returns preserve true Python 3.11 representation for every type
         assertEquals("[]", eval("return []"))
-        assertEquals("[1, \"a\", True, None]", eval("return [1, 'a', True, None]"))
+        assertEquals("[1, 'a', True, None]", eval("return [1, 'a', True, None]"))
         assertEquals("{}", eval("return {}"))
-        assertEquals("{\"k\": [1, 2], \"s\": \"ok\"}", eval("return {'k': [1, 2], 's': 'ok'}"))
+        assertEquals("{'k': [1, 2], 's': 'ok'}", eval("return {'k': [1, 2], 's': 'ok'}"))
         assertEquals("()", eval("return ()"))
         assertEquals("(7,)", eval("return (7,)"))
-        assertEquals("(1, \"x\")", eval("return (1, 'x')"))
+        assertEquals("(1, 'x')", eval("return (1, 'x')"))
         assertEquals("set()", eval("return set()"))
         assertEquals("{1, 2}", eval("return {1, 2}"))
         assertEquals("frozenset()", eval("return frozenset()"))
@@ -548,12 +548,12 @@ class PythonFullScopeTest {
 
         // print() captures actual stdout when no explicit return is used, and return wins over debug prints
         assertEquals("hi 42", eval("print('hi', 42)"))
-        assertEquals("[1, 2]\n{\"a\": 1}", eval("print([1, 2])\nprint({'a': 1})"))
+        assertEquals("[1, 2]\n{'a': 1}", eval("print([1, 2])\nprint({'a': 1})"))
         assertEquals("a-b!", eval("print('a', 'b', sep='-', end='!')"))
         assertEquals("final", eval("print('debug')\nreturn 'final'"))
 
         // f-string, str(), .format(), join_non_empty
-        assertEquals("None|[1, 2]|{\"a\": 1}", eval("return f\"{None}|{[1, 2]}|{str({'a': 1})}\""))
+        assertEquals("None|[1, 2]|{'a': 1}", eval("return f\"{None}|{[1, 2]}|{str({'a': 1})}\""))
         assertEquals("A, B", eval("return join_non_empty(', ', ['A', None, '', 'B'])"))
 
         // Cross-token Python evaluation preserves native types inside tokens[...]
@@ -598,7 +598,7 @@ class PythonFullScopeTest {
                 si = tokens['silent_tok']
                 pr = tokens['printed_tok']
                 sp = tokens['spaces_tok']
-                return f"{type(l)}:{len(l)}:{l[1]}|{type(d)}:{d['name']}|{type(n)}:{n + 8}|{type(b)}:{b}|{nn is None}|{type(s)}:{s}|{type(tp)}:{tp[0]}|{type(si)}:{si == ''}|{pr}|{len(sp)}"
+                return f"{type(l).__name__}:{len(l)}:{l[1]}|{type(d).__name__}:{d['name']}|{type(n).__name__}:{n + 8}|{type(b).__name__}:{b}|{nn is None}|{type(s).__name__}:{s}|{type(tp).__name__}:{tp[0]}|{type(si).__name__}:{si == ''}|{pr}|{len(sp)}"
             """.trimIndent()
         )
         val allList = listOf(tList, tDict, tInt, tBool, tNone, tStr, tTuple, tSilent, tPrinted, tSpaces, tConsumer)
@@ -620,6 +620,46 @@ class PythonFullScopeTest {
         val tokSpacesOut = com.example.core.engine.TokenEngine.evaluateToken(tSpaces, ctx, allList)
         assertEquals("   ", tokSpacesOut.resolvedValue)
         assertEquals("   ", tokSpacesOut.displayValue)
+    }
+
+    @Test
+    fun realPython311FeaturesStdlibClassesGeneratorsMatchCaseAndSandboxWork() {
+        val code = """
+            import math
+            import datetime
+            import statistics
+
+            class FeederStats:
+                def __init__(self, loads):
+                    self.loads = loads
+                def peak(self):
+                    return max(self.loads)
+
+            def gen_sq(n):
+                for i in range(1, n + 1):
+                    yield i * i
+
+            fs = FeederStats([10, 30, 20])
+            avg = statistics.mean(fs.loads)
+            root = int(math.sqrt(144))
+            d = datetime.date(2026, 12, 30).strftime("%d/%m")
+            sqs = list(gen_sq(3))
+
+            status = "other"
+            match fs.peak():
+                case 30:
+                    status = "peak30"
+                case _:
+                    status = "miss"
+
+            return f"{fs.peak()}|{avg}|{root}|{d}|{sqs}|{status}"
+        """.trimIndent()
+        assertCleanSyntax(code)
+        assertEquals("30|20|12|30/12|[1, 4, 9]|peak30", eval(code))
+
+        // Blocked system module fails cleanly with ImportError in sandbox
+        val blocked = evalError("import os\nreturn os.getcwd()")
+        assertTrue("Expected sandbox restriction error, got: $blocked", blocked.contains("ImportError") || blocked.contains("restricted"))
     }
 }
 

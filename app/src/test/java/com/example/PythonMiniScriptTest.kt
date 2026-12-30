@@ -53,11 +53,10 @@ class PythonMiniScriptTest {
             total = sum([n * 2 for n in nums if n > 1])
             d = {"a": "40 mva t/f 1"}
             name = d.get("a", "").replace("40 mva t/f", "T/F").strip().upper()
-            return f"{total}|{name}|{time_diff('1230', '1300')}|{','.join(re_find(r'\d+', 'CB-72 row 3'))}"
+            digits = re_find(r'\d+', 'CB-72 row 3')
+            return f"{total}|{name}|{time_diff('1230', '1300')}|{','.join(digits)}"
         """.trimIndent()
-        // Use standard escaped pattern inside double quotes
-        val safeCode = code.replace("r'\\d+'", "\"\\\\d+\"")
-        val res = PythonMiniScriptEngine.evaluate(ScriptTokenSpec(code = safeCode), null)
+        val res = PythonMiniScriptEngine.evaluate(ScriptTokenSpec(code = code), null)
         assertTrue(res.error, res.ok)
         assertEquals("18|T/F 1|0030|72,3", res.output)
     }
@@ -364,5 +363,30 @@ return "non-empty"
             tokenContext = ctxWithPh
         )
         assertTrue("Expected duplicate conflict against Remarks placeholder, got $errs", errs.any { it.contains("shift_lead") })
+    }
+
+    @Test
+    fun missingPlusInReturnRaisesSyntaxErrorAndValidJoinWorks() {
+        val badCode = """
+            def fdremk(fdre):
+                if fdre != "":
+                    return '\n'fdre
+                return ""
+            return fdremk("1020 to 1105 s/d 'd'")
+        """.trimIndent()
+        val badRes = PythonMiniScriptEngine.evaluate(ScriptTokenSpec(code = badCode), null)
+        assertFalse("Expected SyntaxError when '+' is missing between '\\n' and fdre", badRes.ok)
+        assertTrue(badRes.error.contains("SyntaxError", ignoreCase = true) || badRes.error.contains("missing", ignoreCase = true))
+
+        val goodCode = """
+            def fdremk(fdre):
+                if fdre == "":
+                    return ""
+                return '\n' + fdre
+            return "2315hrs" + fdremk("1020 to 1105 s/d 'd'")
+        """.trimIndent()
+        val goodRes = PythonMiniScriptEngine.evaluate(ScriptTokenSpec(code = goodCode), null)
+        assertTrue(goodRes.error, goodRes.ok)
+        assertEquals("2315hrs\n1020 to 1105 s/d 'd'", goodRes.output)
     }
 }

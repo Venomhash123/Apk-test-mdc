@@ -217,7 +217,7 @@ fun ScriptTokenBuilderDialog(
     if (showLoadingPopup) {
         ScriptLoadingDialog(
             title = "Script calculate ho rahi hai...",
-            subtitle = "Python-style token output generate ho raha hai."
+            subtitle = "Python 3.11 token output generate ho raha hai."
         )
     }
 
@@ -234,7 +234,7 @@ fun ScriptTokenBuilderDialog(
             ) {
                 Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = if (existingToken == null) "Python-Style Script Token" else "Edit Script Token: {${existingToken.key}}",
+                    text = if (existingToken == null) "Python 3.11 Script Token" else "Edit Script Token: {${existingToken.key}}",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
