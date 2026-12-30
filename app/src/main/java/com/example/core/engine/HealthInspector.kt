@@ -313,6 +313,30 @@ object HealthInspector {
                     else -> {}
                 }
             }
+
+            // Combination compatibility checks (covers all token types with why + how-to-fix)
+            val comboIssues = TokenCombinationValidator.validate(tok, config.customTokens, tokenContext)
+            comboIssues.forEachIndexed { idx, ci ->
+                if (ci.severity == ComboSeverity.ERROR) {
+                    val alreadyListed = issues.any {
+                        it.id.startsWith("tok_") && it.id.contains(tok.id) &&
+                            (it.reason.equals(ci.reason, true) || it.title.equals(ci.title, true))
+                    }
+                    if (!alreadyListed) {
+                        issues.add(
+                            HealthIssue(
+                                id = "tok_combo_${tok.id}_$idx",
+                                severity = HealthSeverity.ERROR,
+                                category = if (tok.manualSpec != null) "Manual Inputs" else "Tokens",
+                                title = "{${tok.key}}: ${ci.title}",
+                                reason = ci.reason,
+                                fixTarget = CustomizeFixTarget.TOKENS,
+                                solution = ci.solution
+                            )
+                        )
+                    }
+                }
+            }
         }
 
         // 2. Dropdown codes used in Events that are missing from config.dropdowns

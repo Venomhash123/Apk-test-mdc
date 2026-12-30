@@ -1098,11 +1098,22 @@ class ToolkitViewModel(application: Application) : AndroidViewModel(application)
             return "Circular reference mila: ${cycle.joinToString(" -> ")}"
         }
         val mSpec = token.manualSpec
-        val saved = if (mSpec != null && token.value.isBlank() && mSpec.defaultValue.isNotBlank()) {
+        val normalizedToken = if (mSpec != null && token.value.isBlank() && mSpec.defaultValue.isNotBlank()) {
             token.copy(key = cleanKey, value = mSpec.defaultValue)
         } else {
             token.copy(key = cleanKey)
         }
+        val comboIssues = com.example.core.engine.TokenCombinationValidator.validate(
+            candidate = normalizedToken,
+            existingTokens = state.config.customTokens,
+            context = buildTokenContext(state),
+            allowEmptyKeyHint = false
+        )
+        val comboErr = com.example.core.engine.TokenCombinationValidator.firstBlockingErrorText(comboIssues)
+        if (comboErr != null) {
+            return comboErr
+        }
+        val saved = normalizedToken
         _uiState.update { s ->
             val list = s.config.customTokens.toMutableList()
             val idx = list.indexOfFirst { it.id == saved.id }

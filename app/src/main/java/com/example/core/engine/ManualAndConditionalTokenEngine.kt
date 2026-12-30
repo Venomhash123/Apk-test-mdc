@@ -412,8 +412,13 @@ object ConditionalTokenEvaluator {
         customTabs: List<com.example.core.model.CustomTabConfig> = emptyList()
     ): List<String> {
         val srcUp = source.trim().uppercase(Locale.ROOT)
-        if (srcUp.startsWith(CustomTabEngine.SOURCE_PREFIX.uppercase(Locale.ROOT))) {
-            val tabId = source.trim().substringAfter(CustomTabEngine.SOURCE_PREFIX)
+        if (srcUp.startsWith(CustomTabEngine.SOURCE_PREFIX.uppercase(Locale.ROOT)) || srcUp.startsWith("CTAB:")) {
+            val trimmed = source.trim()
+            val tabId = if (srcUp.startsWith(CustomTabEngine.SOURCE_PREFIX.uppercase(Locale.ROOT))) {
+                trimmed.substring(CustomTabEngine.SOURCE_PREFIX.length)
+            } else {
+                trimmed.substring(5)
+            }
             val tab = customTabs.firstOrNull { it.id.equals(tabId, ignoreCase = true) }
             return listOf("count") + tab?.columns?.map { it.id }.orEmpty()
         }
@@ -666,8 +671,14 @@ object ConditionalTokenEvaluator {
         }
 
         // Custom tab source
-        if (srcRaw.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true) || customTabId.isNotBlank()) {
-            val tabId = if (customTabId.isNotBlank()) customTabId else srcRaw.substringAfter(CustomTabEngine.SOURCE_PREFIX)
+        val isCtab = srcRaw.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true) ||
+            srcRaw.startsWith("CTAB:", ignoreCase = true)
+        if (isCtab || customTabId.isNotBlank()) {
+            val tabId = when {
+                customTabId.isNotBlank() -> customTabId
+                srcRaw.startsWith(CustomTabEngine.SOURCE_PREFIX, ignoreCase = true) -> srcRaw.substring(CustomTabEngine.SOURCE_PREFIX.length)
+                else -> srcRaw.substring(5)
+            }
             val tab = context.customTabs.firstOrNull { it.id.equals(tabId, ignoreCase = true) } ?: return ""
             val rows = context.customTabData[tab.id].orEmpty().filter { !it.isBlank() }
             if (rows.isEmpty()) return ""
@@ -711,7 +722,10 @@ object ConditionalTokenEvaluator {
                     "hidein33kv" -> f.hideIn33kV
                     "isjackbus" -> f.isJackBus
                     "fdremark" -> context.remarkForCb(f.cbNo)
-                    else -> f.customValues[column].orEmpty()
+                    else -> {
+                        val cid = column.substringAfter(":", column)
+                        f.customValues.entries.firstOrNull { it.key.equals(cid, true) || it.key.equals(column, true) }?.value.orEmpty()
+                    }
                 }
             }
             TokenSources.EVENTS -> {
@@ -721,7 +735,7 @@ object ConditionalTokenEvaluator {
                     cbOk && typeOk
                 }
                 if (colLow == "count") return evs.size.toString()
-                if (colLow == "duration") return minutesToHHMM(evs.sumOf { (it.takMin - it.seMin).coerceAtLeast(0) })
+                if (colLow == "duration" || colLow == "dur") return minutesToHHMM(evs.sumOf { (it.takMin - it.seMin).coerceAtLeast(0) })
                 val first = evs.firstOrNull() ?: return ""
                 when (colLow) {
                     "cbno" -> first.cbNo
@@ -749,7 +763,10 @@ object ConditionalTokenEvaluator {
                     "compensated" -> r.compensated
                     "reason" -> r.reason
                     "remarks" -> r.remarks
-                    else -> r.customValues[column].orEmpty()
+                    else -> {
+                        val cid = column.substringAfter(":", column)
+                        r.customValues.entries.firstOrNull { it.key.equals(cid, true) || it.key.equals(column, true) }?.value.orEmpty()
+                    }
                 }
             }
             TokenSources.REGISTER -> {
@@ -757,20 +774,38 @@ object ConditionalTokenEvaluator {
                 if (colLow == "count") return blocks.sumOf { it.rows.size }.toString()
                 val b = blocks.firstOrNull() ?: return ""
                 when (colLow) {
+                    "cb", "cbno", "regcbno" -> b.cbNo
+                    "feedername" -> b.feederName
                     "heading" -> b.heading
                     "note" -> b.note
                     "totalwithro" -> b.rows.lastOrNull { it.totalWithRo.isNotBlank() }?.totalWithRo.orEmpty()
                     "totalwithoutro" -> b.rows.lastOrNull { it.totalWithoutRo.isNotBlank() }?.totalWithoutRo.orEmpty()
                     "usefulsupply", "upyogi" -> b.rows.lastOrNull { it.usefulSupply.isNotBlank() }?.usefulSupply.orEmpty()
+                    "tripse" -> b.rows.firstNotNullOfOrNull { it.trip?.se }.orEmpty()
+                    "triptak" -> b.rows.firstNotNullOfOrNull { it.trip?.tak }.orEmpty()
                     "tripdur" -> b.rows.firstNotNullOfOrNull { it.trip?.dur }.orEmpty()
                     "tripflag" -> b.rows.firstNotNullOfOrNull { it.trip?.flag }.orEmpty()
+                    "bdse" -> b.rows.firstNotNullOfOrNull { it.bd?.se }.orEmpty()
+                    "bdtak" -> b.rows.firstNotNullOfOrNull { it.bd?.tak }.orEmpty()
                     "bddur" -> b.rows.firstNotNullOfOrNull { it.bd?.dur }.orEmpty()
                     "bdreason" -> b.rows.firstNotNullOfOrNull { it.bd?.reason }.orEmpty()
+                    "sdse" -> b.rows.firstNotNullOfOrNull { it.sd?.se }.orEmpty()
+                    "sdtak" -> b.rows.firstNotNullOfOrNull { it.sd?.tak }.orEmpty()
                     "sddur" -> b.rows.firstNotNullOfOrNull { it.sd?.dur }.orEmpty()
                     "sdreason" -> b.rows.firstNotNullOfOrNull { it.sd?.reason }.orEmpty()
+                    "rose" -> b.rows.firstNotNullOfOrNull { it.ro?.se }.orEmpty()
+                    "rotak" -> b.rows.firstNotNullOfOrNull { it.ro?.tak }.orEmpty()
                     "rodur" -> b.rows.firstNotNullOfOrNull { it.ro?.dur }.orEmpty()
+                    "rotype" -> b.rows.firstNotNullOfOrNull { it.ro?.type }.orEmpty()
                     "roreason" -> b.rows.firstNotNullOfOrNull { it.ro?.reason }.orEmpty()
-                    else -> b.rows.firstNotNullOfOrNull { it.customValues[column]?.takeIf { v -> v.isNotBlank() } }.orEmpty()
+                    else -> {
+                        val cid = column.substringAfter(":", column)
+                        b.rows.firstNotNullOfOrNull { row ->
+                            row.customValues.entries.firstOrNull {
+                                it.key.equals(cid, true) || it.key.equals(column, true)
+                            }?.value?.takeIf { v -> v.isNotBlank() }
+                        }.orEmpty()
+                    }
                 }
             }
             else -> ""

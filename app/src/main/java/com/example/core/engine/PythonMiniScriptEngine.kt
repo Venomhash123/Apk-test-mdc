@@ -495,7 +495,7 @@ object PythonMiniScriptEngine {
         name to Regex("\\b$name\\b")
     }
 
-    private fun detectReferencedSources(code: String): Set<String> {
+    fun detectReferencedSources(code: String): Set<String> {
         val needed = HashSet<String>()
         for ((name, rx) in SOURCE_WORD_REGEX) {
             if (rx.containsMatchIn(code)) needed.add(name)

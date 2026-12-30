@@ -48,7 +48,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.engine.ComboSeverity
 import com.example.core.engine.DefaultTokensCatalog
+import com.example.core.engine.TokenCombinationValidator
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CustomTokenConfig
@@ -303,6 +305,14 @@ fun TokensEditor(
                 }
             }
         } else {
+            val sampleRowFeeder = remember(feeders) {
+                feeders.firstOrNull { it.cbNo.isNotBlank() } ?: feeders.firstOrNull()
+            }
+            val comboIssuesById = remember(shownTokens, tokens, tokenContext) {
+                shownTokens.associate { tok ->
+                    tok.id to TokenCombinationValidator.validate(tok, tokens, tokenContext, allowEmptyKeyHint = false)
+                }
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -311,8 +321,27 @@ fun TokensEditor(
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(shownTokens, key = { it.id }) { tok ->
-                    val eval = results[tok.key.lowercase()]
-                    val isBroken = eval?.status == TokenStatus.BROKEN || eval?.status == TokenStatus.CYCLE
+                    val rawEval = results[tok.key.lowercase()]
+                    val isRowDynamic = tok.spec?.scope == com.example.core.model.TokenScope.ROW &&
+                        rawEval?.status == TokenStatus.MISSING &&
+                        sampleRowFeeder != null
+                    val eval = if (isRowDynamic) {
+                        remember(tok, tokenContext, tokens, sampleRowFeeder) {
+                            TokenEngine.evaluateToken(
+                                token = tok,
+                                context = tokenContext,
+                                allTokens = tokens,
+                                rowFeederId = sampleRowFeeder.id,
+                                rowCbNo = sampleRowFeeder.cbNo
+                            )
+                        }
+                    } else {
+                        rawEval
+                    }
+                    val tokComboIssues = comboIssuesById[tok.id].orEmpty()
+                    val firstComboErr = tokComboIssues.firstOrNull { it.severity == ComboSeverity.ERROR }
+                    val firstComboWarn = tokComboIssues.firstOrNull { it.severity == ComboSeverity.WARNING }
+                    val isBroken = eval?.status == TokenStatus.BROKEN || eval?.status == TokenStatus.CYCLE || firstComboErr != null
                     val isModeE = eval?.status == TokenStatus.MODE_E
                     Surface(
                         shape = RoundedCornerShape(9.dp),
@@ -343,6 +372,7 @@ fun TokensEditor(
                                 val statusLabel = when {
                                     isBroken -> "ERR"
                                     isModeE -> "WARN"
+                                    isRowDynamic -> "ROW"
                                     else -> "OK"
                                 }
                                 Surface(
@@ -366,7 +396,13 @@ fun TokensEditor(
                                     )
                                 }
                             }
-                            val displayVal = eval?.displayValue.orEmpty()
+                            val baseDisplayVal = eval?.displayValue.orEmpty()
+                            val displayVal = if (isRowDynamic && sampleRowFeeder != null && baseDisplayVal.isNotEmpty()) {
+                                val fLabel = sampleRowFeeder.name.ifBlank { "CB-${sampleRowFeeder.cbNo}" }
+                                "e.g. $fLabel: $baseDisplayVal"
+                            } else {
+                                baseDisplayVal
+                            }
                             if (displayVal.isNotEmpty()) {
                                 UniversalMonospaceBox(
                                     text = displayVal,
@@ -393,22 +429,63 @@ fun TokensEditor(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (eval != null && eval.reason.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Warning,
-                                        contentDescription = null,
-                                        tint = if (isBroken) MaterialTheme.colorScheme.error else extra.jackBusBadgeText,
-                                        modifier = Modifier.size(12.dp)
-                                    )
+                            if (firstComboErr != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "${firstComboErr.title} — Error kyo h: ${firstComboErr.reason}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                     Text(
-                                        text = eval.reason,
+                                        text = "Kaise theek karein: ${firstComboErr.solution}",
                                         fontSize = 10.sp,
-                                        color = if (isBroken) MaterialTheme.colorScheme.error else extra.jackBusBadgeText
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
+                                }
+                            } else if (isRowDynamic) {
+                                Text(
+                                    text = "Har line me apne feeder ke hisab se auto-value dega (Text Tpl Item / Remarks / Table row).",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (eval != null && eval.reason.isNotBlank()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Warning,
+                                            contentDescription = null,
+                                            tint = if (isBroken) MaterialTheme.colorScheme.error else extra.jackBusBadgeText,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = eval.reason,
+                                            fontSize = 10.sp,
+                                            color = if (isBroken) MaterialTheme.colorScheme.error else extra.jackBusBadgeText
+                                        )
+                                    }
+                                    if (firstComboWarn != null) {
+                                        Text(
+                                            text = "Kaise theek karein: ${firstComboWarn.solution}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                             Row(

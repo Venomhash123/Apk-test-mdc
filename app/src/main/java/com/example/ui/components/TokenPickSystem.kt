@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.example.core.engine.ComboSeverity
+import com.example.core.engine.TokenComboIssue
+import com.example.core.engine.TokenCombinationValidator
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
 import com.example.core.engine.TokenSources
@@ -721,6 +725,9 @@ fun TokenCreateDialog(
     var keyText by remember { mutableStateOf(suggestedKey) }
 
     val activeFeeder = feeders.firstOrNull { it.id == selectedFeederId }
+    val samplePreviewFeeder = if (scope == TokenScope.ROW && !isCustomTabPicked) {
+        activeFeeder ?: feeders.firstOrNull { it.cbNo.isNotBlank() } ?: feeders.firstOrNull()
+    } else null
     val previewSpec = if (source == TokenSources.STATIC) null else TokenSpec(
         source = source,
         column = column,
@@ -746,27 +753,32 @@ fun TokenCreateDialog(
         description = TokenEngine.buildPlainSourceLabel(previewSpec, feeders, tokenContext.customTabs),
         spec = previewSpec
     )
-    val previewResult = remember(candidate, tokenContext, existingTokens) {
-        TokenEngine.evaluateToken(candidate, tokenContext, existingTokens)
+    val previewResult = remember(candidate, tokenContext, existingTokens, samplePreviewFeeder) {
+        TokenEngine.evaluateToken(
+            token = candidate,
+            context = tokenContext,
+            allTokens = existingTokens,
+            rowFeederId = samplePreviewFeeder?.id,
+            rowCbNo = samplePreviewFeeder?.cbNo
+        )
     }
     val showTimeFormat = source != TokenSources.STATIC && (
         TokenEngine.isTimeColumn(source, column) ||
             (source == TokenSources.EVENTS && (column.equals("duration", true) || pick == TokenPick.DURATION))
         )
 
-    val extraTokenErrors = remember(keyText, staticValue, fallback, fallbackText, source, existingTokens, tokenContext, initialToken?.id) {
-        com.example.core.engine.HealthInspector.validateTokenExtras(
-            candidateKey = keyText,
+    val comboIssues = remember(candidate, existingTokens, tokenContext) {
+        TokenCombinationValidator.validate(
+            candidate = candidate,
             existingTokens = existingTokens,
-            editingTokenId = initialToken?.id,
-            staticText = if (source == TokenSources.STATIC) staticValue else "",
-            fallbackText = if (fallback == TokenFallback.CUSTOM) fallbackText else "",
-            tokenContext = tokenContext
+            context = tokenContext,
+            allowEmptyKeyHint = false
         )
     }
+    val hasBlockingComboError = comboIssues.any { it.severity == ComboSeverity.ERROR }
     val hasPreviewIssue = previewResult.status == TokenStatus.BROKEN ||
         previewResult.status == TokenStatus.CYCLE ||
-        extraTokenErrors.isNotEmpty()
+        hasBlockingComboError
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -828,8 +840,11 @@ fun TokenCreateDialog(
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val sampleLabel = samplePreviewFeeder?.let { f ->
+                            "Sample preview (${f.name.ifBlank { "CB-${f.cbNo}" }}):"
+                        }
                         Text(
-                            text = "Aaj ki value:",
+                            text = sampleLabel ?: "Aaj ki value:",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -848,21 +863,25 @@ fun TokenCreateDialog(
                             borderColor = extra.gridBorder.copy(alpha = 0.6f),
                             cornerRadius = 6.dp
                         )
-                        if (previewResult.reason.isNotBlank()) {
+                        if (scope == TokenScope.ROW && !isCustomTabPicked) {
+                            Text(
+                                text = "Yeh dynamic token hai: Text Tpl Item Line, Remarks ya Table row me har feeder ki apni value dega. (Header/Footer ya single Excel cell ke liye 'Sirf yahi feeder' ya 'Sabhi' chunein.)",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (previewResult.reason.isNotBlank() && comboIssues.none { it.reason == previewResult.reason }) {
                             Text(
                                 text = previewResult.reason,
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
-                        extraTokenErrors.forEach { err ->
-                            Text(
-                                text = "• $err",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
                     }
+                }
+
+                if (comboIssues.isNotEmpty()) {
+                    TokenComboIssuesCard(issues = comboIssues)
                 }
 
                 // Token Name
@@ -900,8 +919,18 @@ fun TokenCreateDialog(
                                 selected = source == code,
                                 onClick = {
                                     source = code
-                                    column = columnsForSource(code).firstOrNull()?.first.orEmpty()
+                                    val firstCol = columnsForSource(code).firstOrNull()?.first.orEmpty()
+                                    column = firstCol
                                     if (code == TokenSources.META) scope = TokenScope.SINGLE
+                                    if (code == TokenSources.EVENTS) {
+                                        pick = when (firstCol.lowercase()) {
+                                            "count" -> TokenPick.COUNT
+                                            "duration" -> TokenPick.DURATION
+                                            "timings" -> TokenPick.TIMINGS
+                                            else -> TokenPick.FIRST
+                                        }
+                                    }
+                                    errorMsg = null
                                 },
                                 label = { Text(label, fontSize = 11.sp) }
                             )
@@ -911,7 +940,10 @@ fun TokenCreateDialog(
                     if (source == TokenSources.STATIC) {
                         OutlinedTextField(
                             value = staticValue,
-                            onValueChange = { staticValue = it },
+                            onValueChange = {
+                                staticValue = it
+                                errorMsg = null
+                            },
                             label = { Text("Static text (aap doosre {token} bhi daal sakte ho)") },
                             minLines = 2,
                             maxLines = 8,
@@ -930,11 +962,22 @@ fun TokenCreateDialog(
                                     selected = column.equals(colKey, true),
                                     onClick = {
                                         column = colKey
+                                        if (source == TokenSources.EVENTS) {
+                                            when (colKey.lowercase()) {
+                                                "count" -> pick = TokenPick.COUNT
+                                                "duration" -> pick = TokenPick.DURATION
+                                                "timings" -> pick = TokenPick.TIMINGS
+                                                else -> if (pick == TokenPick.COUNT || pick == TokenPick.DURATION || pick == TokenPick.TIMINGS) {
+                                                    pick = TokenPick.FIRST
+                                                }
+                                            }
+                                        }
                                         format = when {
                                             source == TokenSources.REPORT33 && colKey.equals("actualSupply", true) -> TokenFormat.DOT
                                             TokenEngine.isTimeColumn(source, colKey) -> TokenFormat.HHMM
                                             else -> TokenFormat.RAW
                                         }
+                                        errorMsg = null
                                     },
                                     label = { Text(colLabel, fontSize = 11.sp) }
                                 )
@@ -969,9 +1012,12 @@ fun TokenCreateDialog(
                         )
                     }
 
-                    // Feeder picker when SINGLE and creating from list
-                    if (scope == TokenScope.SINGLE && pickedAddress == null && !isCustomTabPicked) {
-                        SectionLabel("Kis feeder ka")
+                    // Feeder picker when SINGLE (actual target) or ROW (sample test feeder for preview)
+                    if ((scope == TokenScope.SINGLE || scope == TokenScope.ROW) && pickedAddress == null && !isCustomTabPicked && feeders.isNotEmpty()) {
+                        SectionLabel(
+                            if (scope == TokenScope.ROW) "Preview test feeder (report me har line ka apna aayega)"
+                            else "Kis feeder ka"
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1356,6 +1402,11 @@ fun TokenCreateDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val blockErr = TokenCombinationValidator.firstBlockingErrorText(comboIssues)
+                    if (blockErr != null) {
+                        errorMsg = blockErr
+                        return@Button
+                    }
                     val err = onSave(candidate)
                     if (err != null) {
                         errorMsg = err
@@ -1369,6 +1420,70 @@ fun TokenCreateDialog(
             }
         }
     )
+}
+
+@Composable
+fun TokenComboIssuesCard(
+    issues: List<TokenComboIssue>,
+    modifier: Modifier = Modifier
+) {
+    if (issues.isEmpty()) return
+    val extra = LocalToolkitColors.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("token_combo_issues_card"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        issues.forEach { issue ->
+            val isErr = issue.severity == ComboSeverity.ERROR
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isErr) extra.errorRowBg else extra.jackBusBadgeBg,
+                border = BorderStroke(
+                    1.dp,
+                    if (isErr) MaterialTheme.colorScheme.error else extra.jackBusBadgeText.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isErr) Icons.Rounded.ErrorOutline else Icons.Rounded.Warning,
+                            contentDescription = if (isErr) "Error" else "Warning",
+                            tint = if (isErr) MaterialTheme.colorScheme.error else extra.jackBusBadgeText,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = issue.title,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isErr) MaterialTheme.colorScheme.error else extra.jackBusBadgeText
+                        )
+                    }
+                    Text(
+                        text = "Error kyo h: ${issue.reason}",
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Kaise theek karein: ${issue.solution}",
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

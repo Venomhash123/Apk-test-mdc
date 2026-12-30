@@ -49,8 +49,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.example.core.engine.ComboSeverity
 import com.example.core.engine.ConditionalTokenEvaluator
 import com.example.core.engine.HealthInspector
+import com.example.core.engine.TokenCombinationValidator
 import com.example.core.engine.TokenEngine
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.ConditionalTokenBranch
@@ -60,6 +62,7 @@ import com.example.core.model.HighlightJoin
 import com.example.core.model.ManualInputType
 import com.example.core.model.ManualTokenSpec
 import com.example.core.model.TokenConditionClause
+import com.example.core.model.TokenStatus
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.LocalToolkitColors
 
@@ -88,6 +91,49 @@ fun ManualTokenBuilderDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val regexFeedback = remember(customRegex) { HealthInspector.validateCustomRegex(customRegex) }
+    val liveManualSpec = remember(
+        inputType, required, minLen, maxLen, minNum, maxNum,
+        optionsCsv, customRegex, defaultValue, helperHint, customErr, unit
+    ) {
+        val opts = optionsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        ManualTokenSpec(
+            inputType = inputType,
+            required = required,
+            minLength = minLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            maxLength = maxLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            minNumber = minNum.trim(),
+            maxNumber = maxNum.trim(),
+            options = opts,
+            customRegex = customRegex.trim(),
+            defaultValue = defaultValue,
+            helperHint = helperHint.trim(),
+            customErrorMsg = customErr.trim(),
+            unit = unit.trim()
+        )
+    }
+    val liveManualCandidate = remember(existingToken, key, label, defaultValue, liveManualSpec) {
+        val resolvedVal = when {
+            existingToken == null -> defaultValue
+            existingToken.value.isBlank() -> defaultValue
+            existingToken.value == initSpec.defaultValue -> defaultValue
+            else -> existingToken.value
+        }
+        CustomTokenConfig(
+            id = existingToken?.id ?: "mtok_preview",
+            key = key.trim(),
+            value = resolvedVal,
+            description = label.trim().ifBlank { key.trim() },
+            manualSpec = liveManualSpec
+        )
+    }
+    val manualComboIssues = remember(liveManualCandidate, allTokens) {
+        TokenCombinationValidator.validate(
+            candidate = liveManualCandidate,
+            existingTokens = allTokens,
+            context = null,
+            allowEmptyKeyHint = true
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -250,6 +296,9 @@ fun ManualTokenBuilderDialog(
                     Text("Required (khali hone par error)", fontSize = 12.sp)
                     Switch(checked = required, onCheckedChange = { required = it })
                 }
+                if (manualComboIssues.isNotEmpty()) {
+                    TokenComboIssuesCard(issues = manualComboIssues)
+                }
                 errorMsg?.let {
                     Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                 }
@@ -259,38 +308,22 @@ fun ManualTokenBuilderDialog(
             Button(
                 onClick = {
                     val cleanKey = key.trim()
-                    if (!TokenEngine.isValidKey(cleanKey)) {
-                        errorMsg = "Token key me sirf A-Z, 0-9 aur _ rakhein (number se shuru na ho)."
-                        return@Button
-                    }
-                    val opts = optionsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                    val spec = ManualTokenSpec(
-                        inputType = inputType,
-                        required = required,
-                        minLength = minLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-                        maxLength = maxLen.toIntOrNull()?.coerceAtLeast(0) ?: 0,
-                        minNumber = minNum.trim(),
-                        maxNumber = maxNum.trim(),
-                        options = opts,
-                        customRegex = customRegex.trim(),
-                        defaultValue = defaultValue,
-                        helperHint = helperHint.trim(),
-                        customErrorMsg = customErr.trim(),
-                        unit = unit.trim()
-                    )
-                    val resolvedValue = when {
-                        existingToken == null -> defaultValue
-                        existingToken.value.isBlank() -> defaultValue
-                        existingToken.value == initSpec.defaultValue -> defaultValue
-                        else -> existingToken.value
-                    }
-                    val tok = CustomTokenConfig(
+                    val tok = liveManualCandidate.copy(
                         id = existingToken?.id ?: "mtok-${System.nanoTime()}",
                         key = cleanKey,
-                        value = resolvedValue,
-                        description = label.trim().ifBlank { cleanKey },
-                        manualSpec = spec
+                        description = label.trim().ifBlank { cleanKey }
                     )
+                    val saveIssues = TokenCombinationValidator.validate(
+                        candidate = tok,
+                        existingTokens = allTokens,
+                        context = null,
+                        allowEmptyKeyHint = false
+                    )
+                    val comboErr = TokenCombinationValidator.firstBlockingErrorText(saveIssues)
+                    if (comboErr != null) {
+                        errorMsg = comboErr
+                        return@Button
+                    }
                     val err = onSave(tok)
                     if (err != null) errorMsg = err else onDismiss()
                 },
@@ -335,17 +368,21 @@ fun ConditionalTokenBuilderDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val allSources = remember(tokenContext.customTabs) {
-        ConditionalTokenEvaluator.AVAILABLE_SOURCES + tokenContext.customTabs.map { "CTAB:${it.id}" to "Tab: ${it.name}" }
+        ConditionalTokenEvaluator.AVAILABLE_SOURCES + tokenContext.customTabs.map {
+            "${com.example.core.engine.CustomTabEngine.SOURCE_PREFIX}${it.id}" to "Tab: ${it.name}"
+        }
     }
     val otherTokenKeys = remember(allTokens, existingToken?.id) {
         allTokens.filter { it.id != existingToken?.id }.map { it.key }
     }
 
-    val livePreview = remember(key, branches, elseValue, elseSource, elseColumn, elseFallbackCb, tokenContext, allTokens) {
-        val candidate = CustomTokenConfig(
+    val liveCondCandidate = remember(
+        existingToken?.id, key, desc, branches, elseValue, elseSource, elseColumn, elseFallbackCb
+    ) {
+        CustomTokenConfig(
             id = existingToken?.id ?: "ctok_preview",
-            key = key.ifBlank { "preview" },
-            description = desc,
+            key = key.trim(),
+            description = desc.trim().ifBlank { "Cross-tab Rule" },
             conditionalSpec = ConditionalTokenSpec(
                 branches = branches,
                 elseValue = elseValue,
@@ -354,9 +391,26 @@ fun ConditionalTokenBuilderDialog(
                 elseFallbackCb = elseFallbackCb
             )
         )
-        val res = TokenEngine.evaluateToken(candidate, tokenContext, allTokens)
-        "${res.displayValue} (${res.reason.ifBlank { "OK" }})"
     }
+    val liveEval = remember(liveCondCandidate, tokenContext, allTokens) {
+        val evalKey = liveCondCandidate.key.ifBlank { "preview" }
+        TokenEngine.evaluateToken(liveCondCandidate.copy(key = evalKey), tokenContext, allTokens)
+    }
+    val condComboIssues = remember(liveCondCandidate, allTokens, tokenContext) {
+        TokenCombinationValidator.validate(
+            candidate = liveCondCandidate,
+            existingTokens = allTokens,
+            context = tokenContext,
+            allowEmptyKeyHint = true
+        )
+    }
+    val hasCondError = liveEval.status == TokenStatus.BROKEN ||
+        liveEval.status == TokenStatus.CYCLE ||
+        condComboIssues.any { it.severity == ComboSeverity.ERROR }
+    val hasCondWarn = !hasCondError && (
+        liveEval.status == TokenStatus.MODE_E ||
+            condComboIssues.any { it.severity == ComboSeverity.WARNING }
+        )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -392,19 +446,37 @@ fun ConditionalTokenBuilderDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 UniversalMonospaceBox(
-                    text = "Live Preview: $livePreview",
+                    text = "Live Preview: ${liveEval.displayValue} (${liveEval.reason.ifBlank { "OK" }})",
                     minHeight = 32.dp,
                     maxHeight = 140.dp,
                     fontSize = 11.sp,
                     lineHeight = 15.5.sp,
-                    textColor = extra.validBadgeText,
-                    containerColor = extra.validBadgeBg.copy(alpha = 0.7f),
-                    borderColor = extra.validBadgeText.copy(alpha = 0.25f),
+                    textColor = when {
+                        hasCondError -> MaterialTheme.colorScheme.error
+                        hasCondWarn -> extra.jackBusBadgeText
+                        else -> extra.validBadgeText
+                    },
+                    containerColor = when {
+                        hasCondError -> extra.errorRowBg
+                        hasCondWarn -> extra.jackBusBadgeBg.copy(alpha = 0.7f)
+                        else -> extra.validBadgeBg.copy(alpha = 0.7f)
+                    },
+                    borderColor = when {
+                        hasCondError -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                        hasCondWarn -> extra.jackBusBadgeText.copy(alpha = 0.35f)
+                        else -> extra.validBadgeText.copy(alpha = 0.25f)
+                    },
                     cornerRadius = 8.dp
                 )
+                if (condComboIssues.isNotEmpty()) {
+                    TokenComboIssuesCard(issues = condComboIssues)
+                }
                 OutlinedTextField(
                     value = key,
-                    onValueChange = { key = it.trim().replace(" ", "_") },
+                    onValueChange = {
+                        key = it.trim().replace(" ", "_")
+                        errorMsg = null
+                    },
                     label = { Text("Token Key (e.g. status_check)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("cond_builder_key")
@@ -619,8 +691,22 @@ fun ConditionalTokenBuilderDialog(
                                                     selected = cl.op == opCode,
                                                     onClick = {
                                                         branches = branches.mapIndexed { i, b ->
-                                                            if (i == bi) b.copy(clauses = b.clauses.mapIndexed { j, c -> if (j == ci) c.copy(op = opCode) else c }) else b
+                                                            if (i == bi) {
+                                                                b.copy(
+                                                                    clauses = b.clauses.mapIndexed { j, c ->
+                                                                        if (j == ci) {
+                                                                            val nextSrcB = if (ConditionalTokenEvaluator.opNeedsSourceB(opCode) && c.compareSource.isBlank()) {
+                                                                                c.source
+                                                                            } else {
+                                                                                c.compareSource
+                                                                            }
+                                                                            c.copy(op = opCode, compareSource = nextSrcB)
+                                                                        } else c
+                                                                    }
+                                                                )
+                                                            } else b
                                                         }
+                                                        errorMsg = null
                                                     },
                                                     label = { Text(opLbl, fontSize = 9.5.sp) }
                                                 )
@@ -911,10 +997,6 @@ fun ConditionalTokenBuilderDialog(
             Button(
                 onClick = {
                     val cleanKey = key.trim()
-                    if (!TokenEngine.isValidKey(cleanKey)) {
-                        errorMsg = "Token key me sirf A-Z, 0-9 aur _ rakhein (number se shuru na ho)."
-                        return@Button
-                    }
                     val tok = CustomTokenConfig(
                         id = existingToken?.id ?: "ctok-${System.nanoTime()}",
                         key = cleanKey,
@@ -927,6 +1009,17 @@ fun ConditionalTokenBuilderDialog(
                             elseFallbackCb = elseFallbackCb
                         )
                     )
+                    val saveIssues = TokenCombinationValidator.validate(
+                        candidate = tok,
+                        existingTokens = allTokens,
+                        context = tokenContext,
+                        allowEmptyKeyHint = false
+                    )
+                    val comboErr = TokenCombinationValidator.firstBlockingErrorText(saveIssues)
+                    if (comboErr != null) {
+                        errorMsg = comboErr
+                        return@Button
+                    }
                     val err = onSave(tok)
                     if (err != null) errorMsg = err else onDismiss()
                 },

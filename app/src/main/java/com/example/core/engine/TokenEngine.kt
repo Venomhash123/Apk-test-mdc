@@ -1187,6 +1187,7 @@ object TokenEngine {
                         "flag" -> ev.flag
                         "type" -> ev.customTypeCode ?: ev.normalizedType.name
                         "side" -> ev.rawSide.ifBlank { ev.side.code }
+                        "evreason", "reason" -> ev.reason
                         "cbno" -> ev.cbNo
                         "jackbuscb" -> ev.resolvedJbCb.orEmpty()
                         "evremark" -> context?.remarkForEvent(ev).orEmpty()

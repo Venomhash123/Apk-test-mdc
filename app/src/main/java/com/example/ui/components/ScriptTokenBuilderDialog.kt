@@ -45,8 +45,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import com.example.core.engine.ComboSeverity
 import com.example.core.engine.PythonMiniScriptEngine
 import com.example.core.engine.PythonSyntaxChecker
+import com.example.core.engine.TokenCombinationValidator
 import com.example.core.engine.TokenEvalContext
 import com.example.core.model.CustomTokenConfig
 import com.example.core.model.ScriptTokenSpec
@@ -135,6 +137,23 @@ fun ScriptTokenBuilderDialog(
             selectedSources = selectedSources,
             maxSteps = parsedMaxSteps,
             testArgs = parsedTestArgs
+        )
+    }
+    val liveScriptCandidate = remember(existingToken?.id, keyText, descText, liveSpec) {
+        CustomTokenConfig(
+            id = existingToken?.id ?: "script_preview",
+            key = keyText.trim().removePrefix("{").removeSuffix("}"),
+            value = "",
+            description = descText.trim(),
+            scriptSpec = liveSpec
+        )
+    }
+    val scriptComboIssues = remember(liveScriptCandidate, allTokens, tokenContext) {
+        TokenCombinationValidator.validate(
+            candidate = liveScriptCandidate,
+            existingTokens = allTokens,
+            context = tokenContext,
+            allowEmptyKeyHint = true
         )
     }
     val allTokensByKey = remember(allTokens) { allTokens.associateBy { it.key.lowercase() } }
@@ -275,7 +294,20 @@ fun ScriptTokenBuilderDialog(
                             cornerRadius = 6.dp,
                             modifier = Modifier.testTag("script_preview_scroll_box")
                         )
+                        if (!preview.ok && preview.error.isNotBlank()) {
+                            Text(
+                                text = "Kaise theek karein: ${TokenCombinationValidator.scriptRuntimeFixHint(preview.error)}",
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
+                }
+
+                if (scriptComboIssues.isNotEmpty()) {
+                    TokenComboIssuesCard(issues = scriptComboIssues)
                 }
 
                 // Key + Description
@@ -614,19 +646,6 @@ fun ScriptTokenBuilderDialog(
             Button(
                 onClick = {
                     val cleanKey = keyText.trim().removePrefix("{").removeSuffix("}")
-                    if (cleanKey.isEmpty()) {
-                        errorMsg = "Token naam khali nahi ho sakta."
-                        return@Button
-                    }
-                    if (codeText.isBlank()) {
-                        errorMsg = "Script code likhna zaroori hai."
-                        return@Button
-                    }
-                    val badSyntax = PythonMiniScriptEngine.validateSyntax(codeText)
-                    if (badSyntax != null) {
-                        errorMsg = "Syntax error: $badSyntax"
-                        return@Button
-                    }
                     val token = CustomTokenConfig(
                         id = existingToken?.id ?: "script-${UUID.randomUUID().toString().take(8)}",
                         key = cleanKey,
@@ -637,6 +656,17 @@ fun ScriptTokenBuilderDialog(
                         conditionalSpec = null,
                         scriptSpec = liveSpec
                     )
+                    val saveIssues = TokenCombinationValidator.validate(
+                        candidate = token,
+                        existingTokens = allTokens,
+                        context = tokenContext,
+                        allowEmptyKeyHint = false
+                    )
+                    val comboErr = TokenCombinationValidator.firstBlockingErrorText(saveIssues)
+                    if (comboErr != null) {
+                        errorMsg = comboErr
+                        return@Button
+                    }
                     val saveErr = onSave(token)
                     if (saveErr != null) {
                         errorMsg = saveErr
